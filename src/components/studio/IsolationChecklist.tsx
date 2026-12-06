@@ -1,11 +1,17 @@
+'use client';
+
 import type { IsolationHardGateResult } from '@/lib/isolationHardGate';
+import { useStudioI18n } from './StudioI18nProvider';
 
 // ── P0 isolation preflight checklist ──
 export function IsolationChecklist({ gate }: { gate: IsolationHardGateResult }) {
+  const { isKo } = useStudioI18n();
   return (
     <div className="mb-4 rounded-2xl border border-zinc-200 bg-white px-4 py-3">
       <div className="flex items-center justify-between gap-2 mb-2">
-        <p className="text-xs font-semibold text-zinc-700">원음 격리 사전 점검 (P0)</p>
+        <p className="text-xs font-semibold text-zinc-700">
+          {isKo ? '원음 격리 사전 점검 (P0)' : 'Audio Isolation Preflight (P0)'}
+        </p>
         <span
           className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
             gate.ok
@@ -13,7 +19,7 @@ export function IsolationChecklist({ gate }: { gate: IsolationHardGateResult }) 
               : 'bg-amber-50 text-amber-700'
           }`}
         >
-          {gate.ok ? '통과' : '차단'}
+          {gate.ok ? (isKo ? '통과' : 'PASS') : isKo ? '차단' : 'BLOCKED'}
         </span>
       </div>
       <ul className="space-y-1.5">
@@ -38,7 +44,9 @@ export function IsolationChecklist({ gate }: { gate: IsolationHardGateResult }) 
         </div>
       )}
       <p className="mt-2 text-[10px] text-zinc-400 leading-relaxed">
-        Browser Tab 듣기 모드는 드라이버 없이 가능합니다. 양방향 치환(상대에게 AI 음성만 송출)만 이 게이트를 통과해야 시작합니다.
+        {isKo
+          ? 'Browser Tab 듣기 모드는 드라이버 없이 가능합니다. 양방향 치환(상대에게 AI 음성만 송출)만 이 게이트를 통과해야 시작합니다.'
+          : 'Browser Tab listen-only mode works without any driver. Full bidirectional voice replacement requires passing this isolation check.'}
       </p>
     </div>
   );

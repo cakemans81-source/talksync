@@ -1,7 +1,8 @@
 'use client';
 
-import { LIVE_VOICES } from '@/components/studio/GeminiLivePanel';
 import { MicLevelMeter } from '@/components/studio/LevelBar';
+import { useStudioI18n } from '@/components/studio/StudioI18nProvider';
+import { getLiveVoiceOptions } from '@/lib/studioI18n';
 import {
   HeadphonesIcon,
   MicIcon,
@@ -27,7 +28,7 @@ export function MicTxTranslatePanel({
   txVoice,
   previewInEarphone,
   apiKeyReady,
-  authMissingLabel = 'API 키 필요',
+  authMissingLabel,
   getMicLevel,
   selfTestState = 'idle',
   selfTestRemainingMs = 5000,
@@ -73,6 +74,9 @@ export function MicTxTranslatePanel({
   onStopSelfTestPlayback?: () => void;
   onDismissSelfTest?: () => void;
 }) {
+  const { uiLang, isKo } = useStudioI18n();
+  const voiceOptions = getLiveVoiceOptions(uiLang);
+  const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
   const isConnecting = txState === 'connecting';
   const isTransmitting = txState === 'transmitting';
   const isActive = isConnecting || isTransmitting;
@@ -99,7 +103,7 @@ export function MicTxTranslatePanel({
             }`}
           />
           <span className="text-[13px] font-bold tracking-tight text-zinc-900 whitespace-nowrap">
-            내 말 보내기
+            {isKo ? '내 말 보내기' : 'Speak & Send'}
           </span>
           <span className="text-[10px] font-bold tracking-wider text-violet-700 bg-violet-50 border border-violet-200/80 px-1.5 py-0.5 rounded-md">
             TX
@@ -116,7 +120,7 @@ export function MicTxTranslatePanel({
         {/* Row 1: 송출 언어 배지 + 장치 설정 + 마이크 레벨 */}
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-violet-700 bg-violet-50 border border-violet-200/80 px-2.5 py-0.5 rounded-full truncate">
-            송출 → {sysLangLabel}
+            {isKo ? '송출' : 'Send'} → {sysLangLabel}
           </span>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -125,8 +129,12 @@ export function MicTxTranslatePanel({
               onClick={onOpenAudioSettings}
               title={
                 hasVirtualMic
-                  ? `송출 대상: ${virtualMicLabel} (클릭하여 오디오 장치 변경)`
-                  : '이어폰 미리듣기 모드 (클릭하여 가상 마이크 설정)'
+                  ? isKo
+                    ? `송출 대상: ${virtualMicLabel} (클릭하여 오디오 장치 변경)`
+                    : `Output target: ${virtualMicLabel} (click to change audio device)`
+                  : isKo
+                    ? '이어폰 미리듣기 모드 (클릭하여 가상 마이크 설정)'
+                    : 'Earphone monitor mode (click to set up virtual mic)'
               }
               className={`ts-btn text-[10px] font-semibold px-2 py-0.5 rounded-full max-w-[156px] ${
                 hasVirtualMic ? 'ts-btn-tinted-violet' : 'ts-btn-tinted-amber'
@@ -134,7 +142,11 @@ export function MicTxTranslatePanel({
             >
               {hasVirtualMic ? <RadioIcon size={11} /> : <HeadphonesIcon size={11} />}
               <span className="truncate">
-                {hasVirtualMic ? virtualMicLabel : '미리듣기 · 장치설정'}
+                {hasVirtualMic
+                  ? virtualMicLabel
+                  : isKo
+                    ? '미리듣기 · 장치설정'
+                    : 'Monitor · Audio Setup'}
               </span>
             </button>
             <MicLevelMeter
@@ -151,10 +163,10 @@ export function MicTxTranslatePanel({
           value={txVoice}
           onChange={(e) => onVoiceChange(e.target.value)}
           disabled={isActive || isSelfTestBusy}
-          title="송출 목소리"
+          title={isKo ? '송출 목소리' : 'Outbound Voice'}
           className="ts-select flex-1 min-w-0 h-9 px-3 text-xs rounded-xl text-zinc-800 font-medium"
         >
-          {LIVE_VOICES.map((v) => (
+          {voiceOptions.map((v) => (
             <option key={v.name} value={v.name}>
               {v.label}
             </option>
@@ -165,7 +177,7 @@ export function MicTxTranslatePanel({
           <TactileSwitch
             checked={previewInEarphone}
             onChange={onTogglePreview}
-            label="미리듣기"
+            label={isKo ? '미리듣기' : 'Monitor'}
             accent="violet"
           />
         )}
@@ -175,11 +187,15 @@ export function MicTxTranslatePanel({
             type="button"
             disabled={isSelfTestBusy}
             onClick={onStartSelfTest}
-            title="5초간 내 목소리를 녹음해 복제된 외국어 음성을 바로 들어봅니다"
+            title={
+              isKo
+                ? '5초간 내 목소리를 녹음해 복제된 외국어 음성을 바로 들어봅니다'
+                : 'Record 5s of your voice and preview your cloned foreign speech'
+            }
             className="ts-btn ts-btn-tinted-violet h-9 px-3 shrink-0 text-xs font-semibold rounded-xl"
           >
             <SparklesIcon size={13} />
-            <span>5초 테스트</span>
+            <span>{isKo ? '5초 테스트' : '5s Test'}</span>
           </button>
         )}
 
@@ -191,7 +207,7 @@ export function MicTxTranslatePanel({
             className="ts-btn ts-btn-violet h-9 px-4 shrink-0 text-xs font-semibold rounded-xl"
           >
             <MicIcon size={13} />
-            <span>{!apiKeyReady ? authMissingLabel : '내 말 통역 시작'}</span>
+            <span>{!apiKeyReady ? resolvedAuthMissing : isKo ? '내 말 통역 시작' : 'Start Mic'}</span>
           </button>
         ) : (
           <button
@@ -204,7 +220,7 @@ export function MicTxTranslatePanel({
             ) : (
               <StopIcon size={11} />
             )}
-            <span>{isConnecting ? '연결 중...' : '중지'}</span>
+            <span>{isConnecting ? (isKo ? '연결 중...' : 'Connecting...') : isKo ? '중지' : 'Stop'}</span>
           </button>
         )}
       </div>
@@ -216,14 +232,14 @@ export function MicTxTranslatePanel({
             <div className="flex items-center justify-between gap-2 text-violet-800">
               <span className="inline-flex items-center gap-2 font-medium">
                 <span className="w-3.5 h-3.5 border-2 border-violet-300 border-t-violet-700 rounded-full animate-spin" />
-                <span>통역 엔진에 연결하는 중...</span>
+                <span>{isKo ? '통역 엔진에 연결하는 중...' : 'Connecting to translation engine...'}</span>
               </span>
               <button
                 type="button"
                 onClick={onDismissSelfTest}
                 className="ts-btn ts-btn-surface text-[11px] px-2 py-0.5 rounded-lg"
               >
-                취소
+                {isKo ? '취소' : 'Cancel'}
               </button>
             </div>
           )}
@@ -234,10 +250,10 @@ export function MicTxTranslatePanel({
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
                   <span className="font-semibold text-zinc-900 truncate">
-                    마이크로 한 문장 말씀해 주세요
+                    {isKo ? '마이크로 한 문장 말씀해 주세요' : 'Speak a sentence into your mic'}
                   </span>
                   <span className="text-[11px] font-mono font-bold text-violet-700 tabular-nums shrink-0">
-                    {(selfTestRemainingMs / 1000).toFixed(1)}초
+                    {(selfTestRemainingMs / 1000).toFixed(1)}{isKo ? '초' : 's'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -247,14 +263,14 @@ export function MicTxTranslatePanel({
                     className="ts-btn ts-btn-violet px-2.5 py-1 rounded-lg text-[11px] font-semibold"
                   >
                     <PlayIcon size={10} />
-                    <span>바로 듣기</span>
+                    <span>{isKo ? '바로 듣기' : 'Play Now'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={onDismissSelfTest}
                     className="ts-btn ts-btn-surface px-2 py-1 rounded-lg text-[11px] font-medium"
                   >
-                    취소
+                    {isKo ? '취소' : 'Cancel'}
                   </button>
                 </div>
               </div>
@@ -278,14 +294,18 @@ export function MicTxTranslatePanel({
             <div className="flex items-center justify-between gap-2 text-violet-800">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <SparklesIcon size={13} className="text-violet-600 animate-pulse" />
-                <span>목소리 복제 · {sysLangLabel} 음성 생성 중...</span>
+                <span>
+                  {isKo
+                    ? `목소리 복제 · ${sysLangLabel} 음성 생성 중...`
+                    : `Cloning voice · Generating ${sysLangLabel} audio...`}
+                </span>
               </span>
               <button
                 type="button"
                 onClick={onDismissSelfTest}
                 className="ts-btn ts-btn-surface text-[11px] px-2 py-0.5 rounded-lg"
               >
-                취소
+                {isKo ? '취소' : 'Cancel'}
               </button>
             </div>
           )}
@@ -295,7 +315,7 @@ export function MicTxTranslatePanel({
               <div className="rounded-lg bg-white/95 border border-violet-100 px-2.5 py-2 space-y-1">
                 {selfTestSourceText && (
                   <p className="text-[11px] text-zinc-500 leading-relaxed">
-                    <span className="font-semibold text-zinc-600 mr-1.5">원문</span>
+                    <span className="font-semibold text-zinc-600 mr-1.5">{isKo ? '원문' : 'Original'}</span>
                     {selfTestSourceText}
                   </p>
                 )}
@@ -303,7 +323,8 @@ export function MicTxTranslatePanel({
                   <span className="text-[11px] font-semibold text-violet-700 mr-1.5">
                     {sysLangLabel}
                   </span>
-                  {selfTestTranslatedText || '(번역 음성이 생성되었습니다)'}
+                  {selfTestTranslatedText ||
+                    (isKo ? '(번역 음성이 생성되었습니다)' : '(Translated audio generated)')}
                 </p>
               </div>
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -315,7 +336,7 @@ export function MicTxTranslatePanel({
                       className="ts-btn ts-btn-danger px-2.5 py-1 rounded-lg text-[11px] font-semibold"
                     >
                       <StopIcon size={10} />
-                      <span>재생 중지</span>
+                      <span>{isKo ? '재생 중지' : 'Stop Playback'}</span>
                     </button>
                   ) : (
                     <button
@@ -324,7 +345,7 @@ export function MicTxTranslatePanel({
                       className="ts-btn ts-btn-violet px-2.5 py-1 rounded-lg text-[11px] font-semibold"
                     >
                       <VolumeUpIcon size={12} />
-                      <span>다시 듣기</span>
+                      <span>{isKo ? '다시 듣기' : 'Replay'}</span>
                     </button>
                   )}
                   <button
@@ -333,7 +354,7 @@ export function MicTxTranslatePanel({
                     className="ts-btn ts-btn-surface px-2.5 py-1 rounded-lg text-[11px] font-medium"
                   >
                     <RefreshIcon size={11} />
-                    <span>다시 5초 녹음</span>
+                    <span>{isKo ? '다시 5초 녹음' : 'Record 5s Again'}</span>
                   </button>
                 </div>
                 <button
@@ -341,7 +362,7 @@ export function MicTxTranslatePanel({
                   onClick={onDismissSelfTest}
                   className="ts-btn ts-btn-surface text-[11px] px-2.5 py-1 rounded-lg"
                 >
-                  닫기
+                  {isKo ? '닫기' : 'Close'}
                 </button>
               </div>
             </div>
@@ -350,7 +371,7 @@ export function MicTxTranslatePanel({
           {selfTestState === 'error' && (
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] text-red-700 font-medium">
-                {selfTestError || '셀프 테스트 중 오류가 발생했습니다.'}
+                {selfTestError || (isKo ? '셀프 테스트 중 오류가 발생했습니다.' : 'An error occurred during the voice test.')}
               </span>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -359,14 +380,14 @@ export function MicTxTranslatePanel({
                   className="ts-btn ts-btn-surface border-red-200 text-red-700 px-2.5 py-1 rounded-lg text-[11px] font-semibold"
                 >
                   <RefreshIcon size={11} />
-                  <span>다시 시도</span>
+                  <span>{isKo ? '다시 시도' : 'Retry'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={onDismissSelfTest}
                   className="ts-btn ts-btn-surface text-[11px] px-2 py-1 rounded-lg"
                 >
-                  닫기
+                  {isKo ? '닫기' : 'Close'}
                 </button>
               </div>
             </div>

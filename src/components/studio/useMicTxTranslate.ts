@@ -9,6 +9,7 @@ import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
   toGeminiLiveTranslateLanguageCode,
 } from '@/lib/geminiModels';
+import { getCurrentUiLang, getLanguageDisplayLabel, isKoreanUi } from '@/lib/studioI18n';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { buildLiveTranslateInstruction } from './liveInstructions';
 
@@ -59,8 +60,12 @@ export function useMicTxTranslate({
         turnId: `tx-${ev.turnId}`,
         speaker: 'tx',
         speakerLabel: targetLangLabelRef.current
-          ? `${targetLangLabelRef.current} 송출`
-          : '회의방 송출',
+          ? isKoreanUi()
+            ? `${targetLangLabelRef.current} 송출`
+            : `${targetLangLabelRef.current} Outbound`
+          : isKoreanUi()
+            ? '회의방 송출'
+            : 'Outbound Mic',
       });
     });
     return () => {
@@ -101,7 +106,12 @@ export function useMicTxTranslate({
       const micStream = getMicStream();
       if (!micStream) {
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        stop('마이크 스트림이 비활성 상태입니다. 마이크 장치를 확인해 주세요.', 'error');
+        stop(
+          isKoreanUi()
+            ? '마이크 스트림이 비활성 상태입니다. 마이크 장치를 확인해 주세요.'
+            : 'Microphone stream is inactive. Please check your mic device.',
+          'error'
+        );
         return;
       }
 
@@ -132,7 +142,12 @@ export function useMicTxTranslate({
         })
         .catch((err: Error) => {
           stopStreamRef.current = null;
-          stop(`마이크 스트리밍 시작 실패: ${err.message}`, 'error');
+          stop(
+            isKoreanUi()
+              ? `마이크 스트리밍 시작 실패: ${err.message}`
+              : `Failed to start mic stream: ${err.message}`,
+            'error'
+          );
         });
     }
 
@@ -153,7 +168,11 @@ export function useMicTxTranslate({
       stopStreamRef.current?.();
       stopStreamRef.current = null;
       setTxState('idle');
-      setTxError('내 말 통역 송출 연결이 종료되었습니다.');
+      setTxError(
+        isKoreanUi()
+          ? '내 말 통역 송출 연결이 종료되었습니다.'
+          : 'Outbound mic translation connection closed.'
+      );
     }
   }, [
     txGeminiLive.state,
@@ -196,7 +215,11 @@ export function useMicTxTranslate({
     customGlossary?: readonly GlossaryEntry[];
   }): Promise<boolean> {
     if (!apiKey && !ephemeralToken) {
-      setTxError('Gemini API 키 또는 시간 이용권이 필요합니다.');
+      setTxError(
+        isKoreanUi()
+          ? 'Gemini API 키 또는 시간 이용권이 필요합니다.'
+          : 'A Gemini API key or active Time Pass balance is required.'
+      );
       onMissingAuth();
       return false;
     }
@@ -204,9 +227,13 @@ export function useMicTxTranslate({
     try {
       await ensureMicCapture(micDeviceId);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '마이크 캡처 실패';
+      const msg = err instanceof Error ? err.message : isKoreanUi() ? '마이크 캡처 실패' : 'Mic capture failed';
       setTxState('error');
-      setTxError(`${msg} — 마이크 장치를 확인해 주세요`);
+      setTxError(
+        isKoreanUi()
+          ? `${msg} — 마이크 장치를 확인해 주세요`
+          : `${msg} — Please check your microphone device`
+      );
       return false;
     }
 
@@ -214,7 +241,7 @@ export function useMicTxTranslate({
     hasVirtualMicRef.current = hasVirtualMic;
 
     const langEntry = SUPPORTED_LANGUAGES.find((l) => l.code === sysLang);
-    targetLangLabelRef.current = langEntry?.label ?? sysLang;
+    targetLangLabelRef.current = getLanguageDisplayLabel(sysLang, getCurrentUiLang());
     const targetLangEnglish = langEntry?.englishName ?? 'English';
     const targetLanguageCode = toGeminiLiveTranslateLanguageCode(sysLang);
     const systemInstruction = buildLiveTranslateInstruction(
@@ -251,7 +278,7 @@ export function useMicTxTranslate({
       startedRef.current = false;
       wasReadyRef.current = false;
       setTxState('error');
-      setTxError(err instanceof Error ? err.message : '연결 실패');
+      setTxError(err instanceof Error ? err.message : isKoreanUi() ? '연결 실패' : 'Connection failed');
       return false;
     }
   }

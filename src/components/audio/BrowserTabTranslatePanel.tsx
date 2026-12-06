@@ -1,9 +1,10 @@
 'use client';
 
 import type { BrowserTabAudioCaptureState } from '@/hooks/useBrowserTabAudioCapture';
-import { LIVE_VOICES } from '@/components/studio/GeminiLivePanel';
 import { SourceVolumeControlBar } from '@/components/audio/SourceVolumeControlBar';
 import { LevelBar } from '@/components/studio/LevelBar';
+import { useStudioI18n } from '@/components/studio/StudioI18nProvider';
+import { getLiveVoiceOptions } from '@/lib/studioI18n';
 import {
   DubbingModeToggle,
   GlobeIcon,
@@ -58,7 +59,7 @@ export function BrowserTabTranslatePanel({
   liveState,
   liveError,
   apiKeyReady,
-  authMissingLabel = 'API 키 필요',
+  authMissingLabel,
   dubbingEnabled = true,
   liveVoice = 'auto',
   sourceVolumePercent = 20,
@@ -73,6 +74,9 @@ export function BrowserTabTranslatePanel({
   onStartTranslate,
   onStopTranslate,
 }: BrowserTabTranslatePanelProps) {
+  const { uiLang, isKo } = useStudioI18n();
+  const voiceOptions = getLiveVoiceOptions(uiLang);
+  const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
   const isSelecting = state === 'selecting';
   const isSharing = state === 'sharing';
   const isLiveConnecting = liveState === 'connecting';
@@ -102,7 +106,7 @@ export function BrowserTabTranslatePanel({
             }`}
           />
           <span className="text-[13px] font-bold tracking-tight text-zinc-900 whitespace-nowrap">
-            브라우저 탭 듣기
+            {isKo ? '브라우저 탭 듣기' : 'Listen to Browser Tab'}
           </span>
           <span className="text-[10px] font-bold tracking-wider text-blue-700 bg-blue-50 border border-blue-200/80 px-1.5 py-0.5 rounded-md">
             RX
@@ -119,7 +123,7 @@ export function BrowserTabTranslatePanel({
         {/* Row 1: 언어 방향 배지 + 더빙 토글 + 레벨 */}
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full truncate">
-            자동감지 → {targetLanguageLabel}
+            {isKo ? '자동감지' : 'Auto'} → {targetLanguageLabel}
           </span>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -130,7 +134,7 @@ export function BrowserTabTranslatePanel({
                 onChange={onToggleDubbing}
               />
             )}
-            <div title="탭 입력 레벨">
+            <div title={isKo ? '탭 입력 레벨' : 'Tab audio input level'}>
               <LevelBar level={level} color="bg-gradient-to-r from-blue-400 to-blue-600" />
             </div>
           </div>
@@ -141,8 +145,10 @@ export function BrowserTabTranslatePanel({
         <div className="ts-well flex-1 min-w-0 h-9 px-3 rounded-xl flex items-center text-xs text-zinc-600 font-medium">
           <span className="truncate">
             {isSharing && hasAudioTrack
-              ? sourceLabel || '브라우저/탭 오디오 연결됨'
-              : 'Meet · Teams 웹 · YouTube 탭을 공유해 주세요'}
+              ? sourceLabel || (isKo ? '브라우저/탭 오디오 연결됨' : 'Browser tab audio connected')
+              : isKo
+                ? 'Meet · Teams 웹 · YouTube 탭을 공유해 주세요'
+                : 'Share a Meet, Teams Web, or YouTube tab'}
           </span>
         </div>
 
@@ -154,7 +160,7 @@ export function BrowserTabTranslatePanel({
             className="ts-btn ts-btn-blue h-9 px-3.5 shrink-0 text-xs font-semibold rounded-xl"
           >
             <GlobeIcon size={13} />
-            <span>{isSelecting ? '선택 중...' : '탭 공유'}</span>
+            <span>{isSelecting ? (isKo ? '선택 중...' : 'Selecting...') : isKo ? '탭 공유' : 'Share Tab'}</span>
           </button>
         ) : (
           <button
@@ -163,7 +169,7 @@ export function BrowserTabTranslatePanel({
             disabled={isLiveTranslating || isLiveConnecting}
             className="ts-btn ts-btn-surface h-9 px-3 shrink-0 text-xs font-semibold rounded-xl"
           >
-            공유 중지
+            {isKo ? '공유 중지' : 'Stop Share'}
           </button>
         )}
 
@@ -175,7 +181,7 @@ export function BrowserTabTranslatePanel({
             className="ts-btn ts-btn-primary h-9 px-4 shrink-0 text-xs font-semibold rounded-xl"
           >
             <PlayIcon size={12} />
-            <span>{!apiKeyReady ? authMissingLabel : '통역 시작'}</span>
+            <span>{!apiKeyReady ? resolvedAuthMissing : isKo ? '통역 시작' : 'Start'}</span>
           </button>
         ) : (
           <button
@@ -189,7 +195,19 @@ export function BrowserTabTranslatePanel({
             ) : (
               <StopIcon size={11} />
             )}
-            <span>{isLiveConnecting ? '연결 중...' : isLiveStopping ? '정리 중...' : '중지'}</span>
+            <span>
+              {isLiveConnecting
+                ? isKo
+                  ? '연결 중...'
+                  : 'Connecting...'
+                : isLiveStopping
+                  ? isKo
+                    ? '정리 중...'
+                    : 'Stopping...'
+                  : isKo
+                    ? '중지'
+                    : 'Stop'}
+            </span>
           </button>
         )}
       </div>
@@ -199,17 +217,17 @@ export function BrowserTabTranslatePanel({
           {onVoiceChange && (
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-medium text-zinc-500 whitespace-nowrap shrink-0">
-                더빙 음성
+                {isKo ? '더빙 음성' : 'Dub Voice'}
               </span>
               <select
                 value={liveVoice}
                 onChange={(e) => onVoiceChange(e.target.value)}
                 disabled={isLiveConnecting || isLiveTranslating || isLiveStopping}
-                title="더빙 목소리 선택"
-                aria-label="더빙 목소리 선택"
+                title={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
+                aria-label={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
                 className="ts-select flex-1 min-w-0 h-7 px-2.5 text-[11px] rounded-lg text-zinc-800 font-medium"
               >
-                {LIVE_VOICES.map((v) => (
+                {voiceOptions.map((v) => (
                   <option key={v.name} value={v.name}>
                     {v.label}
                   </option>
@@ -225,7 +243,9 @@ export function BrowserTabTranslatePanel({
               accent="blue"
               unsupportedHint={
                 isSharing && canControlSourceVolume === false
-                  ? '[Chrome 탭] 단위로 공유하면 원음 음소거·볼륨 조절을 사용할 수 있습니다.'
+                  ? isKo
+                    ? '[Chrome 탭] 단위로 공유하면 원음 음소거·볼륨 조절을 사용할 수 있습니다.'
+                    : 'Share a single Chrome Tab (not entire screen) to mute or adjust original volume.'
                   : undefined
               }
               onToggleMute={onToggleSourceMute}

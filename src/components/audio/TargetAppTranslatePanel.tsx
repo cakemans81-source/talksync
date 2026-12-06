@@ -2,9 +2,9 @@
 
 import type { AppAudioCaptureState } from '@/hooks/useAppAudioCapture';
 import type { TargetAppLiveState } from '@/components/studio/useTargetAppRx';
-import { LIVE_VOICES } from '@/components/studio/GeminiLivePanel';
 import { SourceVolumeControlBar } from '@/components/audio/SourceVolumeControlBar';
 import { LevelBar } from '@/components/studio/LevelBar';
+import { useStudioI18n } from '@/components/studio/StudioI18nProvider';
 import {
   DubbingModeToggle,
   HeadphonesWaveIcon,
@@ -13,6 +13,7 @@ import {
   StopIcon,
 } from '@/components/studio/StudioIcons';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
+import { getLiveVoiceOptions } from '@/lib/studioI18n';
 
 type TargetAppTranslatePanelProps = {
   apps: CaptureTargetApp[];
@@ -51,7 +52,7 @@ export function TargetAppTranslatePanel({
   liveState,
   error,
   apiKeyReady,
-  authMissingLabel = 'API 키 필요',
+  authMissingLabel,
   dubbingEnabled = true,
   liveVoice = 'auto',
   sourceVolumePercent = 20,
@@ -65,6 +66,9 @@ export function TargetAppTranslatePanel({
   onStartTranslate,
   onStopTranslate,
 }: TargetAppTranslatePanelProps) {
+  const { uiLang, isKo } = useStudioI18n();
+  const voiceOptions = getLiveVoiceOptions(uiLang);
+  const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
   const isCapturing = captureState === 'capturing';
   const isStartingCapture = captureState === 'starting';
   const isConnecting = liveState === 'connecting';
@@ -95,7 +99,7 @@ export function TargetAppTranslatePanel({
             }`}
           />
           <span className="text-[13px] font-bold tracking-tight text-zinc-900 whitespace-nowrap">
-            상대방 듣기
+            {isKo ? '상대방 듣기' : 'Listen to App'}
           </span>
           <span className="text-[10px] font-bold tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 rounded-md">
             RX
@@ -112,7 +116,7 @@ export function TargetAppTranslatePanel({
         {/* Row 1: 언어 방향 배지 + 더빙 토글 + 레벨 */}
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full truncate">
-            자동감지 → {targetLanguageLabel}
+            {isKo ? '자동감지' : 'Auto'} → {targetLanguageLabel}
           </span>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -123,7 +127,7 @@ export function TargetAppTranslatePanel({
                 onChange={onToggleDubbing}
               />
             )}
-            <div title="앱 입력 레벨">
+            <div title={isKo ? '앱 입력 레벨' : 'App audio input level'}>
               <LevelBar level={level} color="bg-gradient-to-r from-emerald-400 to-emerald-600" />
             </div>
           </div>
@@ -141,7 +145,9 @@ export function TargetAppTranslatePanel({
           className="ts-select flex-1 min-w-0 h-9 px-3 text-xs rounded-xl text-zinc-800 font-medium"
         >
           {apps.length === 0 ? (
-            <option value="">실행 중인 앱 없음 (Zoom / Teams / WeChat)</option>
+            <option value="">
+              {isKo ? '실행 중인 앱 없음 (Zoom / Teams / WeChat)' : 'No running audio apps (Zoom / Teams / WeChat)'}
+            </option>
           ) : (
             apps.map((app) => (
               <option key={app.pid} value={app.pid}>
@@ -156,8 +162,8 @@ export function TargetAppTranslatePanel({
           type="button"
           onClick={onRefreshApps}
           disabled={isScanning || isCapturing || isTranslating}
-          title="실행 중인 앱 목록 새로고침"
-          aria-label="실행 중인 앱 목록 새로고침"
+          title={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps list'}
+          aria-label={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps list'}
           className="ts-btn ts-btn-surface h-9 w-9 shrink-0 rounded-xl text-zinc-700"
         >
           <RefreshIcon size={14} className={isScanning ? 'animate-spin text-emerald-600' : ''} />
@@ -171,7 +177,17 @@ export function TargetAppTranslatePanel({
             className="ts-btn ts-btn-emerald h-9 px-4 shrink-0 text-xs font-semibold rounded-xl"
           >
             <PlayIcon size={12} />
-            <span>{!apiKeyReady ? authMissingLabel : hasSelection ? '통역 시작' : '앱 선택'}</span>
+            <span>
+              {!apiKeyReady
+                ? resolvedAuthMissing
+                : hasSelection
+                  ? isKo
+                    ? '통역 시작'
+                    : 'Start'
+                  : isKo
+                    ? '앱 선택'
+                    : 'Select App'}
+            </span>
           </button>
         ) : (
           <button
@@ -185,7 +201,19 @@ export function TargetAppTranslatePanel({
             ) : (
               <StopIcon size={11} />
             )}
-            <span>{isConnecting ? '연결 중...' : isStopping ? '정리 중...' : '중지'}</span>
+            <span>
+              {isConnecting
+                ? isKo
+                  ? '연결 중...'
+                  : 'Connecting...'
+                : isStopping
+                  ? isKo
+                    ? '정리 중...'
+                    : 'Stopping...'
+                  : isKo
+                    ? '중지'
+                    : 'Stop'}
+            </span>
           </button>
         )}
       </div>
@@ -195,17 +223,17 @@ export function TargetAppTranslatePanel({
           {onVoiceChange && (
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-medium text-zinc-500 whitespace-nowrap shrink-0">
-                더빙 음성
+                {isKo ? '더빙 음성' : 'Dub Voice'}
               </span>
               <select
                 value={liveVoice}
                 onChange={(e) => onVoiceChange(e.target.value)}
                 disabled={isConnecting || isTranslating || isStopping}
-                title="더빙 목소리 선택"
-                aria-label="더빙 목소리 선택"
+                title={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
+                aria-label={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
                 className="ts-select flex-1 min-w-0 h-7 px-2.5 text-[11px] rounded-lg text-zinc-800 font-medium"
               >
-                {LIVE_VOICES.map((v) => (
+                {voiceOptions.map((v) => (
                   <option key={v.name} value={v.name}>
                     {v.label}
                   </option>

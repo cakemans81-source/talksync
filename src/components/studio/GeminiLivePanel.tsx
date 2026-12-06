@@ -1,4 +1,8 @@
+'use client';
+
 import { GEMINI_LIVE_TRANSLATE_DISPLAY_NAME } from '@/lib/geminiModels';
+import { getLiveVoiceOptions } from '@/lib/studioI18n';
+import { useStudioI18n } from './StudioI18nProvider';
 import {
   AlertIcon,
   BoltIcon,
@@ -83,6 +87,8 @@ export function GeminiLivePanel({
   onCustomTTSChange: (enabled: boolean) => void;
   onVadSpeedChange: (speed: 'fast' | 'balanced' | 'accurate') => void;
 }) {
+  const { uiLang, isKo } = useStudioI18n();
+  const voiceOptions = getLiveVoiceOptions(uiLang);
   const isConnecting = wsState === 'connecting';
   const startDisabled = isConnecting || disabled;
 
@@ -93,9 +99,21 @@ export function GeminiLivePanel({
     :                              'bg-blue-500 animate-pulse';
 
   const phaseLabel =
-    livePhase === 'speaking'   ? (liveCustomTTS ? '커스텀 TTS 재생 중' : '통역 재생 중')
-    : livePhase === 'processing' ? 'Gemini에 전달 중...'
-    :                              '상대방 음성 대기 중...';
+    livePhase === 'speaking'
+      ? liveCustomTTS
+        ? isKo
+          ? '커스텀 TTS 재생 중'
+          : 'Playing Custom TTS'
+        : isKo
+          ? '통역 재생 중'
+          : 'Playing Translation'
+      : livePhase === 'processing'
+        ? isKo
+          ? 'Gemini에 전달 중...'
+          : 'Sending to Gemini...'
+        : isKo
+          ? '상대방 음성 대기 중...'
+          : 'Listening...';
 
   return (
     <div className={`rounded-2xl border px-4 py-3 transition-colors ${
@@ -130,7 +148,7 @@ export function GeminiLivePanel({
             }`}
           >
             <BoltIcon size={12} />
-            <span>초저지연</span>
+            <span>{isKo ? '초저지연' : 'Low Latency'}</span>
           </button>
           <button
             type="button"
@@ -140,21 +158,21 @@ export function GeminiLivePanel({
             }`}
           >
             <HeadphonesIcon size={12} />
-            <span>프리미엄</span>
+            <span>{isKo ? '프리미엄' : 'Premium'}</span>
           </button>
         </div>
 
         {/* 음성 선택 (초저지연 모드에서만 표시) */}
         {!liveCustomTTS && (
           <div className="flex items-center gap-1.5 shrink-0">
-            <label className="text-xs text-zinc-500 font-medium">음성</label>
+            <label className="text-xs text-zinc-500 font-medium">{isKo ? '음성' : 'Voice'}</label>
             <select
               value={liveVoice}
               onChange={(e) => onVoiceChange(e.target.value)}
               disabled={liveActive}
               className="ts-select h-8 px-2 text-xs rounded-lg text-zinc-700 font-medium"
             >
-              {LIVE_VOICES.map((v) => <option key={v.name} value={v.name}>{v.label}</option>)}
+              {voiceOptions.map((v) => <option key={v.name} value={v.name}>{v.label}</option>)}
             </select>
           </div>
         )}
@@ -162,7 +180,7 @@ export function GeminiLivePanel({
         {/* 반응 속도 */}
         <div className="flex flex-col gap-1 shrink-0">
           <div className="flex items-center gap-1.5">
-            <label className="text-xs text-zinc-500 font-medium">속도</label>
+            <label className="text-xs text-zinc-500 font-medium">{isKo ? '속도' : 'Speed'}</label>
             <div className="ts-segmented rounded-lg text-xs">
               {(['fast', 'balanced', 'accurate'] as const).map((s) => (
                 <button
@@ -174,22 +192,41 @@ export function GeminiLivePanel({
                     vadSpeed === s ? 'ts-segmented-item-active' : ''
                   }`}
                 >
-                  {s === 'fast' ? '빠름' : s === 'balanced' ? '보통' : '정확'}
+                  {s === 'fast'
+                    ? isKo
+                      ? '빠름'
+                      : 'Fast'
+                    : s === 'balanced'
+                      ? isKo
+                        ? '보통'
+                        : 'Balanced'
+                      : isKo
+                        ? '정확'
+                        : 'Accurate'}
                 </button>
               ))}
             </div>
           </div>
           <p className="text-[10px] text-zinc-400 leading-tight">
-            {vadSpeed === 'fast'     && '말이 끝나면 즉시 전송 — 짧은 발화에 최적'}
-            {vadSpeed === 'balanced' && '속도와 안정성의 균형 — 대부분의 환경에 권장'}
-            {vadSpeed === 'accurate' && '긴 문장도 끊기지 않게 — 느리지만 정확'}
+            {vadSpeed === 'fast' &&
+              (isKo
+                ? '말이 끝나면 즉시 전송 — 짧은 발화에 최적'
+                : 'Send immediately after speech stops — best for short turns')}
+            {vadSpeed === 'balanced' &&
+              (isKo
+                ? '속도와 안정성의 균형 — 대부분의 환경에 권장'
+                : 'Balanced latency & stability — recommended for most calls')}
+            {vadSpeed === 'accurate' &&
+              (isKo
+                ? '긴 문장도 끊기지 않게 — 느리지만 정확'
+                : 'Keeps long sentences intact — slightly slower, higher accuracy')}
           </p>
         </div>
 
         {/* 프리미엄 모드 안내 레이블 */}
         {liveCustomTTS && (
           <span className="text-[11px] font-medium text-violet-700 bg-violet-50 border border-violet-200 px-2.5 py-1.5 rounded-xl shrink-0">
-            커스텀 TTS 모드
+            {isKo ? '커스텀 TTS 모드' : 'Custom TTS Mode'}
           </span>
         )}
 
@@ -210,14 +247,18 @@ export function GeminiLivePanel({
             {isConnecting ? (
               <>
                 <span className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                <span>연결 중...</span>
+                <span>{isKo ? '연결 중...' : 'Connecting...'}</span>
               </>
             ) : disabled ? (
-              '격리 조건 미충족'
+              isKo ? (
+                '격리 조건 미충족'
+              ) : (
+                'Isolation Blocked'
+              )
             ) : (
               <>
                 <MicIcon size={13} />
-                <span>Live Translate 시작</span>
+                <span>{isKo ? 'Live Translate 시작' : 'Start Live Translate'}</span>
               </>
             )}
           </button>
@@ -228,7 +269,7 @@ export function GeminiLivePanel({
             className="ts-btn ts-btn-danger px-4 py-1.5 text-xs font-semibold rounded-xl shrink-0"
           >
             <StopIcon size={11} />
-            <span>정지</span>
+            <span>{isKo ? '정지' : 'Stop'}</span>
           </button>
         )}
       </div>

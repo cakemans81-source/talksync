@@ -148,17 +148,24 @@ export function computeHoldSettlement(
 }
 
 /**
- * 잔여 시간 한국어 포맷 ("2시간 5분", "5분 45초", "45초", "0분")
+ * 잔여 시간 포맷 ("2시간 5분", "5분 45초" / "2h 5m", "5m 45s")
  */
-export function formatRemainingTime(seconds: number): string {
+export function formatRemainingTime(seconds: number, uiLang: 'ko' | 'en' = 'ko'): string {
   const s = Math.max(0, Math.floor(seconds));
-  if (s === 0) return '0분';
+  if (s === 0) return uiLang === 'en' ? '0m' : '0분';
 
   const hours = Math.floor(s / 3600);
   const mins = Math.floor((s % 3600) / 60);
   const secs = s % 60;
 
   const parts: string[] = [];
+  if (uiLang === 'en') {
+    if (hours > 0) parts.push(`${hours}h`);
+    if (mins > 0) parts.push(`${mins}m`);
+    if (secs > 0) parts.push(`${secs}s`);
+    return parts.join(' ');
+  }
+
   if (hours > 0) parts.push(`${hours}시간`);
   if (mins > 0) parts.push(`${mins}분`);
   if (secs > 0) parts.push(`${secs}초`);
@@ -166,13 +173,13 @@ export function formatRemainingTime(seconds: number): string {
 }
 
 /**
- * 원장 증감 시간 한국어 포맷 ("+4분 45초", "-5분", "+42초", "0초")
+ * 원장 증감 시간 포맷 ("+4분 45초", "-5분" / "+4m 45s", "-5m")
  */
-export function formatSignedDuration(deltaSeconds: number): string {
+export function formatSignedDuration(deltaSeconds: number, uiLang: 'ko' | 'en' = 'ko'): string {
   const s = Math.trunc(deltaSeconds);
-  if (s === 0) return '0초';
+  if (s === 0) return uiLang === 'en' ? '0s' : '0초';
   const sign = s > 0 ? '+' : '-';
-  return `${sign}${formatRemainingTime(Math.abs(s))}`;
+  return `${sign}${formatRemainingTime(Math.abs(s), uiLang)}`;
 }
 
 /**

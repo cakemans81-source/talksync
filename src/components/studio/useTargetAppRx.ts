@@ -9,6 +9,7 @@ import {
 } from '@/lib/geminiModels';
 import type { GlossaryEntry } from '@/lib/customGlossary';
 import type { DomainPresetId } from '@/lib/domainPresets';
+import { isKoreanUi } from '@/lib/studioI18n';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { buildLiveTranslateInstruction } from './liveInstructions';
 
@@ -116,7 +117,11 @@ export function useTargetAppRx({
       setChunkHandler(null);
       queueMicrotask(() => {
         setRxState('stopped');
-        setRxError('Gemini Live Translate 연결이 종료되었습니다.');
+        setRxError(
+          isKoreanUi()
+            ? 'Gemini Live Translate 연결이 종료되었습니다.'
+            : 'Gemini Live Translate connection closed.'
+        );
       });
     }
   }, [geminiLive.state, geminiLive.error, disconnectLive, sendAudioChunk, sendAudioStreamEnd, setChunkHandler]);
@@ -132,7 +137,13 @@ export function useTargetAppRx({
     if (!startedRef.current) return;
     if (appAudio.state !== 'capturing' && appAudio.state !== 'starting') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      stop(appAudio.error ?? '앱 오디오 캡처가 종료되어 통역을 중지했습니다.', 'stopped');
+      stop(
+        appAudio.error ??
+          (isKoreanUi()
+            ? '앱 오디오 캡처가 종료되어 통역을 중지했습니다.'
+            : 'Translation stopped because app audio capture ended.'),
+        'stopped'
+      );
     }
   }, [appAudio.state, appAudio.selectedPid, appAudio.error, stop]);
 
@@ -161,7 +172,11 @@ export function useTargetAppRx({
       const targetPid = pid ?? appAudio.selectedPid;
       if (!targetPid) {
         setRxState('error');
-        setRxError('캡처할 Windows 앱을 먼저 선택해 주세요.');
+        setRxError(
+          isKoreanUi()
+            ? '캡처할 Windows 앱을 먼저 선택해 주세요.'
+            : 'Please select a Windows app to capture first.'
+        );
         return false;
       }
 
@@ -211,18 +226,30 @@ export function useTargetAppRx({
     pid?: number;
   }): Promise<boolean> {
     if (!apiKey && !ephemeralToken) {
-      setRxError('Gemini API 키 또는 시간 이용권이 필요합니다.');
+      setRxError(
+        isKoreanUi()
+          ? 'Gemini API 키 또는 시간 이용권이 필요합니다.'
+          : 'A Gemini API key or active Time Pass balance is required.'
+      );
       onMissingApiKey();
       return false;
     }
 
     if (liveActive) {
-      setRxError('양방향 Live Translate가 실행 중입니다. 먼저 중지해 주세요.');
+      setRxError(
+        isKoreanUi()
+          ? '양방향 Live Translate가 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Bidirectional Live Translate is currently active. Please stop it first.'
+      );
       return false;
     }
 
     if (browserTabActive) {
-      setRxError('브라우저/탭 오디오 통역이 실행 중입니다. 먼저 중지해 주세요.');
+      setRxError(
+        isKoreanUi()
+          ? '브라우저/탭 오디오 통역이 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Browser Tab translation is currently running. Please stop it first.'
+      );
       return false;
     }
 
@@ -266,7 +293,15 @@ export function useTargetAppRx({
       wasReadyRef.current = false;
       setChunkHandler(null);
       setRxState('error');
-      setRxError(err instanceof Error ? `연결 실패: ${err.message}` : '연결 실패');
+      setRxError(
+        err instanceof Error
+          ? isKoreanUi()
+            ? `연결 실패: ${err.message}`
+            : `Connection failed: ${err.message}`
+          : isKoreanUi()
+            ? '연결 실패'
+            : 'Connection failed'
+      );
       return false;
     }
   }

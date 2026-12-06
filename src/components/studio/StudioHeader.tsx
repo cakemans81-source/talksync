@@ -4,9 +4,11 @@ import Link from 'next/link';
 import brandIcon from '@/app/icon.png';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import LanguageSelectPopover from './LanguageSelectPopover';
+import { useStudioI18n } from './StudioI18nProvider';
 import {
   ArrowLeftIcon,
   ClockIcon,
+  GlobeIcon,
   HeadphonesIcon,
   KeyIcon,
   MicIcon,
@@ -81,11 +83,12 @@ export function StudioHeader({
   onOpenSettings?: () => void;
   onLogout?: () => void;
 }) {
+  const { uiLang, isKo, toggleUiLang } = useStudioI18n();
   const active = anySessionActive ?? liveActive;
   const alertLevel = evaluateBalanceAlert(balanceSeconds);
   const formattedBalance = managedSessionActive
     ? formatCountdownMmSs(balanceSeconds)
-    : formatRemainingTime(balanceSeconds);
+    : formatRemainingTime(balanceSeconds, uiLang);
 
   const balanceBadgeVariant =
     alertLevel === 'exhausted'
@@ -104,7 +107,14 @@ export function StudioHeader({
   const hasCustomSetting = glossaryCount > 0 || domainPreset !== 'general';
 
   function handleNavigateHome(e: MouseEvent<HTMLAnchorElement>) {
-    if (active && !window.confirm('진행 중인 통역이 중지됩니다. 메인 페이지로 이동할까요?')) {
+    if (
+      active &&
+      !window.confirm(
+        isKo
+          ? '진행 중인 통역이 중지됩니다. 메인 페이지로 이동할까요?'
+          : 'Your active translation session will stop. Return to the home page?'
+      )
+    ) {
       e.preventDefault();
     }
   }
@@ -129,7 +139,7 @@ export function StudioHeader({
             <Link
               href="/"
               onClick={handleNavigateHome}
-              title="메인 페이지로 이동"
+              title={isKo ? '메인 페이지로 이동' : 'Go to home page'}
               className="flex items-center gap-2 text-[17px] font-bold text-zinc-900 hover:text-indigo-600 tracking-tight transition-colors"
             >
               <Image
@@ -144,11 +154,11 @@ export function StudioHeader({
             <Link
               href="/"
               onClick={handleNavigateHome}
-              title="메인 페이지로 돌아가기"
+              title={isKo ? '메인 페이지로 돌아가기' : 'Back to home'}
               className="ts-btn ts-btn-surface px-2.5 py-1 rounded-lg text-xs font-medium"
             >
               <ArrowLeftIcon size={13} />
-              <span>메인</span>
+              <span>{isKo ? '메인' : 'Home'}</span>
             </Link>
           </>
         )}
@@ -164,7 +174,7 @@ export function StudioHeader({
               active ? 'bg-indigo-500 animate-pulse' : 'bg-zinc-400'
             }`}
           />
-          {active ? '통역 중' : '대기'}
+          {active ? (isKo ? '통역 중' : 'Live') : isKo ? '대기' : 'Standby'}
         </div>
       </div>
 
@@ -172,30 +182,42 @@ export function StudioHeader({
       <div className="flex items-center gap-2 flex-wrap">
         <div className="flex items-center gap-1.5 bg-emerald-50/75 border border-emerald-200/80 rounded-xl pl-2.5 pr-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
           <HeadphonesIcon size={13} className="text-emerald-700" />
-          <span className="text-[11px] font-semibold text-emerald-800 whitespace-nowrap">자동감지 →</span>
+          <span className="text-[11px] font-semibold text-emerald-800 whitespace-nowrap">
+            {isKo ? '자동감지 →' : 'Auto →'}
+          </span>
           <LanguageSelectPopover
             value={micLang}
             onChange={onMicLangChange}
             disabled={active}
             variant="rx"
-            title="상대방 언어를 자동 감지하여 번역해 들려줄 언어"
+            title={
+              isKo
+                ? '상대방 언어를 자동 감지하여 번역해 들려줄 언어'
+                : 'Target language to translate incoming audio into'
+            }
           />
         </div>
 
         <div className="flex items-center gap-1.5 bg-violet-50/75 border border-violet-200/80 rounded-xl pl-2.5 pr-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
           <MicIcon size={13} className="text-violet-700" />
-          <span className="text-[11px] font-semibold text-violet-800 whitespace-nowrap">송출 →</span>
+          <span className="text-[11px] font-semibold text-violet-800 whitespace-nowrap">
+            {isKo ? '송출 →' : 'Send →'}
+          </span>
           <LanguageSelectPopover
             value={sysLang}
             onChange={onSysLangChange}
             disabled={active}
             variant="tx"
-            title="내 말을 변환하여 회의방 상대방에게 보낼 언어"
+            title={
+              isKo
+                ? '내 말을 변환하여 회의방 상대방에게 보낼 언어'
+                : 'Target language to translate your voice into'
+            }
           />
         </div>
       </div>
 
-      {/* 우측: 잔여시간/키 + 자막창 + 설정 */}
+      {/* 우측: 잔여시간/키 + 자막창 + UI언어 + 설정 */}
       <div className="flex items-center gap-2">
         {!isAuthenticated && !apiKey && onOpenLogin ? (
           <button
@@ -204,19 +226,19 @@ export function StudioHeader({
             className="ts-btn ts-btn-primary text-xs px-3.5 py-1.5 rounded-xl font-semibold"
           >
             <UserIcon size={14} />
-            <span>로그인 · 무료 시작</span>
+            <span>{isKo ? '로그인 · 무료 시작' : 'Sign In · Free Trial'}</span>
           </button>
         ) : isManagedReady && authMode === 'managed' ? (
           <button
             type="button"
             onClick={onOpenBilling}
-            title="클릭하여 시간 충전"
+            title={isKo ? '클릭하여 시간 충전' : 'Click to top up hours'}
             className={`ts-btn text-xs px-3 py-1.5 rounded-xl border font-semibold ${balanceBadgeVariant}`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${balanceDotStyle}`} />
             <ClockIcon size={13} />
             <span className="tabular-nums">{formattedBalance}</span>
-            <span className="opacity-65">· 충전</span>
+            <span className="opacity-65">{isKo ? '· 충전' : '· Top Up'}</span>
           </button>
         ) : (
           <button
@@ -228,7 +250,7 @@ export function StudioHeader({
           >
             <span className={`w-1.5 h-1.5 rounded-full ${apiKey ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
             <KeyIcon size={13} />
-            <span>{apiKey ? `···${apiKey.slice(-4)}` : 'API 키 설정'}</span>
+            <span>{apiKey ? `···${apiKey.slice(-4)}` : isKo ? 'API 키 설정' : 'Set API Key'}</span>
           </button>
         )}
 
@@ -237,33 +259,45 @@ export function StudioHeader({
             <button
               type="button"
               onClick={onToggleOverlay}
-              title="단축키: Ctrl+Shift+O"
+              title={isKo ? '단축키: Ctrl+Shift+O' : 'Shortcut: Ctrl+Shift+O'}
               className={`ts-btn text-xs px-3 py-1.5 rounded-xl font-semibold ${
                 overlayOpen ? 'ts-btn-primary' : 'ts-btn-surface'
               }`}
             >
               <WindowOverlayIcon size={14} />
-              <span>{overlayOpen ? '자막창 ON' : '자막창'}</span>
+              <span>{overlayOpen ? (isKo ? '자막창 ON' : 'Subtitles ON') : isKo ? '자막창' : 'Subtitles'}</span>
             </button>
             {overlayOpen && onToggleTranscriptOverlay && (
               <button
                 type="button"
                 onClick={onToggleTranscriptOverlay}
-                title="우측 원문·번역 기록 창 열기/숨기기"
+                title={
+                  isKo
+                    ? '우측 원문·번역 기록 창 열기/숨기기'
+                    : 'Show or hide live source & translation transcript window'
+                }
                 className={`ts-btn text-xs px-2.5 py-1.5 rounded-xl font-semibold ${
                   overlayTranscriptOpen ? 'ts-btn-tinted-indigo' : 'ts-btn-surface'
                 }`}
               >
                 <TranscriptDocIcon size={14} />
-                <span>{overlayTranscriptOpen ? '원문창 ON' : '원문창'}</span>
+                <span>
+                  {overlayTranscriptOpen
+                    ? isKo
+                      ? '원문창 ON'
+                      : 'Transcript ON'
+                    : isKo
+                      ? '원문창'
+                      : 'Transcript'}
+                </span>
               </button>
             )}
             {overlayOpen && overlayClickThrough && onUnlockOverlay && (
               <button
                 type="button"
                 onClick={onUnlockOverlay}
-                title="투과 잠금 해제 (Ctrl+Shift+L)"
-                aria-label="투과 잠금 해제"
+                title={isKo ? '투과 잠금 해제 (Ctrl+Shift+L)' : 'Unlock Click-Through (Ctrl+Shift+L)'}
+                aria-label={isKo ? '투과 잠금 해제' : 'Unlock click-through'}
                 className="ts-btn ts-btn-tinted-amber text-xs px-2.5 py-1.5 rounded-xl font-semibold"
               >
                 <UnlockIcon size={14} />
@@ -272,15 +306,30 @@ export function StudioHeader({
           </>
         )}
 
+        <button
+          type="button"
+          onClick={toggleUiLang}
+          title={isKo ? 'Switch UI language to English' : '인터페이스 언어를 한국어로 변경'}
+          aria-label={isKo ? 'Switch interface language to English' : 'Switch interface language to Korean'}
+          className="ts-btn ts-btn-surface text-xs font-semibold px-2.5 py-1.5 rounded-xl"
+        >
+          <GlobeIcon size={13} />
+          <span>{isKo ? 'EN' : 'KO'}</span>
+        </button>
+
         {onOpenSettings && (
           <button
             type="button"
             onClick={onOpenSettings}
-            title="프리셋 · 단어장 · 오디오 장치 · 세팅 가이드"
+            title={
+              isKo
+                ? '프리셋 · 단어장 · 오디오 장치 · 세팅 가이드'
+                : 'Presets · Glossary · Audio Devices · Setup Guide'
+            }
             className="ts-btn ts-btn-surface relative text-xs font-semibold px-3 py-1.5 rounded-xl"
           >
             <SettingsGearIcon size={14} />
-            <span>설정</span>
+            <span>{isKo ? '설정' : 'Settings'}</span>
             {hasCustomSetting && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />}
           </button>
         )}

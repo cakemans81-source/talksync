@@ -1,8 +1,12 @@
+'use client';
+
 import type { Ref } from 'react';
 import Image from 'next/image';
 import brandIcon from '@/app/icon.png';
 import type { AutoAudioState } from '@/hooks/useAutoAudioSetup';
+import { formatRemainingTime } from '@/lib/billing';
 import { LiveStatusIndicator, type LivePhase } from './GeminiLivePanel';
+import { useStudioI18n } from './StudioI18nProvider';
 import {
   AlertIcon,
   BookOpenIcon,
@@ -58,11 +62,14 @@ export function SubtitleFeed({
   onDownloadTranscript?: () => void;
   onCopyTranscript?: () => void;
 }) {
+  const { isKo } = useStudioI18n();
   if (subtitles.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-4">
         <LiveStatusIndicator phase={phase} />
-        <p className="text-sm text-zinc-400">상대방 음성을 기다리는 중...</p>
+        <p className="text-sm text-zinc-400">
+          {isKo ? '상대방 음성을 기다리는 중...' : 'Waiting for counterpart speech...'}
+        </p>
       </div>
     );
   }
@@ -73,9 +80,11 @@ export function SubtitleFeed({
       <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
         <div className="flex items-center gap-2">
           <LiveStatusIndicator phase={phase} />
-          <span className="text-xs font-semibold text-zinc-700">실시간 통역 대본</span>
+          <span className="text-xs font-semibold text-zinc-700">
+            {isKo ? '실시간 통역 대본' : 'Live Translation Transcript'}
+          </span>
           <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500">
-            {subtitles.length}턴
+            {isKo ? `${subtitles.length}턴` : `${subtitles.length} turns`}
           </span>
         </div>
 
@@ -88,7 +97,7 @@ export function SubtitleFeed({
                 className="ts-btn ts-btn-tinted-indigo text-[11px] font-semibold px-2.5 py-1 rounded-lg"
               >
                 <SparklesIcon size={12} />
-                <span>AI 요약 정리</span>
+                <span>{isKo ? 'AI 요약 정리' : 'AI Summary'}</span>
               </button>
             )}
             {onCopyTranscript && (
@@ -98,7 +107,7 @@ export function SubtitleFeed({
                 className="ts-btn ts-btn-surface text-[11px] font-medium px-2.5 py-1 rounded-lg"
               >
                 <CopyIcon size={12} />
-                <span>복사</span>
+                <span>{isKo ? '복사' : 'Copy'}</span>
               </button>
             )}
             {onDownloadTranscript && (
@@ -108,7 +117,7 @@ export function SubtitleFeed({
                 className="ts-btn ts-btn-surface text-[11px] font-medium px-2.5 py-1 rounded-lg"
               >
                 <DownloadIcon size={12} />
-                <span>대본 저장</span>
+                <span>{isKo ? '대본 저장' : 'Save (.md)'}</span>
               </button>
             )}
             {onClear && (
@@ -118,7 +127,7 @@ export function SubtitleFeed({
                 className="ts-btn text-[11px] text-zinc-400 hover:text-zinc-700 px-2 py-1 rounded-lg hover:bg-zinc-200/60"
               >
                 <TrashIcon size={12} />
-                <span>자막 지우기</span>
+                <span>{isKo ? '자막 지우기' : 'Clear'}</span>
               </button>
             )}
           </div>
@@ -131,15 +140,19 @@ export function SubtitleFeed({
         <div className="hidden md:grid md:grid-cols-2 border-b border-zinc-200/80 bg-zinc-50/90">
           <div className="px-5 py-2.5 border-r border-zinc-200/70 flex items-center justify-between">
             <span className="text-[11px] font-semibold text-zinc-600 tracking-wide">
-              원문 · Input transcript
+              {isKo ? '원문 · Input transcript' : 'Input · Original Transcript'}
             </span>
-            <span className="text-[10px] text-zinc-400">자동 언어 감지</span>
+            <span className="text-[10px] text-zinc-400">
+              {isKo ? '자동 언어 감지' : 'Auto-detect language'}
+            </span>
           </div>
           <div className="px-5 py-2.5 flex items-center justify-between">
             <span className="text-[11px] font-semibold text-zinc-800 tracking-wide">
-              번역 · Output transcript
+              {isKo ? '번역 · Output transcript' : 'Output · Translated Transcript'}
             </span>
-            <span className="text-[10px] text-emerald-600 font-medium">실시간 통역</span>
+            <span className="text-[10px] text-emerald-600 font-medium">
+              {isKo ? '실시간 통역' : 'Live Translation'}
+            </span>
           </div>
         </div>
 
@@ -175,7 +188,7 @@ export function SubtitleFeed({
                       }`}
                     >
                       {isTx ? <MicIcon size={10} /> : <HeadphonesIcon size={10} />}
-                      <span>{isTx ? '내 발화' : '상대방'}</span>
+                      <span>{isTx ? (isKo ? '내 발화' : 'Me') : isKo ? '상대방' : 'Counterpart'}</span>
                     </span>
                     {srcTag && (
                       <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/60">
@@ -196,7 +209,9 @@ export function SubtitleFeed({
                       ))}
                     </div>
                   ) : (
-                    <p className="text-[13px] text-zinc-300 italic">음성 인식 중...</p>
+                    <p className="text-[13px] text-zinc-300 italic">
+                      {isKo ? '음성 인식 중...' : 'Listening to speech...'}
+                    </p>
                   )}
                 </div>
 
@@ -227,7 +242,7 @@ export function SubtitleFeed({
                           : 'text-amber-700 bg-amber-50 border border-amber-200/70'
                       }`}
                     >
-                      {isFinal ? '완료' : '● 실시간 번역 중'}
+                      {isFinal ? (isKo ? '완료' : 'Final') : isKo ? '● 실시간 번역 중' : '● Translating'}
                     </span>
                   </div>
 
@@ -240,7 +255,9 @@ export function SubtitleFeed({
                       ))}
                     </div>
                   ) : (
-                    <p className="text-[14px] text-zinc-400 italic">번역 생성 중...</p>
+                    <p className="text-[14px] text-zinc-400 italic">
+                      {isKo ? '번역 생성 중...' : 'Translating...'}
+                    </p>
                   )}
                 </div>
               </div>
@@ -277,6 +294,7 @@ export function UsageGuide({
   onOpenGlossary?: () => void;
   onOpenGuide?: () => void;
 }) {
+  const { uiLang, isKo } = useStudioI18n();
   return (
     <div className="select-none flex flex-col items-center justify-center h-full text-center px-6 py-10 gap-5">
       <div className="w-16 h-16 bg-white border border-zinc-200/90 rounded-[20px] flex items-center justify-center shadow-[0_8px_24px_rgba(79,51,214,0.12),0_1px_3px_rgba(0,0,0,0.06)]">
@@ -292,13 +310,21 @@ export function UsageGuide({
       <div className="space-y-1.5 max-w-md">
         <h2 className="text-base font-bold text-zinc-900">
           {isElectron
-            ? '아래에서 회의 앱을 선택하고 [통역 시작]을 누르세요'
-            : '아래에서 [탭 공유] 후 [통역 시작]을 누르세요'}
+            ? isKo
+              ? '아래에서 회의 앱을 선택하고 [통역 시작]을 누르세요'
+              : 'Select a meeting app below and click [Start]'
+            : isKo
+              ? '아래에서 [탭 공유] 후 [통역 시작]을 누르세요'
+              : 'Click [Share Tab] below and press [Start]'}
         </h2>
         <p className="text-xs text-zinc-500 leading-relaxed">
           {isElectron
-            ? 'WeChat · Teams · Zoom 상대방 음성을 드라이버 없이 바로 번역하고, 필요 시 내 말 통역도 함께 켤 수 있습니다.'
-            : 'Teams 웹 · Google Meet · YouTube 탭 음성을 실시간 번역하고, 통역 종료 후 AI 회의록으로 정리합니다.'}
+            ? isKo
+              ? 'WeChat · Teams · Zoom 상대방 음성을 드라이버 없이 바로 번역하고, 필요 시 내 말 통역도 함께 켤 수 있습니다.'
+              : 'Translate incoming audio from WeChat, Teams, or Zoom with zero drivers, and turn on mic voice translation whenever you need to speak.'
+            : isKo
+              ? 'Teams 웹 · Google Meet · YouTube 탭 음성을 실시간 번역하고, 통역 종료 후 AI 회의록으로 정리합니다.'
+              : 'Translate audio from Teams Web, Google Meet, or YouTube tabs in real time, then generate AI meeting notes afterwards.'}
         </p>
       </div>
 
@@ -310,7 +336,11 @@ export function UsageGuide({
             className="ts-btn ts-btn-tinted-indigo px-4 py-2 text-xs font-semibold rounded-xl"
           >
             <ClockIcon size={14} />
-            <span>통역 시간 충전 필요 ({Math.floor(balanceSeconds / 60)}분 보유)</span>
+            <span>
+              {isKo
+                ? `통역 시간 충전 필요 (${formatRemainingTime(balanceSeconds, 'ko')} 보유)`
+                : `Top up hours to start (${formatRemainingTime(balanceSeconds, uiLang)} left)`}
+            </span>
           </button>
         ) : (
           <button
@@ -319,7 +349,7 @@ export function UsageGuide({
             className="ts-btn ts-btn-tinted-amber px-4 py-2 text-xs font-semibold rounded-xl"
           >
             <AlertIcon size={14} />
-            <span>Gemini API 키 설정 필요</span>
+            <span>{isKo ? 'Gemini API 키 설정 필요' : 'Gemini API Key Required'}</span>
           </button>
         )
       )}
@@ -333,7 +363,7 @@ export function UsageGuide({
               className="ts-btn ts-btn-surface text-xs font-semibold px-3.5 py-2 rounded-xl"
             >
               <BookOpenIcon size={14} className="text-violet-600" />
-              <span>단어장 설정</span>
+              <span>{isKo ? '단어장 설정' : 'Custom Glossary'}</span>
             </button>
           )}
           {onOpenGuide && (
@@ -343,7 +373,7 @@ export function UsageGuide({
               className="ts-btn ts-btn-surface text-xs font-semibold px-3.5 py-2 rounded-xl"
             >
               <SettingsGearIcon size={14} className="text-zinc-600" />
-              <span>오디오 · WeChat/Teams 세팅 가이드</span>
+              <span>{isKo ? '오디오 · WeChat/Teams 세팅 가이드' : 'Audio · WeChat/Teams Setup Guide'}</span>
             </button>
           )}
         </div>

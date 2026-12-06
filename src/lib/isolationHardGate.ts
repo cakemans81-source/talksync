@@ -82,29 +82,36 @@ function isTalkSyncVirtualOutput(device: AudioDeviceLike): boolean {
  * Pure — no DOM / MediaDevices side effects.
  */
 export function evaluateIsolationHardGate(
-  input: IsolationHardGateInput
+  input: IsolationHardGateInput,
+  uiLang: 'ko' | 'en' = 'ko'
 ): IsolationHardGateResult {
+  const isEn = uiLang === 'en';
   const blockers: IsolationBlocker[] = [];
 
   if (input.scanState === 'scanning') {
     blockers.push({
       code: 'scanning',
-      message: '오디오 장치 스캔이 끝날 때까지 기다려 주세요.',
+      message: isEn
+        ? 'Waiting for audio device scan to finish.'
+        : '오디오 장치 스캔이 끝날 때까지 기다려 주세요.',
     });
   }
 
   if (input.scanState === 'error') {
     blockers.push({
       code: 'scan_error',
-      message: '오디오 장치 스캔에 실패했습니다. 재검사 후 다시 시도해 주세요.',
+      message: isEn
+        ? 'Audio device scan failed. Please re-scan and try again.'
+        : '오디오 장치 스캔에 실패했습니다. 재검사 후 다시 시도해 주세요.',
     });
   }
 
   if (input.scanState === 'no-cable' || input.bindingMode === 'missing') {
     blockers.push({
       code: 'missing_driver',
-      message:
-        'TalkSync Virtual Speaker(Rx) / Microphone(Tx) 드라이버가 없습니다. 설치 후 재검사해 주세요.',
+      message: isEn
+        ? 'TalkSync Virtual Speaker (Rx) / Microphone (Tx) driver was not found. Install and re-scan.'
+        : 'TalkSync Virtual Speaker(Rx) / Microphone(Tx) 드라이버가 없습니다. 설치 후 재검사해 주세요.',
     });
   }
 
@@ -128,18 +135,23 @@ export function evaluateIsolationHardGate(
   if (!input.virtualMicDeviceId || input.virtualMicDeviceId === 'default') {
     blockers.push({
       code: 'virtual_tx_unset',
-      message: '가상 마이크 출력(AI 송출) 장치를 선택해 주세요.',
+      message: isEn
+        ? 'Please select a virtual microphone output device for AI outbound audio.'
+        : '가상 마이크 출력(AI 송출) 장치를 선택해 주세요.',
     });
   } else if (virtualMic && !isVirtualOutput(virtualMic)) {
     blockers.push({
       code: 'virtual_tx_not_virtual',
-      message:
-        'AI 송출은 물리 스피커가 아니라 가상 오디오 출력(TalkSync Tx / Cable Input)이어야 합니다.',
+      message: isEn
+        ? 'AI outbound must route to a virtual audio output (TalkSync Tx / Cable Input), not a physical speaker.'
+        : 'AI 송출은 물리 스피커가 아니라 가상 오디오 출력(TalkSync Tx / Cable Input)이어야 합니다.',
     });
   } else if (!virtualMic && !trustAutoExact) {
     blockers.push({
       code: 'virtual_tx_missing',
-      message: '선택한 가상 마이크 출력을 찾을 수 없습니다. 장치를 다시 선택해 주세요.',
+      message: isEn
+        ? 'Selected virtual microphone output was not found. Please select the device again.'
+        : '선택한 가상 마이크 출력을 찾을 수 없습니다. 장치를 다시 선택해 주세요.',
     });
   }
 
@@ -147,18 +159,23 @@ export function evaluateIsolationHardGate(
   if (!input.earphoneDeviceId || input.earphoneDeviceId === 'default') {
     blockers.push({
       code: 'earphone_unset',
-      message: '이어폰/헤드셋 출력 장치를 선택해 주세요. (시스템 기본값 불가)',
+      message: isEn
+        ? 'Please select a physical earphone/headset output device (System Default is blocked).'
+        : '이어폰/헤드셋 출력 장치를 선택해 주세요. (시스템 기본값 불가)',
     });
   } else if (earphone && !isPhysicalOutputDevice(earphone)) {
     blockers.push({
       code: 'earphone_virtual',
-      message:
-        '이어폰 출력은 물리 장치여야 합니다. 가상 케이블을 이어폰으로 쓰면 원음 격리가 깨집니다.',
+      message: isEn
+        ? 'Earphone output must be a physical device. Routing earphones to a virtual cable breaks isolation.'
+        : '이어폰 출력은 물리 장치여야 합니다. 가상 케이블을 이어폰으로 쓰면 원음 격리가 깨집니다.',
     });
   } else if (!earphone && !trustAutoExact) {
     blockers.push({
       code: 'earphone_missing',
-      message: '선택한 이어폰 장치를 찾을 수 없습니다. 다시 선택해 주세요.',
+      message: isEn
+        ? 'Selected earphone device was not found. Please choose it again.'
+        : '선택한 이어폰 장치를 찾을 수 없습니다. 다시 선택해 주세요.',
     });
   }
 
@@ -166,8 +183,9 @@ export function evaluateIsolationHardGate(
   if (mic && mic.deviceId !== 'default' && !isPhysicalInputDevice(mic) && isVirtualAudioDevice(mic)) {
     blockers.push({
       code: 'mic_virtual',
-      message:
-        '입력 마이크가 가상 장치입니다. 물리 마이크로 바꿔야 원음이 회의앱으로 새지 않습니다.',
+      message: isEn
+        ? 'Selected mic input is a virtual device. Switch to your physical mic to prevent echo or leakage.'
+        : '입력 마이크가 가상 장치입니다. 물리 마이크로 바꿔야 원음이 회의앱으로 새지 않습니다.',
     });
   }
 
@@ -188,8 +206,9 @@ export function evaluateIsolationHardGate(
   ) {
     blockers.push({
       code: 'pair_not_exact',
-      message:
-        '양방향 치환은 TalkSync Speaker(Rx)/Microphone(Tx) 전용 쌍이 필요합니다. 일반 VB-Cable만으로는 시작할 수 없습니다.',
+      message: isEn
+        ? 'Full voice replacement requires the TalkSync Speaker (Rx) / Microphone (Tx) device pair. Generic VB-Cable alone is not allowed.'
+        : '양방향 치환은 TalkSync Speaker(Rx)/Microphone(Tx) 전용 쌍이 필요합니다. 일반 VB-Cable만으로는 시작할 수 없습니다.',
     });
   }
 
@@ -211,22 +230,22 @@ export function evaluateIsolationHardGate(
   const checks: IsolationCheck[] = [
     {
       id: 'driver_pair',
-      label: 'TalkSync Rx/Tx 전용 장치 쌍',
+      label: isEn ? 'TalkSync Rx/Tx dedicated pair' : 'TalkSync Rx/Tx 전용 장치 쌍',
       pass: pairOk,
     },
     {
       id: 'virtual_tx',
-      label: 'AI 송출 → 가상 출력',
+      label: isEn ? 'AI outbound → Virtual output' : 'AI 송출 → 가상 출력',
       pass: virtualTxPass,
     },
     {
       id: 'physical_earphone',
-      label: '이어폰 → 물리 출력 (기본값 아님)',
+      label: isEn ? 'Earphone → Physical output (not Default)' : '이어폰 → 물리 출력 (기본값 아님)',
       pass: earphonePass,
     },
     {
       id: 'physical_mic',
-      label: '입력 → 물리 마이크',
+      label: isEn ? 'Input → Physical microphone' : '입력 → 물리 마이크',
       pass:
         !mic ||
         mic.deviceId === 'default' ||
@@ -237,15 +256,23 @@ export function evaluateIsolationHardGate(
 
   const ok = uniqueBlockers.length === 0;
   const summary = ok
-    ? '원음 격리 조건 충족 — 양방향 치환을 시작할 수 있습니다.'
-    : uniqueBlockers[0]?.message ?? '원음 격리 조건을 충족하지 못했습니다.';
+    ? isEn
+      ? 'Voice isolation ready — you can start bidirectional voice replacement.'
+      : '원음 격리 조건 충족 — 양방향 치환을 시작할 수 있습니다.'
+    : uniqueBlockers[0]?.message ??
+      (isEn ? 'Audio isolation requirements are not met.' : '원음 격리 조건을 충족하지 못했습니다.');
 
   return { ok, blockers: uniqueBlockers, checks, summary };
 }
 
 /** First blocker message for toast / button hint */
-export function isolationGateDisabledReason(result: IsolationHardGateResult): string {
+export function isolationGateDisabledReason(
+  result: IsolationHardGateResult,
+  uiLang: 'ko' | 'en' = 'ko'
+): string {
   if (result.ok) return '';
   if (result.blockers.length <= 1) return result.summary;
-  return `${result.summary} (외 ${result.blockers.length - 1}건)`;
+  return uiLang === 'en'
+    ? `${result.summary} (+${result.blockers.length - 1} more)`
+    : `${result.summary} (외 ${result.blockers.length - 1}건)`;
 }

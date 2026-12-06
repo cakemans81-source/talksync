@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SUPPORTED_LANGUAGES, type SupportedLanguageItem } from '@/lib/stt';
 import { toGeminiLiveTranslateLanguageCode } from '@/lib/geminiModels';
+import { getLanguageDisplayLabel, getLanguageOptionLabels } from '@/lib/studioI18n';
 import { CheckIcon, ChevronDownIcon, CloseIcon } from './StudioIcons';
+import { useStudioI18n } from './StudioI18nProvider';
 
 interface LanguageSelectPopoverProps {
   value: string;
@@ -22,6 +24,7 @@ export default function LanguageSelectPopover({
   variant,
   title,
 }: LanguageSelectPopoverProps) {
+  const { uiLang, isKo } = useStudioI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -122,7 +125,7 @@ export default function LanguageSelectPopover({
         className={`ts-btn ts-btn-surface text-xs font-semibold rounded-lg px-2.5 py-1 disabled:opacity-50 ${triggerAccent}`}
       >
         <span>{selected.flag}</span>
-        <span className="max-w-[130px] truncate">{selected.label}</span>
+        <span className="max-w-[130px] truncate">{getLanguageDisplayLabel(selected.code, uiLang)}</span>
         <ChevronDownIcon
           size={13}
           className={`text-zinc-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
@@ -140,7 +143,11 @@ export default function LanguageSelectPopover({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="언어 검색 (예: 태국어, 아랍어, Hindi, pt-BR)"
+              placeholder={
+                isKo
+                  ? '언어 검색 (예: 태국어, 아랍어, Hindi, pt-BR)'
+                  : 'Search languages (e.g., Japanese, Spanish, Thai, pt-BR)'
+              }
               className="w-full text-xs bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 pr-8 text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-indigo-300 focus:ring-2 focus:ring-indigo-500/15"
             />
             {query && (
@@ -150,7 +157,7 @@ export default function LanguageSelectPopover({
                   setQuery('');
                   searchInputRef.current?.focus();
                 }}
-                aria-label="검색어 지우기"
+                aria-label={isKo ? '검색어 지우기' : 'Clear search'}
                 className="ts-btn absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/60"
               >
                 <CloseIcon size={12} />
@@ -161,11 +168,12 @@ export default function LanguageSelectPopover({
           {!trimmedQuery && (
             <>
               <div className="px-1.5 pb-1 text-[10px] font-semibold text-zinc-400 tracking-wide">
-                자주 쓰는 언어
+                {isKo ? '자주 쓰는 언어' : 'Popular Languages'}
               </div>
               <div className="grid grid-cols-2 gap-1 mb-2">
                 {POPULAR_ITEMS.map((item) => {
                   const active = isSelected(item);
+                  const { primary } = getLanguageOptionLabels(item, uiLang);
                   return (
                     <button
                       key={`pop-${item.code}`}
@@ -181,7 +189,7 @@ export default function LanguageSelectPopover({
                     >
                       <span className="flex items-center gap-1.5 min-w-0">
                         <span className="shrink-0">{item.flag}</span>
-                        <span className="truncate">{item.label}</span>
+                        <span className="truncate">{primary}</span>
                       </span>
                       {active && <CheckIcon size={12} className={checkAccent} />}
                     </button>
@@ -190,7 +198,9 @@ export default function LanguageSelectPopover({
               </div>
               <div className="border-t border-zinc-100 my-1.5" />
               <div className="px-1.5 pb-1 text-[10px] font-semibold text-zinc-400 tracking-wide">
-                전체 지원 언어 ({SUPPORTED_LANGUAGES.length}개)
+                {isKo
+                  ? `전체 지원 언어 (${SUPPORTED_LANGUAGES.length}개)`
+                  : `All Supported Languages (${SUPPORTED_LANGUAGES.length})`}
               </div>
             </>
           )}
@@ -198,11 +208,12 @@ export default function LanguageSelectPopover({
           <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
             {filteredLanguages.length === 0 ? (
               <div className="py-6 text-center text-xs text-zinc-400">
-                검색 결과가 없습니다.
+                {isKo ? '검색 결과가 없습니다.' : 'No matching languages found.'}
               </div>
             ) : (
               filteredLanguages.map((item) => {
                 const active = isSelected(item);
+                const { primary, secondary } = getLanguageOptionLabels(item, uiLang);
                 return (
                   <button
                     key={item.code}
@@ -218,10 +229,10 @@ export default function LanguageSelectPopover({
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="shrink-0">{item.flag}</span>
-                      <span className="truncate font-medium">{item.label}</span>
-                      {item.nativeLabel !== item.label && (
+                      <span className="truncate font-medium">{primary}</span>
+                      {secondary && secondary !== primary && (
                         <span className="text-[11px] text-zinc-400 truncate">
-                          {item.nativeLabel}
+                          {secondary}
                         </span>
                       )}
                     </span>

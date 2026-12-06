@@ -3,6 +3,7 @@
 import { type AudioDevice } from '@/hooks/useAudioRouter';
 import { isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
 import { AlertIcon } from '@/components/studio/StudioIcons';
+import { useStudioI18n } from '@/components/studio/StudioI18nProvider';
 
 type Props = {
   label: string;
@@ -14,6 +15,7 @@ type Props = {
 };
 
 export function DeviceSelector({ label, devices, value, onChange, hint, requiresCable }: Props) {
+  const { isKo } = useStudioI18n();
   const cableDetected = devices.some(isVirtualAudioDevice);
   const showCableGuide = requiresCable && !cableDetected;
 
@@ -25,7 +27,7 @@ export function DeviceSelector({ label, devices, value, onChange, hint, requires
         onChange={(e) => onChange(e.target.value)}
         className="ts-select text-sm rounded-xl px-3 py-2 text-zinc-800 font-medium"
       >
-        <option value="default">기본 장치</option>
+        <option value="default">{isKo ? '기본 장치' : 'Default Device'}</option>
         {devices.map((d) => (
           <option key={d.deviceId} value={d.deviceId}>
             {d.label}
@@ -37,10 +39,13 @@ export function DeviceSelector({ label, devices, value, onChange, hint, requires
         <div className="mt-1 flex items-start gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-xl">
           <AlertIcon size={15} className="text-amber-600 mt-0.5" />
           <div className="text-xs text-amber-700 leading-relaxed">
-            <p className="font-medium mb-0.5">가상 오디오 드라이버 미설치</p>
+            <p className="font-medium mb-0.5">
+              {isKo ? '가상 오디오 드라이버 미설치' : 'Virtual audio driver not installed'}
+            </p>
             <p>
-              Discord/Teams 마이크 송출에는 TalkSync 전용 가상 오디오 드라이버(출시 예정)가 필요해요.
-              상대방 음성 수신 통역(Rx)은 드라이버 없이 바로 사용할 수 있습니다.
+              {isKo
+                ? 'Discord/Teams 마이크 송출에는 TalkSync 전용 가상 오디오 드라이버(출시 예정)가 필요해요. 상대방 음성 수신 통역(Rx)은 드라이버 없이 바로 사용할 수 있습니다.'
+                : 'Sending translated voice directly into Discord/Teams requires the TalkSync Virtual Audio Driver (coming soon). Listening/receiving translation (Rx) works immediately without a driver.'}
             </p>
           </div>
         </div>

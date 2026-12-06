@@ -1,4 +1,5 @@
 import { formatOAuthCallbackError } from './authSafeguards';
+import { isKoreanUi } from './studioI18n';
 import { getSupabaseClient } from './supabase';
 
 export type ElectronAuthDeepLinkResult = {
@@ -91,7 +92,11 @@ export async function launchDesktopAppWithHandoff(opts?: {
   onNotice?: (msg: string) => void;
 }): Promise<void> {
   const url = await createDesktopAuthHandoffUrl(opts?.extraParams);
-  opts?.onNotice?.('TalkSync 데스크톱 앱을 실행합니다...');
+  opts?.onNotice?.(
+    isKoreanUi()
+      ? 'TalkSync 데스크톱 앱을 실행합니다...'
+      : 'Launching TalkSync Desktop app...'
+  );
   if (typeof window !== 'undefined') {
     window.location.href = url;
   }
@@ -122,7 +127,7 @@ export async function processElectronAuthDeepLink(
         return {
           handled: true,
           signedIn: false,
-          error: '유효하지 않은 앱 연동 티켓입니다.',
+          error: isKoreanUi() ? '유효하지 않은 앱 연동 티켓입니다.' : 'Invalid desktop handoff ticket.',
         };
       }
 
@@ -132,7 +137,9 @@ export async function processElectronAuthDeepLink(
         return {
           handled: true,
           signedIn: false,
-          error: 'Supabase 환경변수가 설정되지 않았습니다.',
+          error: isKoreanUi()
+            ? 'Supabase 환경변수가 설정되지 않았습니다.'
+            : 'Supabase environment variables are not configured.',
         };
       }
 
@@ -159,7 +166,9 @@ export async function processElectronAuthDeepLink(
           error:
             typeof json.error === 'string'
               ? json.error
-              : '웹 로그인 연동 티켓 확인에 실패했습니다.',
+              : isKoreanUi()
+                ? '웹 로그인 연동 티켓 확인에 실패했습니다.'
+                : 'Failed to verify web-to-desktop handoff ticket.',
         };
       }
 
@@ -174,7 +183,9 @@ export async function processElectronAuthDeepLink(
             signedIn: false,
             error:
               formatOAuthCallbackError(otpErr.code, otpErr.message) ||
-              '웹 계정 세션 검증에 실패했습니다.',
+              (isKoreanUi()
+                ? '웹 계정 세션 검증에 실패했습니다.'
+                : 'Failed to verify web account session.'),
           };
         }
         return { handled: true, signedIn: true };
@@ -212,7 +223,9 @@ export async function processElectronAuthDeepLink(
           signedIn: false,
           error:
             formatOAuthCallbackError(exchangeErr.code, exchangeErr.message) ||
-            '로그인 콜백 처리에 실패했습니다.',
+            (isKoreanUi()
+              ? '로그인 콜백 처리에 실패했습니다.'
+              : 'Failed to process sign-in callback.'),
         };
       }
       return { handled: true, signedIn: true };
@@ -229,7 +242,9 @@ export async function processElectronAuthDeepLink(
           signedIn: false,
           error:
             formatOAuthCallbackError(sessionErr.code, sessionErr.message) ||
-            '로그인 세션 설정에 실패했습니다.',
+            (isKoreanUi()
+              ? '로그인 세션 설정에 실패했습니다.'
+              : 'Failed to establish sign-in session.'),
         };
       }
       return { handled: true, signedIn: true };
@@ -241,7 +256,12 @@ export async function processElectronAuthDeepLink(
     return {
       handled: true,
       signedIn: false,
-      error: err instanceof Error ? err.message : '로그인 딥링크 처리 중 오류가 발생했습니다.',
+      error:
+        err instanceof Error
+          ? err.message
+          : isKoreanUi()
+            ? '로그인 딥링크 처리 중 오류가 발생했습니다.'
+            : 'An error occurred while handling the sign-in deep link.',
     };
   }
 }

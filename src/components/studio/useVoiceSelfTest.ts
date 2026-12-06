@@ -15,6 +15,7 @@ import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
   toGeminiLiveTranslateLanguageCode,
 } from '@/lib/geminiModels';
+import { isKoreanUi } from '@/lib/studioI18n';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { buildLiveTranslateInstruction } from './liveInstructions';
 
@@ -186,7 +187,11 @@ export function useVoiceSelfTest() {
     const samples = audioResultRef.current;
     if (!samples || samples.length === 0) {
       setSyncedState('error');
-      setError('인식된 음성이 없습니다. 마이크 가까이에서 한 문장 말씀해 주세요.');
+      setError(
+        isKoreanUi()
+          ? '인식된 음성이 없습니다. 마이크 가까이에서 한 문장 말씀해 주세요.'
+          : 'No voice detected. Please speak a sentence closer to your microphone.'
+      );
       return;
     }
 
@@ -228,7 +233,15 @@ export function useVoiceSelfTest() {
     } catch (err) {
       if (runSeqRef.current !== seq) return;
       setSyncedState('error');
-      setError(err instanceof Error ? `재생 오류: ${err.message}` : '음성 재생에 실패했습니다.');
+      setError(
+        err instanceof Error
+          ? isKoreanUi()
+            ? `재생 오류: ${err.message}`
+            : `Playback error: ${err.message}`
+          : isKoreanUi()
+            ? '음성 재생에 실패했습니다.'
+            : 'Audio playback failed.'
+      );
     }
   }, [setSyncedState, stopPlaybackOnly]);
 
@@ -242,7 +255,11 @@ export function useVoiceSelfTest() {
     if (combined.length === 0) {
       audioResultRef.current = null;
       setSyncedState('error');
-      setError('인식된 음성이 없습니다. 마이크 가까이에서 한 문장 말씀해 주세요.');
+      setError(
+        isKoreanUi()
+          ? '인식된 음성이 없습니다. 마이크 가까이에서 한 문장 말씀해 주세요.'
+          : 'No voice detected. Please speak a sentence closer to your microphone.'
+      );
       return;
     }
 
@@ -376,8 +393,12 @@ export function useVoiceSelfTest() {
         setSyncedState('error');
         setError(
           err instanceof Error
-            ? `마이크 연결 실패: ${err.message}`
-            : '마이크 권한 또는 장치를 확인해 주세요.'
+            ? isKoreanUi()
+              ? `마이크 연결 실패: ${err.message}`
+              : `Mic connection failed: ${err.message}`
+            : isKoreanUi()
+              ? '마이크 권한 또는 장치를 확인해 주세요.'
+              : 'Please check microphone permissions or device settings.'
         );
         return;
       }
@@ -459,7 +480,13 @@ export function useVoiceSelfTest() {
               if (runSeqRef.current !== seq) return;
               teardownCaptureAndSocket();
               setSyncedState('error');
-              setError(err instanceof Error ? err.message : '마이크 스트리밍에 실패했습니다.');
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : isKoreanUi()
+                    ? '마이크 스트리밍에 실패했습니다.'
+                    : 'Failed to stream microphone audio.'
+              );
             });
           return;
         }

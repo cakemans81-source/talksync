@@ -10,6 +10,7 @@ import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
   toGeminiLiveTranslateLanguageCode,
 } from '@/lib/geminiModels';
+import { isKoreanUi } from '@/lib/studioI18n';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import type { BrowserTabLiveTranslateState } from '@/components/audio/BrowserTabTranslatePanel';
 import { buildBrowserTabRxInstruction } from './liveInstructions';
@@ -87,7 +88,11 @@ export function useBrowserTabRx({
         disconnectBrowserTabLive();
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setBrowserTabRxState('error');
-        setBrowserTabRxError('오디오 track이 없습니다. 공유 창에서 오디오 공유를 켜 주세요.');
+        setBrowserTabRxError(
+          isKoreanUi()
+            ? '오디오 track이 없습니다. 공유 창에서 오디오 공유를 켜 주세요.'
+            : 'No audio track detected. Please enable "Share tab audio" in the picker.'
+        );
         return;
       }
 
@@ -129,7 +134,13 @@ export function useBrowserTabRx({
           disconnectBrowserTabLive();
           setBrowserTabRxState('error');
           setBrowserTabRxError(
-            err instanceof Error ? `오디오 스트리밍 시작 실패: ${err.message}` : '오디오 스트리밍 시작 실패'
+            err instanceof Error
+              ? isKoreanUi()
+                ? `오디오 스트리밍 시작 실패: ${err.message}`
+                : `Failed to start audio stream: ${err.message}`
+              : isKoreanUi()
+                ? '오디오 스트리밍 시작 실패'
+                : 'Failed to start audio stream'
           );
         });
     }
@@ -151,7 +162,11 @@ export function useBrowserTabRx({
       stopBrowserTabStreamRef.current?.();
       stopBrowserTabStreamRef.current = null;
       setBrowserTabRxState('stopped');
-      setBrowserTabRxError('Gemini Live Translate 연결이 종료되었습니다.');
+      setBrowserTabRxError(
+        isKoreanUi()
+          ? 'Gemini Live Translate 연결이 종료되었습니다.'
+          : 'Gemini Live Translate connection closed.'
+      );
     }
   }, [
     browserTabAudio.audioTrack,
@@ -167,7 +182,12 @@ export function useBrowserTabRx({
     if (!browserTabRxStartedRef.current) return;
     if (browserTabAudio.state !== 'sharing' || !browserTabAudio.hasAudioTrack) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      stopBrowserTabTranslate('공유가 중단되어 Browser Tab Live Translate를 정리했습니다.', 'stopped');
+      stopBrowserTabTranslate(
+        isKoreanUi()
+          ? '공유가 중단되어 Browser Tab Live Translate를 정리했습니다.'
+          : 'Browser Tab Live Translate stopped because screen/tab sharing ended.',
+        'stopped'
+      );
     }
   }, [browserTabAudio.state, browserTabAudio.hasAudioTrack, stopBrowserTabTranslate]);
 
@@ -229,19 +249,31 @@ export function useBrowserTabRx({
     customGlossary?: readonly GlossaryEntry[];
   }): Promise<boolean> {
     if (!apiKey && !ephemeralToken) {
-      setBrowserTabRxError('Gemini API 키 또는 시간 이용권이 필요합니다.');
+      setBrowserTabRxError(
+        isKoreanUi()
+          ? 'Gemini API 키 또는 시간 이용권이 필요합니다.'
+          : 'A Gemini API key or active Time Pass balance is required.'
+      );
       onMissingApiKey();
       return false;
     }
 
     if (liveActive) {
-      setBrowserTabRxError('양방향 Live Translate가 실행 중입니다. 먼저 중지한 뒤 Browser Tab 통역을 시작해 주세요.');
+      setBrowserTabRxError(
+        isKoreanUi()
+          ? '양방향 Live Translate가 실행 중입니다. 먼저 중지한 뒤 Browser Tab 통역을 시작해 주세요.'
+          : 'Bidirectional Live Translate is active. Please stop it before starting Browser Tab mode.'
+      );
       return false;
     }
 
     if (!hasLiveTrack()) {
       setBrowserTabRxState('error');
-      setBrowserTabRxError('오디오 track이 없습니다. 먼저 브라우저/탭 오디오를 공유해 주세요.');
+      setBrowserTabRxError(
+        isKoreanUi()
+          ? '오디오 track이 없습니다. 먼저 브라우저/탭 오디오를 공유해 주세요.'
+          : 'No audio track found. Please share a browser tab with audio first.'
+      );
       return false;
     }
 
@@ -280,7 +312,15 @@ export function useBrowserTabRx({
       browserTabRxStartedRef.current = false;
       browserTabRxWasReadyRef.current = false;
       setBrowserTabRxState('error');
-      setBrowserTabRxError(err instanceof Error ? `연결 실패: ${err.message}` : '연결 실패');
+      setBrowserTabRxError(
+        err instanceof Error
+          ? isKoreanUi()
+            ? `연결 실패: ${err.message}`
+            : `Connection failed: ${err.message}`
+          : isKoreanUi()
+            ? '연결 실패'
+            : 'Connection failed'
+      );
       return false;
     }
   }

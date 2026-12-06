@@ -6,6 +6,7 @@ import {
   OverlayResizableShell,
   useOverlayPointerDrag,
 } from '@/components/overlay/OverlayResizableShell';
+import { StudioI18nProvider, useStudioI18n } from '@/components/studio/StudioI18nProvider';
 import type { OverlaySubtitlePayload, OverlayWindowState } from '@/types/electron';
 
 const TRANSCRIPT_FONT_SIZES = [12, 14, 16, 18, 22] as const;
@@ -21,6 +22,15 @@ const BG_CLASS: Record<OpacityPreset, string> = {
 };
 
 export default function TranscriptOverlayPage() {
+  return (
+    <StudioI18nProvider>
+      <TranscriptOverlayContent />
+    </StudioI18nProvider>
+  );
+}
+
+function TranscriptOverlayContent() {
+  const { isKo } = useStudioI18n();
   const [payload, setPayload] = useState<OverlaySubtitlePayload>({
     subtitles: [],
     active: false,
@@ -126,7 +136,9 @@ export default function TranscriptOverlayPage() {
                   payload.active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
                 }`}
               />
-              <span className="font-semibold text-white/95 truncate">📄 원문 · 번역</span>
+              <span className="font-semibold text-white/95 truncate">
+                📄 {isKo ? '원문 · 번역' : 'Source · Translation'}
+              </span>
               {payload.subtitles.length > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-zinc-200 shrink-0">
                   {payload.subtitles.length}
@@ -144,7 +156,7 @@ export default function TranscriptOverlayPage() {
                   type="button"
                   onClick={() => stepFontSize(-1)}
                   disabled={fontPx === TRANSCRIPT_FONT_SIZES[0]}
-                  title="글자 작게"
+                  title={isKo ? '글자 작게' : 'Decrease font size'}
                   className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
                 >
                   −
@@ -152,7 +164,7 @@ export default function TranscriptOverlayPage() {
                 <button
                   type="button"
                   onClick={() => setShowFontPicker((prev) => !prev)}
-                  title="폰트 크기 선택"
+                  title={isKo ? '폰트 크기 선택' : 'Select font size'}
                   className={`px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
                     showFontPicker
                       ? 'bg-indigo-500/80 text-white'
@@ -165,7 +177,7 @@ export default function TranscriptOverlayPage() {
                   type="button"
                   onClick={() => stepFontSize(1)}
                   disabled={fontPx === TRANSCRIPT_FONT_SIZES[TRANSCRIPT_FONT_SIZES.length - 1]}
-                  title="글자 크게"
+                  title={isKo ? '글자 크게' : 'Increase font size'}
                   className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
                 >
                   +
@@ -174,7 +186,7 @@ export default function TranscriptOverlayPage() {
               <button
                 type="button"
                 onClick={cycleOpacity}
-                title="배경 투명도 변경"
+                title={isKo ? '배경 투명도 변경' : 'Cycle background opacity'}
                 className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-zinc-100 transition-colors"
               >
                 {opacity}%
@@ -182,10 +194,10 @@ export default function TranscriptOverlayPage() {
               <button
                 type="button"
                 onClick={() => void window.electronAPI?.toggleTranscriptOverlay?.()}
-                title="원문창 숨기기"
+                title={isKo ? '원문창 숨기기' : 'Hide transcript window'}
                 className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/25 text-[10px] text-zinc-100 transition-colors"
               >
-                숨기기 ✕
+                {isKo ? '숨기기 ✕' : 'Hide ✕'}
               </button>
             </div>
           </div>
@@ -226,8 +238,12 @@ export default function TranscriptOverlayPage() {
               <div className="h-full flex items-center justify-center text-center px-4">
                 <p className="text-xs text-zinc-400 leading-relaxed">
                   {payload.active
-                    ? '대화가 감지되면 원문과 번역 내역이 실시간으로 누적 표시됩니다.'
-                    : '통역을 시작하면 원문과 번역 기록을 이곳에서 한눈에 볼 수 있습니다.'}
+                    ? isKo
+                      ? '대화가 감지되면 원문과 번역 내역이 실시간으로 누적 표시됩니다.'
+                      : 'Original speech and translations will accumulate here in real time.'
+                    : isKo
+                      ? '통역을 시작하면 원문과 번역 기록을 이곳에서 한눈에 볼 수 있습니다.'
+                      : 'Start translating to view the running bilingual transcript here.'}
                 </p>
               </div>
             ) : (
@@ -246,7 +262,13 @@ export default function TranscriptOverlayPage() {
                             : 'bg-emerald-500/30 text-emerald-200'
                         }`}
                       >
-                        {isTx ? '내 말 (송출)' : '상대방 (수신)'}
+                        {isTx
+                          ? isKo
+                            ? '내 말 (송출)'
+                            : 'Me (Sent)'
+                          : isKo
+                            ? '상대방 (수신)'
+                            : 'Counterpart (Rx)'}
                       </span>
                     </div>
                     {item.sourceText && (
@@ -261,7 +283,7 @@ export default function TranscriptOverlayPage() {
                       style={{ fontSize: `${fontPx}px` }}
                       className="font-medium text-white leading-relaxed break-words"
                     >
-                      {item.text || '번역 중...'}
+                      {item.text || (isKo ? '번역 중...' : 'Translating...')}
                     </p>
                   </div>
                 );

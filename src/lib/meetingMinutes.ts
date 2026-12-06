@@ -32,42 +32,69 @@ export function formatTranscriptMarkdown(
     peerLangLabel: string;
     summaryMarkdown?: string;
     generatedAt?: Date;
+    uiLang?: 'ko' | 'en';
   }
 ): string {
-  const createdAt = (meta.generatedAt ?? new Date()).toLocaleString('ko-KR');
-  const title = meta.title?.trim() || 'TalkSync 실시간 통역 회의록';
-  const lines: string[] = [
-    `# ${title}`,
-    '',
-    `- 생성 일시: ${createdAt}`,
-    `- 통역 언어: 내 언어(${meta.myLangLabel}) ⇄ 상대 언어(${meta.peerLangLabel})`,
-    ...(meta.domainLabel ? [`- 통역 프리셋: ${meta.domainLabel}`] : []),
-    `- 총 발화 수: ${turns.length}건`,
-    '',
-  ];
+  const isEn = meta.uiLang === 'en';
+  const createdAt = (meta.generatedAt ?? new Date()).toLocaleString(isEn ? 'en-US' : 'ko-KR');
+  const title =
+    meta.title?.trim() ||
+    (isEn ? 'TalkSync Live Translation Minutes' : 'TalkSync 실시간 통역 회의록');
+  const lines: string[] = isEn
+    ? [
+        `# ${title}`,
+        '',
+        `- Generated: ${createdAt}`,
+        `- Languages: My Language (${meta.myLangLabel}) ⇄ Counterpart (${meta.peerLangLabel})`,
+        ...(meta.domainLabel ? [`- Preset: ${meta.domainLabel}`] : []),
+        `- Total Turns: ${turns.length}`,
+        '',
+      ]
+    : [
+        `# ${title}`,
+        '',
+        `- 생성 일시: ${createdAt}`,
+        `- 통역 언어: 내 언어(${meta.myLangLabel}) ⇄ 상대 언어(${meta.peerLangLabel})`,
+        ...(meta.domainLabel ? [`- 통역 프리셋: ${meta.domainLabel}`] : []),
+        `- 총 발화 수: ${turns.length}건`,
+        '',
+      ];
 
   if (meta.summaryMarkdown?.trim()) {
-    lines.push('## 🤖 AI 핵심 회의록 요약', '', meta.summaryMarkdown.trim(), '', '---', '');
+    lines.push(
+      isEn ? '## 🤖 AI Key Summary' : '## 🤖 AI 핵심 회의록 요약',
+      '',
+      meta.summaryMarkdown.trim(),
+      '',
+      '---',
+      ''
+    );
   }
 
-  lines.push('## 📝 전체 원문 · 통역 대본', '');
+  lines.push(isEn ? '## 📝 Full Source & Translated Transcript' : '## 📝 전체 원문 · 통역 대본', '');
 
   if (turns.length === 0) {
-    lines.push('*(기록된 발화가 없습니다.)*');
+    lines.push(isEn ? '*(No speech turns recorded.)*' : '*(기록된 발화가 없습니다.)*');
     return lines.join('\n');
   }
 
   for (const turn of turns) {
     const timeStr = formatTime(turn.timestamp);
-    const roleTag = turn.speaker === 'tx' ? '🎙 나 (송출)' : '🎧 상대방 (수신)';
+    const roleTag = isEn
+      ? turn.speaker === 'tx'
+        ? '🎙 Me (Sent)'
+        : '🎧 Counterpart (Received)'
+      : turn.speaker === 'tx'
+        ? '🎙 나 (송출)'
+        : '🎧 상대방 (수신)';
     const labelSuffix = turn.speakerLabel ? ` · ${turn.speakerLabel}` : '';
     const header = timeStr ? `### [${timeStr}] ${roleTag}${labelSuffix}` : `### ${roleTag}${labelSuffix}`;
     lines.push(header);
     if (turn.sourceText?.trim()) {
-      lines.push(`- 원문: ${turn.sourceText.trim()}`);
+      lines.push(`${isEn ? '- Source: ' : '- 원문: '}${turn.sourceText.trim()}`);
     }
     if (turn.translatedText?.trim()) {
-      lines.push(`- 통역: ${turn.translatedText.trim()}`);
+      lines.push(`${isEn ? '- Translation: ' : '- 통역: '}${turn.translatedText.trim()}`);
     }
     lines.push('');
   }
@@ -103,19 +130,35 @@ export function buildMeetingSummaryPrompt(
       dialogueBlock.slice(dialogueBlock.length - MAX_SUMMARY_PROMPT_CHARS);
   }
 
+  const normalizedDomain = opts.domainLabel?.trim();
   const domainNote =
-    opts.domainLabel && !opts.domainLabel.startsWith('일반')
-      ? `Terminology context: ${opts.domainLabel} (use only to interpret domain terms accurately; do NOT force domain-specific sections if not discussed).`
+    normalizedDomain && !normalizedDomain.startsWith('일반') && !normalizedDomain.startsWith('General')
+      ? `Terminology context: ${normalizedDomain} (use only to interpret domain terms accurately; do NOT force domain-specific sections if not discussed).`
       : '';
+
+  const isKoreanOutput =
+    opts.outputLanguageLabel.trim() === '한국어' ||
+    opts.outputLanguageLabel.trim().toLowerCase() === 'korean';
+
+  const headingsBlock = isKoreanOutput
+    ? [
+        'Organize the summary naturally based on what was actually discussed, without rigid templates or empty placeholder sections (never output "언급 없음"):',
+        '- Start with "### 📌 핵심 요약" (2–4 concise sentences summarizing the overall topic and key takeaways).',
+        '- Follow with "### 📝 주요 내용 정리" (clean bullet points grouped naturally by topic or flow; include any important figures, facts, or agreements naturally here).',
+        '- ONLY IF concrete follow-up tasks, schedules, or action items were explicitly discussed, add "### ✅ 향후 일정 · 할 일" at the end; omit this heading completely if none were mentioned.',
+      ]
+    : [
+        `Organize the summary naturally in ${opts.outputLanguageLabel} based on what was actually discussed, without rigid templates or empty placeholder sections (never write "None mentioned" / "N/A"):`,
+        `- Start with a localized heading matching "### 📌 Key Summary" in ${opts.outputLanguageLabel} (2–4 concise sentences summarizing the overall topic and key takeaways).`,
+        `- Follow with a localized heading matching "### 📝 Key Points" in ${opts.outputLanguageLabel} (clean bullet points grouped naturally by topic or flow; include any important figures, facts, or agreements naturally here).`,
+        `- ONLY IF concrete follow-up tasks, schedules, or action items were explicitly discussed, add a localized heading matching "### ✅ Next Steps & Action Items" in ${opts.outputLanguageLabel} at the end; omit this section completely if none were mentioned.`,
+      ];
 
   return [
     `You are a clear, accurate conversation and content summary assistant. Write the entire summary in ${opts.outputLanguageLabel}.`,
     domainNote,
     'Strict rule: ONLY summarize facts, points, numbers, and details explicitly present in the transcript below. Never invent or extrapolate unstated information.',
-    'Organize the summary naturally based on what was actually discussed, without rigid templates or empty placeholder sections (never output "언급 없음"):',
-    '- Start with "### 📌 핵심 요약" (2–4 concise sentences summarizing the overall topic and key takeaways).',
-    '- Follow with "### 📝 주요 내용 정리" (clean bullet points grouped naturally by topic or flow; include any important figures, facts, or agreements naturally here).',
-    '- ONLY IF concrete follow-up tasks, schedules, or action items were explicitly discussed, add "### ✅ 향후 일정 · 할 일" at the end; omit this heading completely if none were mentioned.',
+    ...headingsBlock,
     '',
     'Transcript:',
     dialogueBlock || '(No speech recorded)',

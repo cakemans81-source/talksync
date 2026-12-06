@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useAudioRouter } from '@/hooks/useAudioRouter';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import { useManagedLiveSession, type ManagedChannelId } from '@/hooks/useManagedLiveSession';
-import { getDomainPreset, type DomainPresetId } from '@/lib/domainPresets';
+import { type DomainPresetId } from '@/lib/domainPresets';
 import { sanitizeGlossaryEntries, type GlossaryEntry } from '@/lib/customGlossary';
 import { formatTranscriptMarkdown, type TranscriptTurnInput } from '@/lib/meetingMinutes';
 import { requestMeetingSummary } from '@/lib/meetingSummaryClient';
@@ -60,6 +60,12 @@ import { ManualDeviceSelectors } from '@/components/studio/ManualDeviceSelectors
 import { MeetingSummaryModal } from '@/components/studio/MeetingSummaryModal';
 import { openExternal } from '@/components/studio/openExternal';
 import { StudioHeader } from '@/components/studio/StudioHeader';
+import { StudioI18nProvider, useStudioI18n } from '@/components/studio/StudioI18nProvider';
+import {
+  getDomainPresetText,
+  getLanguageDisplayLabel,
+  isKoreanUi,
+} from '@/lib/studioI18n';
 import {
   AlertIcon,
   CheckIcon,
@@ -84,6 +90,15 @@ import { useVirtualCableCheck } from '@/components/studio/useVirtualCableCheck';
 // 메인 Studio 페이지
 // ─────────────────────────────────────────────
 export default function StudioPage() {
+  return (
+    <StudioI18nProvider>
+      <StudioPageContent />
+    </StudioI18nProvider>
+  );
+}
+
+function StudioPageContent() {
+  const { uiLang, isKo } = useStudioI18n();
   const pipeline = useAudioRouter();
   // useAudioRouter / useGeminiLive는 매 렌더 새 객체를 반환하므로 deps에는 안정적인 useCallback 멤버만 사용
   // (pipeline.isMicActive / isSysActive는 getter — 호출 시점에 직접 읽음)
@@ -205,9 +220,13 @@ export default function StudioPage() {
       })
       .catch(() => {
         setShowLoginModal(true);
-        setLiveToast('로그인 상태를 확인할 수 없습니다. 먼저 로그인해 주세요.');
+        setLiveToast(
+          isKo
+            ? '로그인 상태를 확인할 수 없습니다. 먼저 로그인해 주세요.'
+            : 'Unable to verify sign-in status. Please sign in first.'
+        );
       });
-  }, [userId]);
+  }, [isKo, userId]);
 
   // ── 자막 추가/갱신 (Rx / Tx / Browser Tab / Target App 공용) ──────────
   const upsertTranscript = useCallback(
@@ -298,8 +317,8 @@ export default function StudioPage() {
   });
   const targetAppCapture = targetAppRx.capture;
 
-  const listenLanguageLabel = SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.label ?? micLang;
-  const meetingVoiceLanguageLabel = SUPPORTED_LANGUAGES.find((l) => l.code === sysLang)?.label ?? sysLang;
+  const listenLanguageLabel = getLanguageDisplayLabel(micLang, uiLang);
+  const meetingVoiceLanguageLabel = getLanguageDisplayLabel(sysLang, uiLang);
 
   // ── Electron 환경 & 오버레이 상태 감지 ──────
   useEffect(() => {
@@ -343,10 +362,15 @@ export default function StudioPage() {
     } catch (err) {
       setUpdateProgress({
         stage: 'error',
-        message: err instanceof Error ? err.message : '업데이트 중 오류가 발생했습니다.',
+        message:
+          err instanceof Error
+            ? err.message
+            : isKo
+              ? '업데이트 중 오류가 발생했습니다.'
+              : 'An error occurred while updating.',
       });
     }
-  }, [appUpdateInfo]);
+  }, [appUpdateInfo, isKo]);
 
   const minRequiredDesktopVersion = managed.wallet?.minDesktopVersion;
   const forceDesktopUpdate =
@@ -472,7 +496,7 @@ export default function StudioPage() {
           setUserId(signedUser.id);
           await hydrateAuthenticatedUser(signedUser.id);
           if (notifyToast) {
-            setLiveToast('✓ 로그인되었습니다!');
+            setLiveToast(isKoreanUi() ? '✓ 로그인되었습니다!' : '✓ Signed in successfully!');
           }
         }
         return;
@@ -480,7 +504,11 @@ export default function StudioPage() {
 
       if (res.fallbackProvider) {
         setShowLoginModal(true);
-        setLoginModalError('보안 확인을 위해 아래 버튼을 눌러 다시 한 번 로그인해 주세요.');
+        setLoginModalError(
+          isKoreanUi()
+            ? '보안 확인을 위해 아래 버튼을 눌러 다시 한 번 로그인해 주세요.'
+            : 'For security verification, please sign in once more using the button below.'
+        );
         return;
       }
 
@@ -643,12 +671,20 @@ export default function StudioPage() {
           })
           .catch((err: Error) => {
             stopLiveSysVADRef.current = null;
-            setLiveToast(`시스템 오디오 스트리밍 실패: ${err.message}`);
+            setLiveToast(
+              isKo
+                ? `시스템 오디오 스트리밍 실패: ${err.message}`
+                : `System audio streaming failed: ${err.message}`
+            );
             handleLiveStop();
           });
       } else {
         queueMicrotask(() => {
-          setLiveToast('시스템 오디오 캡처가 비활성 상태입니다. 위 앱별 통역 패널을 권장합니다.');
+          setLiveToast(
+            isKo
+              ? '시스템 오디오 캡처가 비활성 상태입니다. 위 앱별 통역 패널을 권장합니다.'
+              : 'System audio capture is inactive. We recommend using the App Audio Translation panel.'
+          );
         });
       }
     }
@@ -667,7 +703,11 @@ export default function StudioPage() {
       stopLiveSysVADRef.current?.();
       stopLiveSysVADRef.current = null;
       queueMicrotask(() => {
-        setLiveToast('Gemini Live Translate 연결이 끊겼습니다. 다시 시작해 주세요.');
+        setLiveToast(
+          isKo
+            ? 'Gemini Live Translate 연결이 끊겼습니다. 다시 시작해 주세요.'
+            : 'Gemini Live Translate connection closed. Please restart.'
+        );
         setLiveActive(false);
       });
     }
@@ -703,8 +743,8 @@ export default function StudioPage() {
     ]
   );
   const isolationGate = useMemo(
-    () => evaluateIsolationHardGate(buildIsolationGateInput()),
-    [buildIsolationGateInput]
+    () => evaluateIsolationHardGate(buildIsolationGateInput(), uiLang),
+    [buildIsolationGateInput, uiLang]
   );
 
   function runWithAudioConsent(action: () => void) {
@@ -729,10 +769,18 @@ export default function StudioPage() {
       if (!res) return null;
       if (res.fallbackToByok) {
         if (apiKey) {
-          setLiveToast('서버 공용 GEMINI_API_KEY 시크릿 미설정 상태여서 개인 BYOK 키로 연결합니다.');
+          setLiveToast(
+            isKo
+              ? '서버 공용 GEMINI_API_KEY 시크릿 미설정 상태여서 개인 BYOK 키로 연결합니다.'
+              : 'Server GEMINI_API_KEY is not configured; connecting with your personal BYOK key.'
+          );
           return { apiKey };
         }
-        setLiveToast('서버 공용 GEMINI_API_KEY 시크릿 설정 전입니다. 개인 Gemini API 키를 입력해 주세요.');
+        setLiveToast(
+          isKo
+            ? '서버 공용 GEMINI_API_KEY 시크릿 설정 전입니다. 개인 Gemini API 키를 입력해 주세요.'
+            : 'Server GEMINI_API_KEY is not configured yet. Please enter your personal Gemini API key.'
+        );
         openApiKeyModal();
         return null;
       }
@@ -837,18 +885,26 @@ export default function StudioPage() {
 
   async function startLiveWithAuth() {
     if (browserTabRx.isRunning()) {
-      setLiveToast('Browser Tab Live Translate가 실행 중입니다. 먼저 중지해 주세요.');
+      setLiveToast(
+        isKo
+          ? 'Browser Tab Live Translate가 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Browser Tab Live Translate is running. Please stop it first.'
+      );
       return;
     }
 
     if (targetAppRx.isRunning()) {
-      setLiveToast('데스크톱 앱 통역이 실행 중입니다. 먼저 중지해 주세요.');
+      setLiveToast(
+        isKo
+          ? '데스크톱 앱 통역이 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Desktop App Translation is running. Please stop it first.'
+      );
       return;
     }
 
-    const gate = evaluateIsolationHardGate(buildIsolationGateInput());
+    const gate = evaluateIsolationHardGate(buildIsolationGateInput(), uiLang);
     if (!gate.ok) {
-      setLiveToast(isolationGateDisabledReason(gate));
+      setLiveToast(isolationGateDisabledReason(gate, uiLang));
       return;
     }
 
@@ -856,8 +912,12 @@ export default function StudioPage() {
       try {
         await pipeline.captureSystemAudio();
       } catch (e) {
-        const msg = e instanceof Error ? e.message : '시스템 오디오 캡처 실패';
-        setLiveToast(`${msg} — 상대방 음성을 들으려면 데스크톱 앱별 통역 패널을 이용해 주세요.`);
+        const msg = e instanceof Error ? e.message : isKo ? '시스템 오디오 캡처 실패' : 'System audio capture failed';
+        setLiveToast(
+          isKo
+            ? `${msg} — 상대방 음성을 들으려면 데스크톱 앱별 통역 패널을 이용해 주세요.`
+            : `${msg} — Please use the App Audio Translation panel to listen to counterpart speech.`
+        );
         return;
       }
     }
@@ -902,7 +962,7 @@ export default function StudioPage() {
       translationTargetLanguageCode: targetLanguageCode,
       ...(systemInstruction ? { systemInstruction } : {}),
     }).catch((err: Error) => {
-      setLiveToast(`수신(Rx) 연결 실패: ${err.message}`);
+      setLiveToast(isKo ? `수신(Rx) 연결 실패: ${err.message}` : `Rx connection failed: ${err.message}`);
       liveStartedRef.current = false;
       setLiveActive(false);
       void managed.releaseChannelSession('rx');
@@ -937,11 +997,19 @@ export default function StudioPage() {
 
   async function startTargetAppWithAuth() {
     if (liveActive) {
-      setLiveToast('원클릭 양방향 치환이 실행 중입니다. 먼저 중지해 주세요.');
+      setLiveToast(
+        isKo
+          ? '원클릭 양방향 치환이 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Bidirectional voice replacement is running. Please stop it first.'
+      );
       return;
     }
     if (browserTabRx.isRunning()) {
-      setLiveToast('브라우저/탭 오디오 통역이 실행 중입니다. 먼저 중지해 주세요.');
+      setLiveToast(
+        isKo
+          ? '브라우저/탭 오디오 통역이 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Browser Tab translation is running. Please stop it first.'
+      );
       return;
     }
 
@@ -984,15 +1052,27 @@ export default function StudioPage() {
 
   async function startBrowserTabWithAuth() {
     if (targetAppRx.isRunning()) {
-      setLiveToast('데스크톱 앱 통역이 실행 중입니다. 먼저 중지해 주세요.');
+      setLiveToast(
+        isKo
+          ? '데스크톱 앱 통역이 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Desktop App Translation is running. Please stop it first.'
+      );
       return;
     }
     if (liveActive) {
-      setLiveToast('원클릭 양방향 치환이 실행 중입니다. 먼저 중지해 주세요.');
+      setLiveToast(
+        isKo
+          ? '원클릭 양방향 치환이 실행 중입니다. 먼저 중지해 주세요.'
+          : 'Bidirectional voice replacement is running. Please stop it first.'
+      );
       return;
     }
     if (!browserTabRx.hasLiveTrack()) {
-      setLiveToast('오디오 트랙이 없습니다. 먼저 브라우저/탭 오디오를 공유해 주세요.');
+      setLiveToast(
+        isKo
+          ? '오디오 트랙이 없습니다. 먼저 브라우저/탭 오디오를 공유해 주세요.'
+          : 'No audio track found. Please share browser/tab audio first.'
+      );
       return;
     }
 
@@ -1026,7 +1106,8 @@ export default function StudioPage() {
   // Isolation hard-gate is source of truth; virtualCableReady remains for banner timing only
   const fullVoiceReplacementReady = isolationGate.ok && virtualCableReady !== false;
   const isolationDisabledReason =
-    isolationGateDisabledReason(isolationGate) || '양방향 치환 모드는 드라이버 필요';
+    isolationGateDisabledReason(isolationGate, uiLang) ||
+    (isKo ? '양방향 치환 모드는 드라이버 필요' : 'Driver required for bidirectional mode');
   const livePhase: LivePhase =
     isSpeakingLive   ? 'speaking'
     : isVADProcessing  ? 'processing'
@@ -1077,7 +1158,18 @@ export default function StudioPage() {
 
   const isManagedMode = managed.authMode === 'managed' && managed.isManagedReady;
   const authReady = isManagedMode ? managed.canStartManaged : Boolean(apiKey);
-  const authMissingLabel = !userId && !apiKey ? '로그인 필요' : isManagedMode ? '시간 충전 필요' : 'API 키 필요';
+  const authMissingLabel =
+    !userId && !apiKey
+      ? isKo
+        ? '로그인 필요'
+        : 'Sign In'
+      : isManagedMode
+        ? isKo
+          ? '시간 충전 필요'
+          : 'Top Up'
+        : isKo
+          ? 'API 키 필요'
+          : 'Set Key';
   const showSubtitleFeed = anySessionActive || liveSubtitles.length > 0;
   const feedPhase: LivePhase = liveActive
     ? livePhase
@@ -1093,7 +1185,7 @@ export default function StudioPage() {
     });
   }, [liveSubtitles, anySessionActive, listenLanguageLabel]);
 
-  const activePreset = getDomainPreset(domainPreset);
+  const activePreset = getDomainPresetText(domainPreset, uiLang);
 
   const summaryTurns: TranscriptTurnInput[] = useMemo(
     () =>
@@ -1122,7 +1214,11 @@ export default function StudioPage() {
 
   async function runGenerateSummary() {
     if (summaryTurns.length === 0) {
-      setSummaryError('요약할 통역 대본이 없습니다. 먼저 대화를 진행해 주세요.');
+      setSummaryError(
+        isKo
+          ? '요약할 통역 대본이 없습니다. 먼저 대화를 진행해 주세요.'
+          : 'No transcript turns to summarize yet. Run a session first.'
+      );
       return;
     }
     setSummaryLoading(true);
@@ -1159,6 +1255,7 @@ export default function StudioPage() {
       myLangLabel: listenLanguageLabel,
       peerLangLabel: meetingVoiceLanguageLabel,
       summaryMarkdown: summaryMarkdown || undefined,
+      uiLang,
     });
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -1170,7 +1267,9 @@ export default function StudioPage() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setLiveToast('📥 회의 대본(.md)을 다운로드했습니다.');
+    setLiveToast(
+      isKo ? '📥 회의 대본(.md)을 다운로드했습니다.' : '📥 Downloaded meeting transcript (.md).'
+    );
   }
 
   async function handleCopyTranscript() {
@@ -1179,17 +1278,30 @@ export default function StudioPage() {
       myLangLabel: listenLanguageLabel,
       peerLangLabel: meetingVoiceLanguageLabel,
       summaryMarkdown: summaryMarkdown || undefined,
+      uiLang,
     });
     try {
       await navigator.clipboard.writeText(md);
-      setLiveToast('회의 대본을 클립보드에 복사했습니다.');
+      setLiveToast(
+        isKo ? '회의 대본을 클립보드에 복사했습니다.' : 'Copied meeting transcript to clipboard.'
+      );
     } catch {
-      setLiveToast('클립보드 복사에 실패했습니다.');
+      setLiveToast(
+        isKo ? '클립보드 복사에 실패했습니다.' : 'Failed to copy to clipboard.'
+      );
     }
   }
 
   const isSuccessToast = Boolean(
-    liveToast && (liveToast.includes('복사') || liveToast.includes('완료'))
+    liveToast &&
+      (liveToast.includes('복사') ||
+        liveToast.includes('완료') ||
+        liveToast.includes('로그인되었습니다') ||
+        liveToast.includes('다운로드') ||
+        liveToast.includes('Copied') ||
+        liveToast.includes('Downloaded') ||
+        liveToast.includes('Signed in') ||
+        liveToast.includes('updated'))
   );
 
   return (
@@ -1248,11 +1360,22 @@ export default function StudioPage() {
                   Required Update
                 </span>
                 <h2 id="force-update-title" className="text-base font-bold text-slate-900">
-                  최신 버전(v{forcedUpdateTargetVersion}) 업데이트가 필요합니다
+                  {isKo
+                    ? `최신 버전(v${forcedUpdateTargetVersion}) 업데이트가 필요합니다`
+                    : `Update Required (v${forcedUpdateTargetVersion})`}
                 </h2>
                 <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                  현재 실행 중인 앱(<strong>v{desktopCurrentVersion}</strong>)은 보안 및 서버 프로토콜 최소 요구 버전(
-                  <strong>v{minRequiredDesktopVersion}</strong>)보다 낮아 안전하게 계속 사용하려면 업데이트가 필요합니다.
+                  {isKo ? (
+                    <>
+                      현재 실행 중인 앱(<strong>v{desktopCurrentVersion}</strong>)은 보안 및 서버 프로토콜 최소 요구 버전(
+                      <strong>v{minRequiredDesktopVersion}</strong>)보다 낮아 안전하게 계속 사용하려면 업데이트가 필요합니다.
+                    </>
+                  ) : (
+                    <>
+                      Your installed app (<strong>v{desktopCurrentVersion}</strong>) is older than the minimum required version (
+                      <strong>v{minRequiredDesktopVersion}</strong>). Please update to continue safely.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -1271,12 +1394,20 @@ export default function StudioPage() {
                   updateProgress?.stage === 'installing';
                 const label =
                   updateProgress?.stage === 'downloading'
-                    ? `업데이트 다운로드 중...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
+                    ? isKo
+                      ? `업데이트 다운로드 중...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
+                      : `Downloading update...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
                     : updateProgress?.stage === 'verifying'
-                      ? '전자서명 검증 중...'
+                      ? isKo
+                        ? '전자서명 검증 중...'
+                        : 'Verifying digital signature...'
                       : updateProgress?.stage === 'installing'
-                        ? '설치 및 재시작 중...'
-                        : `v${forcedUpdateTargetVersion} 지금 바로 자동 업데이트`;
+                        ? isKo
+                          ? '설치 및 재시작 중...'
+                          : 'Installing & restarting...'
+                        : isKo
+                          ? `v${forcedUpdateTargetVersion} 지금 바로 자동 업데이트`
+                          : `Auto-Update to v${forcedUpdateTargetVersion}`;
                 return (
                   <button
                     type="button"
@@ -1294,7 +1425,7 @@ export default function StudioPage() {
                 onClick={() => openExternal(forcedUpdateDownloadUrl)}
                 className="w-full py-2.5 rounded-2xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
               >
-                <span>설치 파일 직접 다운로드 (.exe)</span>
+                <span>{isKo ? '설치 파일 직접 다운로드 (.exe)' : 'Download Installer Manually (.exe)'}</span>
                 <ExternalLinkIcon size={12} />
               </button>
             </div>
@@ -1479,7 +1610,15 @@ export default function StudioPage() {
                 NEW
               </span>
               <span>
-                새 버전 <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> 이 출시되었습니다. (현재 v{appUpdateInfo.currentVersion})
+                {isKo ? (
+                  <>
+                    새 버전 <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> 이 출시되었습니다. (현재 v{appUpdateInfo.currentVersion})
+                  </>
+                ) : (
+                  <>
+                    <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> is available (current: v{appUpdateInfo.currentVersion}).
+                  </>
+                )}
               </span>
               {updateProgress?.stage === 'error' && updateProgress.message && (
                 <span className="text-red-700 font-medium">· {updateProgress.message}</span>
@@ -1493,12 +1632,20 @@ export default function StudioPage() {
                   updateProgress?.stage === 'installing';
                 const buttonLabel =
                   updateProgress?.stage === 'downloading'
-                    ? `다운로드 중...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
+                    ? isKo
+                      ? `다운로드 중...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
+                      : `Downloading...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
                     : updateProgress?.stage === 'verifying'
-                      ? '전자서명 검증 중...'
+                      ? isKo
+                        ? '전자서명 검증 중...'
+                        : 'Verifying...'
                       : updateProgress?.stage === 'installing'
-                        ? '설치 및 재시작 중...'
-                        : '지금 바로 업데이트';
+                        ? isKo
+                          ? '설치 및 재시작 중...'
+                          : 'Installing...'
+                        : isKo
+                          ? '지금 바로 업데이트'
+                          : 'Update Now';
                 return (
                   <>
                     <button
@@ -1517,7 +1664,7 @@ export default function StudioPage() {
                           onClick={() => window.electronAPI?.openExternal(appUpdateInfo.downloadUrl)}
                           className="ts-btn ts-btn-tinted-emerald font-semibold px-2.5 py-1 rounded-lg"
                         >
-                          <span>수동 다운로드</span>
+                          <span>{isKo ? '수동 다운로드' : 'Manual Download'}</span>
                           <ExternalLinkIcon size={11} />
                         </button>
                         <button
@@ -1525,7 +1672,7 @@ export default function StudioPage() {
                           onClick={() => setDismissedUpdate(true)}
                           className="ts-btn ts-btn-surface px-2.5 py-1 rounded-lg font-medium"
                         >
-                          닫기
+                          {isKo ? '닫기' : 'Dismiss'}
                         </button>
                       </>
                     )}
@@ -1542,7 +1689,15 @@ export default function StudioPage() {
             <span className="inline-flex items-center gap-2">
               <GlobeIcon size={14} className="text-indigo-600" />
               <span>
-                <strong>웹 스튜디오</strong> (브라우저 탭·마이크 통역 지원) · PC용 WeChat·Teams 무드라이버 분리 캡처와 투명 자막 오버레이는 데스크톱 앱에서 제공됩니다.
+                {isKo ? (
+                  <>
+                    <strong>웹 스튜디오</strong> (브라우저 탭·마이크 통역 지원) · PC용 WeChat·Teams 무드라이버 분리 캡처와 투명 자막 오버레이는 데스크톱 앱에서 제공됩니다.
+                  </>
+                ) : (
+                  <>
+                    <strong>Web Studio</strong> (Browser tab & mic translation) · Per-app driver-free capture (WeChat/Teams) and floating subtitle overlay are included in the Desktop App.
+                  </>
+                )}
               </span>
             </span>
             <div className="flex items-center gap-2 shrink-0">
@@ -1552,7 +1707,7 @@ export default function StudioPage() {
                   onClick={() => void launchDesktopAppWithHandoff({ onNotice: setLiveToast })}
                   className="ts-btn ts-btn-primary font-semibold px-3 py-1 rounded-lg"
                 >
-                  데스크톱 앱으로 열기 (로그인 유지)
+                  {isKo ? '데스크톱 앱으로 열기 (로그인 유지)' : 'Open Desktop App (Keep Sign-In)'}
                 </button>
               )}
               <a
@@ -1560,7 +1715,7 @@ export default function StudioPage() {
                 className="ts-btn ts-btn-surface font-semibold px-2.5 py-1 rounded-lg text-indigo-700"
               >
                 <DownloadIcon size={12} />
-                <span>Windows 앱 다운로드</span>
+                <span>{isKo ? 'Windows 앱 다운로드' : 'Download Windows App'}</span>
               </a>
             </div>
           </div>
@@ -1696,13 +1851,17 @@ export default function StudioPage() {
             </div>
 
             <div className="flex items-center justify-between text-[11px] text-zinc-500 flex-wrap gap-2 px-1">
-              <span>상대방 듣기 + 내 말 보내기 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.</span>
+              <span>
+                {isKo
+                  ? '상대방 듣기 + 내 말 보내기 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.'
+                  : 'Running both Listen (Rx) and Speak (Tx) simultaneously still bills at 1x rate.'}
+              </span>
               <button
                 type="button"
                 onClick={() => openExternal('https://eston.co.kr')}
                 className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
               >
-                <span>견적온 자매 서비스</span>
+                <span>{isKo ? '견적온 자매 서비스' : 'Eston Sister Service'}</span>
                 <ExternalLinkIcon size={11} />
               </button>
             </div>

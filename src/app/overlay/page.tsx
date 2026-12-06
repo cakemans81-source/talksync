@@ -6,6 +6,7 @@ import {
   OverlayResizableShell,
   useOverlayPointerDrag,
 } from '@/components/overlay/OverlayResizableShell';
+import { StudioI18nProvider, useStudioI18n } from '@/components/studio/StudioI18nProvider';
 import { extractRollingSubtitleTail } from '@/lib/overlaySubtitleFormat';
 import type { OverlaySubtitlePayload, OverlayWindowState } from '@/types/electron';
 
@@ -28,6 +29,15 @@ const SUBTITLE_FONT_STYLE: CSSProperties = {
 };
 
 export default function OverlayPage() {
+  return (
+    <StudioI18nProvider>
+      <OverlayPageContent />
+    </StudioI18nProvider>
+  );
+}
+
+function OverlayPageContent() {
+  const { isKo } = useStudioI18n();
   const [payload, setPayload] = useState<OverlaySubtitlePayload>({
     subtitles: [],
     active: false,
@@ -154,7 +164,9 @@ export default function OverlayPage() {
                   payload.active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
                 }`}
               />
-              <span className="font-medium text-white/85 truncate">TalkSync 자막</span>
+              <span className="font-medium text-white/85 truncate">
+                {isKo ? 'TalkSync 자막' : 'TalkSync Subtitles'}
+              </span>
               {payload.targetLabel && (
                 <span className="px-1.5 py-0.5 rounded-md bg-white/10 text-[10px] text-zinc-200 shrink-0">
                   {payload.targetLabel}
@@ -168,12 +180,12 @@ export default function OverlayPage() {
                       : 'bg-emerald-500/30 text-emerald-200'
                   }`}
                 >
-                  {isTx ? '송출' : '수신'}
+                  {isTx ? (isKo ? '송출' : 'Tx') : isKo ? '수신' : 'Rx'}
                 </span>
               )}
               {winState.clickThrough && (
                 <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-200 text-[10px] shrink-0">
-                  투과 잠금 (Ctrl+Shift+L)
+                  {isKo ? '투과 잠금 (Ctrl+Shift+L)' : 'Locked (Ctrl+Shift+L)'}
                 </span>
               )}
             </div>
@@ -186,14 +198,18 @@ export default function OverlayPage() {
               <button
                 type="button"
                 onClick={handleToggleTranscript}
-                title="우측 원문·번역 기록 창 열기/숨기기"
+                title={
+                  isKo
+                    ? '우측 원문·번역 기록 창 열기/숨기기'
+                    : 'Show or hide the source & translation transcript window'
+                }
                 className={`px-2 py-0.5 rounded-lg text-[10px] font-medium transition-colors ${
                   winState.transcriptOpen
                     ? 'bg-indigo-500/80 hover:bg-indigo-500 text-white'
                     : 'bg-white/10 hover:bg-white/20 text-zinc-100'
                 }`}
               >
-                📄 {winState.transcriptOpen ? '원문창 숨기기' : '원문창 보기'}
+                📄 {winState.transcriptOpen ? (isKo ? '원문창 숨기기' : 'Hide Transcript') : isKo ? '원문창 보기' : 'Transcript'}
               </button>
 
               {/* 명시적 폰트 크기 선택 (- / 가 24px ▾ / +) */}
@@ -202,7 +218,7 @@ export default function OverlayPage() {
                   type="button"
                   onClick={() => stepFontSize(-1)}
                   disabled={fontPx === FONT_SIZES[0]}
-                  title="글자 작게"
+                  title={isKo ? '글자 작게' : 'Decrease font size'}
                   className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
                 >
                   −
@@ -210,20 +226,20 @@ export default function OverlayPage() {
                 <button
                   type="button"
                   onClick={() => setShowFontPicker((prev) => !prev)}
-                  title="폰트 크기 직접 선택"
+                  title={isKo ? '폰트 크기 직접 선택' : 'Select font size'}
                   className={`px-2 py-0.5 text-[10px] font-medium transition-colors ${
                     showFontPicker
                       ? 'bg-indigo-500/80 text-white'
                       : 'hover:bg-white/15 text-zinc-100'
                   }`}
                 >
-                  가 {fontPx}px ▾
+                  {isKo ? '가' : 'Aa'} {fontPx}px ▾
                 </button>
                 <button
                   type="button"
                   onClick={() => stepFontSize(1)}
                   disabled={fontPx === FONT_SIZES[FONT_SIZES.length - 1]}
-                  title="글자 크게"
+                  title={isKo ? '글자 크게' : 'Increase font size'}
                   className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
                 >
                   +
@@ -233,7 +249,7 @@ export default function OverlayPage() {
               <button
                 type="button"
                 onClick={cycleOpacity}
-                title="배경 투명도 변경"
+                title={isKo ? '배경 투명도 변경' : 'Cycle background opacity'}
                 className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-zinc-100 transition-colors"
               >
                 {opacity}%
@@ -241,19 +257,19 @@ export default function OverlayPage() {
               <button
                 type="button"
                 onClick={handleToggleClickThrough}
-                title="클릭 투과 잠금/해제 (Ctrl+Shift+L)"
+                title={isKo ? '클릭 투과 잠금/해제 (Ctrl+Shift+L)' : 'Lock/Unlock click-through (Ctrl+Shift+L)'}
                 className={`px-2 py-0.5 rounded-lg text-[10px] font-medium transition-colors ${
                   winState.clickThrough
                     ? 'bg-amber-500/80 hover:bg-amber-500 text-zinc-950'
                     : 'bg-white/10 hover:bg-white/20 text-zinc-100'
                 }`}
               >
-                {winState.clickThrough ? '🔓 해제' : '🔒 투과'}
+                {winState.clickThrough ? (isKo ? '🔓 해제' : '🔓 Unlock') : isKo ? '🔒 투과' : '🔒 Lock'}
               </button>
               <button
                 type="button"
                 onClick={() => void window.electronAPI?.toggleOverlay()}
-                title="자막창 닫기 (Ctrl+Shift+O)"
+                title={isKo ? '자막창 닫기 (Ctrl+Shift+O)' : 'Close subtitle overlay (Ctrl+Shift+O)'}
                 className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-red-500/70 text-[10px] text-zinc-100 transition-colors"
               >
                 ✕
@@ -268,7 +284,9 @@ export default function OverlayPage() {
               onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
               onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
             >
-              <span className="text-[10px] text-zinc-300 mr-1">자막 글자 크기:</span>
+              <span className="text-[10px] text-zinc-300 mr-1">
+                {isKo ? '자막 글자 크기:' : 'Font size:'}
+              </span>
               {FONT_SIZES.map((size) => (
                 <button
                   key={size}
@@ -294,8 +312,12 @@ export default function OverlayPage() {
             {!latestItem ? (
               <p className="text-sm text-zinc-400 text-center py-2">
                 {payload.active
-                  ? '말소리가 감지되면 자막이 여기에 깔끔하게 표시됩니다...'
-                  : '통역을 시작하면 실시간 자막이 여기에 표시됩니다. 테두리를 드래그해 크기를 조절해 보세요.'}
+                  ? isKo
+                    ? '말소리가 감지되면 자막이 여기에 깔끔하게 표시됩니다...'
+                    : 'Subtitles will appear here automatically as speech is detected...'
+                  : isKo
+                    ? '통역을 시작하면 실시간 자막이 여기에 표시됩니다. 테두리를 드래그해 크기를 조절해 보세요.'
+                    : 'Start translating to view live subtitles here. Drag edges to resize.'}
               </p>
             ) : (
               <p
@@ -304,7 +326,7 @@ export default function OverlayPage() {
                   isFinal ? 'text-white' : 'text-zinc-100'
                 }`}
               >
-                {displayText || '번역 중...'}
+                {displayText || (isKo ? '번역 중...' : 'Translating...')}
               </p>
             )}
           </div>

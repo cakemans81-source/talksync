@@ -18,6 +18,7 @@ import {
 } from '@/lib/walletClient';
 import { extractUserAuthProfile, type UserAuthProfile } from '@/lib/authSafeguards';
 import { consumePendingElectronDeepLinkOnce } from '@/lib/desktopAuthHandoff';
+import { isKoreanUi } from '@/lib/studioI18n';
 import { getSupabaseClient } from '@/lib/supabase';
 
 export type AuthMode = 'managed' | 'byok';
@@ -97,12 +98,18 @@ export function useManagedLiveSession({
       if (res.wallet.trialBlockedByGuard && !shownTrialGuardRef.current) {
         shownTrialGuardRef.current = true;
         onToastRef.current(
-          '안내: 동일 기기·네트워크에서 이미 무료 체험이 사용되어 추가 무료 체험 지급이 제한되었습니다.'
+          isKoreanUi()
+            ? '안내: 동일 기기·네트워크에서 이미 무료 체험이 사용되어 추가 무료 체험 지급이 제한되었습니다.'
+            : 'Notice: A free trial was already claimed on this device/network, so an extra trial grant was skipped.'
         );
       }
       setWallet((prev) => {
         if (opts?.notifyOnIncrease && prev && res.wallet.balanceSeconds > prev.balanceSeconds) {
-          onToastRef.current('⚡ 이용권 충전이 완료되어 잔여 시간이 갱신되었습니다!');
+          onToastRef.current(
+            isKoreanUi()
+              ? '⚡ 이용권 충전이 완료되어 잔여 시간이 갱신되었습니다!'
+              : '⚡ Time Pass topped up! Your remaining balance has been updated.'
+          );
         }
         return res.wallet;
       });
@@ -290,7 +297,12 @@ export function useManagedLiveSession({
         // 2. 2시간 상한 체크
         const totalElapsedSec = Math.floor((Date.now() - targetCtx.sessionStartedAtMs) / 1000);
         if (totalElapsedSec >= MAX_SESSION_SECONDS) {
-          forceStopAllChannels(targetCtx, '연속 통역 최대 시간(2시간)에 도달하여 안전하게 종료되었습니다.');
+          forceStopAllChannels(
+            targetCtx,
+            isKoreanUi()
+              ? '연속 통역 최대 시간(2시간)에 도달하여 안전하게 종료되었습니다.'
+              : 'Session safely stopped after reaching the 2-hour continuous session limit.'
+          );
           return;
         }
 
@@ -311,9 +323,17 @@ export function useManagedLiveSession({
         if (!next.ok) {
           if (next.code === 'INSUFFICIENT_BALANCE') {
             setWallet((prev) => (prev ? { ...prev, balanceSeconds: 0 } : prev));
-            forceStopAllChannels(targetCtx, '보유하신 통역 이용 시간을 모두 사용했습니다. 충전 후 이어서 이용해 주세요.');
+            forceStopAllChannels(
+              targetCtx,
+              isKoreanUi()
+                ? '보유하신 통역 이용 시간을 모두 사용했습니다. 충전 후 이어서 이용해 주세요.'
+                : 'You have used all remaining Time Pass balance. Please top up to continue.'
+            );
           } else {
-            forceStopAllChannels(targetCtx, `통역 세션 갱신 실패: ${next.error}`);
+            forceStopAllChannels(
+              targetCtx,
+              isKoreanUi() ? `통역 세션 갱신 실패: ${next.error}` : `Session renewal failed: ${next.error}`
+            );
           }
           return;
         }
@@ -357,7 +377,11 @@ export function useManagedLiveSession({
           return { ephemeralToken: '', liveModel: '', holdId: '', fallbackToByok: true };
         }
         if (shared.code === 'INSUFFICIENT_BALANCE') {
-          onToastRef.current('보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.');
+          onToastRef.current(
+            isKoreanUi()
+              ? '보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.'
+              : 'Insufficient Time Pass balance. Please top up to continue.'
+          );
           openBillingPage();
         } else {
           onToastRef.current(shared.error);
@@ -409,7 +433,11 @@ export function useManagedLiveSession({
 
       const currentBalance = wallet?.balanceSeconds ?? 0;
       if (evaluateBalanceAlert(currentBalance) === 'exhausted') {
-        onToastRef.current('잔여 통역 시간이 부족합니다(최소 10초 필요). 이용권을 충전해 주세요.');
+        onToastRef.current(
+          isKoreanUi()
+            ? '잔여 통역 시간이 부족합니다(최소 10초 필요). 이용권을 충전해 주세요.'
+            : 'Insufficient balance (at least 10 seconds required). Please top up.'
+        );
         openBillingPage();
         return null;
       }
@@ -432,7 +460,11 @@ export function useManagedLiveSession({
           }
           if (minted.code === 'INSUFFICIENT_BALANCE') {
             setWallet((prev) => (prev ? { ...prev, balanceSeconds: 0 } : prev));
-            onToastRef.current('보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.');
+            onToastRef.current(
+              isKoreanUi()
+                ? '보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.'
+                : 'Insufficient Time Pass balance. Please top up to continue.'
+            );
             openBillingPage();
           } else {
             onToastRef.current(minted.error);
@@ -486,17 +518,30 @@ export function useManagedLiveSession({
           const approxRemaining = Math.max(0, current.baseBalanceSeconds - elapsed);
           if (!current.warnedLow1m && approxRemaining > 0 && approxRemaining <= 60) {
             current.warnedLow1m = true;
-            onToastRef.current('⏱ 잔여 통역 시간이 1분 이하입니다. 곧 세션이 종료될 수 있습니다.');
+            onToastRef.current(
+              isKoreanUi()
+                ? '⏱ 잔여 통역 시간이 1분 이하입니다. 곧 세션이 종료될 수 있습니다.'
+                : '⏱ Less than 1 minute of Time Pass balance remaining.'
+            );
           }
 
           if (!current.warnedHour && elapsed >= SESSION_WARN_SECONDS) {
             current.warnedHour = true;
-            onToastRef.current('⏱ 연속 통역 1시간이 경과했습니다. 최대 2시간 경과 시 안전하게 자동 종료됩니다.');
+            onToastRef.current(
+              isKoreanUi()
+                ? '⏱ 연속 통역 1시간이 경과했습니다. 최대 2시간 경과 시 안전하게 자동 종료됩니다.'
+                : '⏱ 1 hour continuous session reached. Auto-stops at 2 hours for safety.'
+            );
           }
 
           if (elapsed >= MAX_SESSION_SECONDS) {
             const holdToSettle = current.holdId;
-            forceStopAllChannels(current, '연속 통역 최대 시간(2시간)에 도달하여 자동 종료되었습니다.');
+            forceStopAllChannels(
+              current,
+              isKoreanUi()
+                ? '연속 통역 최대 시간(2시간)에 도달하여 자동 종료되었습니다.'
+                : 'Session automatically stopped at the 2-hour maximum duration.'
+            );
             void settleLiveSessionHold(holdToSettle, false).then((res) => {
               if (res.ok) {
                 setWallet((prev) =>

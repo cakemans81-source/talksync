@@ -1,8 +1,9 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useStudioI18n } from './StudioI18nProvider';
 
-export type IconProps = {
+type IconProps = {
   size?: number;
   className?: string;
 };
@@ -414,13 +415,18 @@ export function DubbingModeToggle({
   accent: 'emerald' | 'blue';
   onChange: (enabled: boolean) => void;
 }) {
+  const { isKo } = useStudioI18n();
   const activeColor = accent === 'emerald' ? 'text-emerald-700' : 'text-blue-700';
 
   return (
     <div
       role="group"
-      aria-label="출력 모드 선택"
-      title="상대방 말을 실시간 AI 음성(더빙) 또는 자막 전용으로 전환"
+      aria-label={isKo ? '출력 모드 선택' : 'Output mode'}
+      title={
+        isKo
+          ? '상대방 말을 실시간 AI 음성(더빙) 또는 자막 전용으로 전환'
+          : 'Switch incoming translation between real-time AI voice dubbing and subtitles only'
+      }
       className="ts-segmented rounded-lg text-[11px] font-semibold"
     >
       <button
@@ -434,7 +440,7 @@ export function DubbingModeToggle({
         }`}
       >
         <VolumeUpIcon size={12} />
-        <span>더빙</span>
+        <span>{isKo ? '더빙' : 'Dubbing'}</span>
       </button>
       <button
         type="button"
@@ -447,7 +453,7 @@ export function DubbingModeToggle({
         }`}
       >
         <VolumeOffIcon size={12} />
-        <span>자막만</span>
+        <span>{isKo ? '자막만' : 'Subs Only'}</span>
       </button>
     </div>
   );

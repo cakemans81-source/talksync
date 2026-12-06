@@ -7,6 +7,7 @@ import fs from 'fs';
 import inspector from 'inspector';
 import { execFile, spawn } from 'child_process';
 import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
+import { isKoreanOsLocale, pickOsLocaleMessage } from './localeUtil';
 import {
   buildAppContentSecurityPolicy,
   extractDeepLinkFromArgv,
@@ -87,23 +88,24 @@ function sendUpdateProgress(payload: AppUpdateProgressPayload): void {
 }
 
 function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boolean; reason?: string }> {
+  const ko = isKoreanOsLocale();
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "$target = $env:TALKSYNC_VERIFY_TARGET",
     "$self = $env:TALKSYNC_SELF_EXE",
     "$sig = Get-AuthenticodeSignature -LiteralPath $target",
     "if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) {",
-    "  Write-Error ('설치 파일 전자서명이 유효하지 않습니다: ' + $sig.Status)",
+    `  Write-Error ('${ko ? '설치 파일 전자서명이 유효하지 않습니다: ' : 'Installer digital signature is invalid: '}' + $sig.Status)`,
     "  exit 1",
     "}",
     "$selfSig = Get-AuthenticodeSignature -LiteralPath $self",
     "if ($selfSig.Status -eq 'Valid' -and $null -ne $selfSig.SignerCertificate) {",
     "  if ($sig.SignerCertificate.Thumbprint -ne $selfSig.SignerCertificate.Thumbprint -and $sig.SignerCertificate.Subject -ne $selfSig.SignerCertificate.Subject) {",
-    "    Write-Error '설치 파일 서명자가 현재 앱과 일치하지 않습니다.'",
+    `    Write-Error '${ko ? '설치 파일 서명자가 현재 앱과 일치하지 않습니다.' : 'Installer signer does not match the running application.'}'`,
     "    exit 1",
     "  }",
     "} elseif ($sig.SignerCertificate.Subject -notmatch 'IRU Inc\\.') {",
-    "  Write-Error '허용되지 않은 게시자 서명입니다.'",
+    `  Write-Error '${ko ? '허용되지 않은 게시자 서명입니다.' : 'Untrusted installer publisher signature.'}'`,
     "  exit 1",
     "}",
   ].join('\n');
@@ -822,10 +824,19 @@ ipcMain.handle(
       return { ok: false, reason: 'Untrusted IPC sender' };
     }
     if (process.platform !== 'win32') {
-      return { ok: false, reason: 'Windows 환경에서만 자동 업데이트를 지원합니다.' };
+      return {
+        ok: false,
+        reason: pickOsLocaleMessage(
+          'Windows 환경에서만 자동 업데이트를 지원합니다.',
+          'Auto-update is only supported on Windows.'
+        ),
+      };
     }
     if (updateInProgress) {
-      return { ok: false, reason: '이미 업데이트를 진행 중입니다.' };
+      return {
+        ok: false,
+        reason: pickOsLocaleMessage('이미 업데이트를 진행 중입니다.', 'An update is already in progress.'),
+      };
     }
 
     const candidateUrl =
@@ -858,18 +869,33 @@ ipcMain.handle(
         signal: AbortSignal.timeout(120000),
       });
       if (!res.ok) {
-        return await failUpdate(`설치 파일 다운로드 실패 (HTTP ${res.status})`);
+        return await failUpdate(
+          pickOsLocaleMessage(
+            `설치 파일 다운로드 실패 (HTTP ${res.status})`,
+            `Installer download failed (HTTP ${res.status})`
+          )
+        );
       }
 
       const contentLength = Number(res.headers.get('content-length') || 0);
       if (contentLength > MAX_INSTALLER_BYTES) {
-        return await failUpdate('설치 파일 크기가 허용 한도를 초과했습니다.');
+        return await failUpdate(
+          pickOsLocaleMessage(
+            '설치 파일 크기가 허용 한도를 초과했습니다.',
+            'Installer file size exceeds the allowed limit.'
+          )
+        );
       }
 
       if (!res.body) {
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.byteLength === 0 || buf.byteLength > MAX_INSTALLER_BYTES) {
-          return await failUpdate('설치 파일 크기 검증에 실패했습니다.');
+          return await failUpdate(
+            pickOsLocaleMessage(
+              '설치 파일 크기 검증에 실패했습니다.',
+              'Installer size validation failed.'
+            )
+          );
         }
         await fs.promises.writeFile(tempPath, buf);
       } else {
@@ -886,7 +912,12 @@ ipcMain.handle(
 
             receivedBytes += value.byteLength;
             if (receivedBytes > MAX_INSTALLER_BYTES) {
-              throw new Error('설치 파일 크기가 허용 한도를 초과했습니다.');
+              throw new Error(
+                pickOsLocaleMessage(
+                  '설치 파일 크기가 허용 한도를 초과했습니다.',
+                  'Installer file size exceeds the allowed limit.'
+                )
+              );
             }
 
             if (!writeStream.write(Buffer.from(value.buffer, value.byteOffset, value.byteLength))) {
@@ -918,7 +949,13 @@ ipcMain.handle(
       sendUpdateProgress({ stage: 'verifying', percent: 100 });
       const verifyResult = await verifyInstallerAuthenticode(tempPath);
       if (!verifyResult.ok) {
-        return await failUpdate(verifyResult.reason || '설치 파일 전자서명 검증에 실패했습니다.');
+        return await failUpdate(
+          verifyResult.reason ||
+            pickOsLocaleMessage(
+              '설치 파일 전자서명 검증에 실패했습니다.',
+              'Installer digital signature verification failed.'
+            )
+        );
       }
 
       sendUpdateProgress({ stage: 'installing', percent: 100 });
@@ -966,14 +1003,23 @@ ipcMain.handle('audio:save-wav', async (event, buffer: ArrayBuffer, filename: st
   }
   try {
     if (!(buffer instanceof ArrayBuffer) && !ArrayBuffer.isView(buffer)) {
-      return { ok: false, reason: '잘못된 오디오 버퍼 형식입니다.' };
+      return {
+        ok: false,
+        reason: pickOsLocaleMessage('잘못된 오디오 버퍼 형식입니다.', 'Invalid audio buffer format.'),
+      };
     }
     const view = buffer instanceof ArrayBuffer
       ? Buffer.from(buffer)
       : Buffer.from((buffer as ArrayBufferView).buffer, (buffer as ArrayBufferView).byteOffset, (buffer as ArrayBufferView).byteLength);
 
     if (view.byteLength === 0 || view.byteLength > MAX_WAV_BYTES) {
-      return { ok: false, reason: '저장 가능한 오디오 크기 범위를 초과했습니다.' };
+      return {
+        ok: false,
+        reason: pickOsLocaleMessage(
+          '저장 가능한 오디오 크기 범위를 초과했습니다.',
+          'Audio file size is outside the allowed range.'
+        ),
+      };
     }
 
     const downloadsDir = path.join(app.getPath('downloads'), 'TalkSync');

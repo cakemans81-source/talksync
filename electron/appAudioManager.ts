@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import fs from 'fs';
+import { pickOsLocaleMessage } from './localeUtil';
 
 export type CaptureTargetApp = {
   pid: number;
@@ -99,10 +100,24 @@ export async function listCaptureApps(
   excludePid: number
 ): Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }> {
   if (process.platform !== 'win32') {
-    return { ok: false, apps: [], reason: '앱별 오디오 캡처는 Windows 환경에서만 지원됩니다.' };
+    return {
+      ok: false,
+      apps: [],
+      reason: pickOsLocaleMessage(
+        '앱별 오디오 캡처는 Windows 환경에서만 지원됩니다.',
+        'Per-app audio capture is only supported on Windows.'
+      ),
+    };
   }
   if (!fs.existsSync(exePath)) {
-    return { ok: false, apps: [], reason: 'Windows 앱 오디오 캡처 바이너리를 찾을 수 없습니다.' };
+    return {
+      ok: false,
+      apps: [],
+      reason: pickOsLocaleMessage(
+        'Windows 앱 오디오 캡처 바이너리를 찾을 수 없습니다.',
+        'Windows app audio capture helper binary was not found.'
+      ),
+    };
   }
 
   if (inFlightListApps) return inFlightListApps;
@@ -177,13 +192,28 @@ export class AppAudioCaptureManager {
     this.stop();
 
     if (process.platform !== 'win32') {
-      return { ok: false, reason: '앱별 오디오 캡처는 Windows 환경에서만 지원됩니다.' };
+      return {
+        ok: false,
+        reason: pickOsLocaleMessage(
+          '앱별 오디오 캡처는 Windows 환경에서만 지원됩니다.',
+          'Per-app audio capture is only supported on Windows.'
+        ),
+      };
     }
     if (!fs.existsSync(exePath)) {
-      return { ok: false, reason: 'Windows 앱 오디오 캡처 바이너리를 찾을 수 없습니다.' };
+      return {
+        ok: false,
+        reason: pickOsLocaleMessage(
+          'Windows 앱 오디오 캡처 바이너리를 찾을 수 없습니다.',
+          'Windows app audio capture helper binary was not found.'
+        ),
+      };
     }
     if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
-      return { ok: false, reason: '유효하지 않은 프로세스 ID입니다.' };
+      return {
+        ok: false,
+        reason: pickOsLocaleMessage('유효하지 않은 프로세스 ID입니다.', 'Invalid target process ID.'),
+      };
     }
 
     return new Promise((resolve) => {
@@ -211,7 +241,13 @@ export class AppAudioCaptureManager {
       const readyTimer = setTimeout(() => {
         if (!settled) {
           this.stop();
-          finishStart({ ok: false, reason: '앱 오디오 캡처 초기화 시간이 초과되었습니다.' });
+          finishStart({
+            ok: false,
+            reason: pickOsLocaleMessage(
+              '앱 오디오 캡처 초기화 시간이 초과되었습니다.',
+              'App audio capture initialization timed out.'
+            ),
+          });
         }
       }, 4500);
 
@@ -270,11 +306,19 @@ export class AppAudioCaptureManager {
               if (ev.event === 'ready') {
                 finishStart({ ok: true });
               } else if (ev.event === 'error') {
-                const reason = ev.message || 'WASAPI 앱 오디오 캡처에 실패했습니다.';
+                const reason =
+                  ev.message ||
+                  pickOsLocaleMessage(
+                    'WASAPI 앱 오디오 캡처에 실패했습니다.',
+                    'WASAPI app audio capture failed.'
+                  );
                 exitReason = reason;
                 finishStart({ ok: false, reason });
               } else if (ev.event === 'target-exited') {
-                exitReason = '선택한 앱이 종료되어 오디오 캡처를 중지했습니다.';
+                exitReason = pickOsLocaleMessage(
+                  '선택한 앱이 종료되어 오디오 캡처를 중지했습니다.',
+                  'Audio capture stopped because the selected app closed.'
+                );
               }
             } catch {
               // ignore non-JSON stderr line
@@ -286,7 +330,12 @@ export class AppAudioCaptureManager {
 
       proc.on('error', (err) => {
         if (this.child === proc) this.child = null;
-        const reason = err.message || '앱 오디오 캡처 프로세스 실행 실패';
+        const reason =
+          err.message ||
+          pickOsLocaleMessage(
+            '앱 오디오 캡처 프로세스 실행 실패',
+            'Failed to launch app audio capture helper.'
+          );
         finishStart({ ok: false, reason });
         if (!this.stopping) {
           onEnded({ pid, reason });
@@ -299,7 +348,12 @@ export class AppAudioCaptureManager {
         if (!settled) {
           finishStart({
             ok: false,
-            reason: exitReason || `앱 오디오 캡처가 시작 중 종료되었습니다 (code ${code ?? -1})`,
+            reason:
+              exitReason ||
+              pickOsLocaleMessage(
+                `앱 오디오 캡처가 시작 중 종료되었습니다 (code ${code ?? -1})`,
+                `App audio capture exited during startup (code ${code ?? -1})`
+              ),
           });
         } else if (!wasStopping) {
           onEnded({ pid, reason: exitReason });
