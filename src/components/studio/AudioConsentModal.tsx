@@ -55,7 +55,7 @@ export function AudioConsentModal({
           <li className="flex items-start gap-2">
             <span className="text-indigo-600 font-bold">2.</span>
             <span>
-              이용 시간은 1분 단위로 정산되며, <strong className="text-zinc-800">연결 후 5초 미만 종료 시 자동 전액 환급</strong>됩니다.
+              이용 시간은 실제 사용한 시간만큼 1초 단위로 정산되며, <strong className="text-zinc-800">연결 후 5초 미만 종료 시 자동 전액 환급</strong>됩니다.
             </span>
           </li>
           <li className="flex items-start gap-2">

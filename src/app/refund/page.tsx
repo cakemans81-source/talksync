@@ -18,7 +18,7 @@ export default function RefundPage() {
         <section className="space-y-2 text-sm text-zinc-600 leading-relaxed">
           <h2 className="text-base font-semibold text-zinc-900">1. 전액 환불 (청약철회)</h2>
           <p>
-            시간 이용권 결제 완료일로부터 <strong>7일 이내</strong>에 해당 결제분에서 단 1분도 통역을 사용하지 않은 경우,
+            시간 이용권 결제 완료일로부터 <strong>7일 이내</strong>에 해당 결제분을 전혀 사용하지 않은 경우,
             결제 수단(토스페이먼츠 카드/간편결제 승인 취소)을 통해 <strong>100% 전액 환불</strong>해 드립니다.
           </p>
         </section>

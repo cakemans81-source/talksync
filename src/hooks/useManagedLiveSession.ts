@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MAX_SESSION_SECONDS,
+  MIN_START_SECONDS,
   SESSION_WARN_SECONDS,
   evaluateBalanceAlert,
 } from '@/lib/billing';
@@ -224,7 +225,7 @@ export function useManagedLiveSession({
       renewTimerRef.current = null;
     }
 
-    const delayMs = Math.max(55_000, ctx.heldSeconds * 1000);
+    const delayMs = Math.max(10_000, ctx.heldSeconds * 1000);
     renewTimerRef.current = setTimeout(async () => {
       if (activeRef.current !== ctx) return;
 
@@ -363,7 +364,7 @@ export function useManagedLiveSession({
 
       const currentBalance = wallet?.balanceSeconds ?? 0;
       if (evaluateBalanceAlert(currentBalance) === 'exhausted') {
-        onToastRef.current('잔여 통역 시간이 1분 미만입니다. 이용권을 충전해 주세요.');
+        onToastRef.current('잔여 통역 시간이 부족합니다(최소 10초 필요). 이용권을 충전해 주세요.');
         openBillingPage();
         return null;
       }
@@ -532,7 +533,7 @@ export function useManagedLiveSession({
     : serverBalanceSeconds;
 
   const isManagedReady = walletStatus === 'ready' && (wallet?.managedEnabled ?? false);
-  const canStartManaged = authMode === 'managed' && isManagedReady && serverBalanceSeconds >= 60;
+  const canStartManaged = authMode === 'managed' && isManagedReady && serverBalanceSeconds >= MIN_START_SECONDS;
 
   return {
     walletStatus,

@@ -16,7 +16,7 @@ import {
   validateTossClientKeyFormat,
   validateTossSecretKeyFormat,
 } from '@/lib/adminValidation';
-import { formatRemainingTime } from '@/lib/billing';
+import { formatRemainingTime, formatSignedDuration } from '@/lib/billing';
 import { getSupabaseClient } from '@/lib/supabase';
 
 type AdminTab = 'keys' | 'config' | 'users' | 'logs';
@@ -745,7 +745,7 @@ export default function AdminPage() {
                               {formatRemainingTime(u.balanceSeconds)}
                             </td>
                             <td className="py-3 pr-3 text-zinc-500">
-                              {Math.round(u.totalUsedSeconds / 60)}분
+                              {u.totalUsedSeconds > 0 ? formatRemainingTime(u.totalUsedSeconds) : '0분'}
                             </td>
                             <td className="py-3 pr-3">
                               <div className="flex items-center gap-1.5 flex-wrap">
@@ -884,7 +884,7 @@ export default function AdminPage() {
                                   l.deltaSeconds >= 0 ? 'text-emerald-700' : 'text-red-600'
                                 }`}
                               >
-                                {l.deltaSeconds >= 0 ? `+${l.deltaSeconds}s` : `${l.deltaSeconds}s`}
+                                {formatSignedDuration(l.deltaSeconds)}
                               </td>
                               <td className="py-2.5">{formatRemainingTime(l.balanceAfterSeconds)}</td>
                             </tr>

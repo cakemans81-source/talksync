@@ -8,6 +8,7 @@ import {
   TIME_PASS_PLANS,
   buildTossOrderId,
   formatRemainingTime,
+  formatSignedDuration,
   type TimePassPlanId,
 } from '@/lib/billing';
 import { getSupabaseClient } from '@/lib/supabase';
@@ -256,7 +257,7 @@ export default function BillingPage() {
             필요한 만큼만 쓰는 TalkSync 시간 이용권
           </h1>
           <p className="text-sm text-zinc-500 mt-1.5 leading-relaxed">
-            월 구독 부담 없이 사용한 통역 시간만 1분 단위로 차감됩니다. 5초 미만 연결 시 자동 전액 환불됩니다.
+            월 구독 부담 없이 실제 사용한 통역 시간만 1초 단위로 정밀 차감됩니다. 5초 미만 연결 시 자동 전액 환불됩니다.
           </p>
         </div>
 
@@ -481,7 +482,6 @@ export default function BillingPage() {
                   <ul className="divide-y divide-zinc-100">
                     {history.ledger.map((row) => {
                       const isPositive = row.deltaSeconds >= 0;
-                      const mins = Math.round(Math.abs(row.deltaSeconds) / 60);
                       return (
                         <li key={row.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                           <div className="min-w-0">
@@ -498,7 +498,7 @@ export default function BillingPage() {
                               isPositive ? 'text-emerald-600' : 'text-zinc-700'
                             }`}
                           >
-                            {isPositive ? `+${mins}분` : `-${mins}분`}
+                            {formatSignedDuration(row.deltaSeconds)}
                           </span>
                         </li>
                       );

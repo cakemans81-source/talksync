@@ -6,6 +6,7 @@
  */
 
 export const TRIAL_GRANT_SECONDS = 600; // 신규 가입 시 10분 무료 체험
+export const MIN_START_SECONDS = 10; // 세션 시작 최소 잔여 시간(10초)
 export const TOKEN_HOLD_SECONDS = 300; // 5분 단위 선점 홀드
 export const TOKEN_GRACE_BUFFER_SECONDS = 120; // Google Ephemeral Token 만료 여유 2분
 export const NEW_SESSION_EXPIRE_SECONDS = 90; // 발급 후 90초 이내 WebSocket 연결 시작 필요
@@ -101,17 +102,17 @@ export function parsePlanIdFromOrderId(orderId: string | null | undefined): Time
 }
 
 /**
- * 현재 잔액에서 한 번의 통역 세션 홀드로 잡을 수 있는 최대 분 단위 시간(초)을 계산합니다.
- * 최소 통역 가능 단위는 60초(1분)입니다.
+ * 현재 잔액에서 한 번의 통역 세션 홀드로 잡을 수 있는 최대 시간(초)을 계산합니다.
+ * 1초 단위 정산을 지원하며, 최소 시작 잔여 시간은 10초(MIN_START_SECONDS)입니다.
  */
 export function computeHoldAllocation(
   balanceSeconds: number,
   requestedHoldSeconds: number = TOKEN_HOLD_SECONDS
 ): number {
   const safeBalance = Math.max(0, Math.floor(balanceSeconds));
-  const safeRequested = Math.max(60, Math.floor(requestedHoldSeconds));
-  if (safeBalance < 60) return 0;
-  return Math.floor(Math.min(safeBalance, safeRequested) / 60) * 60;
+  const safeRequested = Math.max(MIN_START_SECONDS, Math.floor(requestedHoldSeconds));
+  if (safeBalance < MIN_START_SECONDS) return 0;
+  return Math.min(safeBalance, safeRequested);
 }
 
 /**
@@ -124,7 +125,7 @@ export function computeTokenExpireSeconds(heldSeconds: number): number {
 /**
  * 홀드 정산 수식:
  * - forceFullRefund 또는 5초 미만(SETTLEMENT_GRACE_MS) 종료: 전액 환불(0초 차감)
- * - 5초 이상: 1분(60초) 단위 올림 차감, 최대 heldSeconds 한도
+ * - 5초 이상: 실제 사용한 시간만큼 1초 단위 정밀 차감, 최대 heldSeconds 한도
  *   (renew 주기가 heldSeconds*1000ms이면 만기 정산 시에도 Math.min(heldSeconds, ...) 덕분에 초과 차감 없음)
  */
 export function computeHoldSettlement(
@@ -140,27 +141,38 @@ export function computeHoldSettlement(
     return { chargedSeconds: 0, refundedSeconds: safeHeld };
   }
   const safeElapsed = Math.max(0, elapsedMs);
-  const rawCharged = Math.ceil(safeElapsed / 60000) * 60;
-  const chargedSeconds = Math.min(safeHeld, Math.max(60, rawCharged));
+  const rawCharged = Math.ceil(safeElapsed / 1000);
+  const chargedSeconds = Math.min(safeHeld, Math.max(1, rawCharged));
   const refundedSeconds = safeHeld - chargedSeconds;
   return { chargedSeconds, refundedSeconds };
 }
 
 /**
- * 잔여 시간 한국어 포맷 ("2시간 5분", "10분", "1분 미만", "0분")
+ * 잔여 시간 한국어 포맷 ("2시간 5분", "5분 45초", "45초", "0분")
  */
 export function formatRemainingTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   if (s === 0) return '0분';
-  if (s < 60) return '1분 미만';
 
-  const totalMinutes = Math.floor(s / 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const mins = totalMinutes % 60;
+  const hours = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
 
-  if (hours > 0 && mins > 0) return `${hours}시간 ${mins}분`;
-  if (hours > 0) return `${hours}시간`;
-  return `${mins}분`;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}시간`);
+  if (mins > 0) parts.push(`${mins}분`);
+  if (secs > 0) parts.push(`${secs}초`);
+  return parts.join(' ');
+}
+
+/**
+ * 원장 증감 시간 한국어 포맷 ("+4분 45초", "-5분", "+42초", "0초")
+ */
+export function formatSignedDuration(deltaSeconds: number): string {
+  const s = Math.trunc(deltaSeconds);
+  if (s === 0) return '0초';
+  const sign = s > 0 ? '+' : '-';
+  return `${sign}${formatRemainingTime(Math.abs(s))}`;
 }
 
 /**
@@ -183,7 +195,7 @@ export type BalanceAlertLevel = 'exhausted' | 'critical_1m' | 'low_3m' | 'ok';
 
 export function evaluateBalanceAlert(balanceSeconds: number): BalanceAlertLevel {
   const s = Math.max(0, Math.floor(balanceSeconds));
-  if (s < 60) return 'exhausted';
+  if (s < MIN_START_SECONDS) return 'exhausted';
   if (s <= 60) return 'critical_1m';
   if (s <= 180) return 'low_3m';
   return 'ok';
