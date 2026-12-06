@@ -2,6 +2,7 @@
 
 import { type AudioDevice } from '@/hooks/useAudioRouter';
 import { isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
+import { AlertIcon } from '@/components/studio/StudioIcons';
 
 type Props = {
   label: string;
@@ -22,7 +23,7 @@ export function DeviceSelector({ label, devices, value, onChange, hint, requires
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="text-sm bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-zinc-800 focus:outline-none focus:ring-2 focus:ring-zinc-900/20 focus:border-zinc-400 transition"
+        className="ts-select text-sm rounded-xl px-3 py-2 text-zinc-800 font-medium"
       >
         <option value="default">기본 장치</option>
         {devices.map((d) => (
@@ -34,7 +35,7 @@ export function DeviceSelector({ label, devices, value, onChange, hint, requires
       {hint && <p className="text-xs text-zinc-400">{hint}</p>}
       {showCableGuide && (
         <div className="mt-1 flex items-start gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-xl">
-          <span className="text-amber-500 text-sm mt-0.5">⚠</span>
+          <AlertIcon size={15} className="text-amber-600 mt-0.5" />
           <div className="text-xs text-amber-700 leading-relaxed">
             <p className="font-medium mb-0.5">가상 오디오 드라이버 미설치</p>
             <p>

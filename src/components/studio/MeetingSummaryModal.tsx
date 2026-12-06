@@ -1,6 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import {
+  CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  SparklesIcon,
+  TranscriptDocIcon,
+} from './StudioIcons';
 import { formatTranscriptMarkdown, type TranscriptTurnInput } from '@/lib/meetingMinutes';
 
 export function MeetingSummaryModal({
@@ -63,20 +71,26 @@ export function MeetingSummaryModal({
 
   return (
     <div className="fixed inset-0 z-[170] bg-zinc-950/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl border border-zinc-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div className="ts-modal-panel rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-zinc-900">✨ AI 핵심 요약 정리</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              기록된 대본 {turns.length}건 기준 ({myLangLabel} ⇄ {peerLangLabel}) · 서버 미보관(`store: false`)
-            </p>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200/80 text-indigo-600 flex items-center justify-center shrink-0">
+              <SparklesIcon size={16} />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">AI 핵심 요약 정리</h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                기록된 대본 {turns.length}건 기준 ({myLangLabel} ⇄ {peerLangLabel}) · 서버 미보관(`store: false`)
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-xs px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-600 transition"
+            aria-label="요약 창 닫기"
+            className="ts-btn ts-btn-surface w-8 h-8 rounded-xl text-zinc-500"
           >
-            닫기
+            <CloseIcon size={15} />
           </button>
         </div>
 
@@ -87,33 +101,37 @@ export function MeetingSummaryModal({
                 type="button"
                 onClick={onGenerate}
                 disabled={loading || turns.length === 0}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-zinc-300 text-white text-xs font-semibold transition"
+                className="ts-btn ts-btn-primary px-4 py-2 rounded-xl text-xs font-semibold"
               >
-                {loading ? 'AI 요약 정리 중...' : summary ? '✨ AI 요약 다시 생성' : '✨ AI 요약 생성'}
+                <SparklesIcon size={13} />
+                <span>{loading ? 'AI 요약 정리 중...' : summary ? 'AI 요약 다시 생성' : 'AI 요약 생성'}</span>
               </button>
               {summary && (
                 <button
                   type="button"
                   onClick={() => void handleCopy('summary')}
-                  className="px-3 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-medium transition"
+                  className="ts-btn ts-btn-surface px-3 py-2 rounded-xl text-xs font-semibold"
                 >
-                  {copied === 'summary' ? '✓ 요약 복사됨' : '📋 요약 복사'}
+                  {copied === 'summary' ? <CheckIcon size={13} className="text-emerald-600" /> : <CopyIcon size={13} />}
+                  <span>{copied === 'summary' ? '요약 복사됨' : '요약 복사'}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => void handleCopy('all')}
-                className="px-3 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-medium transition"
+                className="ts-btn ts-btn-surface px-3 py-2 rounded-xl text-xs font-semibold"
               >
-                {copied === 'all' ? '✓ 전체 복사됨' : '📄 전체 대본 복사'}
+                {copied === 'all' ? <CheckIcon size={13} className="text-emerald-600" /> : <TranscriptDocIcon size={13} />}
+                <span>{copied === 'all' ? '전체 복사됨' : '전체 대본 복사'}</span>
               </button>
             </div>
             <button
               type="button"
               onClick={handleDownloadMd}
-              className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition"
+              className="ts-btn ts-btn-dark px-3.5 py-2 rounded-xl text-xs font-semibold"
             >
-              📥 .md 파일 저장
+              <DownloadIcon size={13} />
+              <span>.md 파일 저장</span>
             </button>
           </div>
 
@@ -141,7 +159,7 @@ export function MeetingSummaryModal({
             </div>
           ) : (
             <div className="py-8 text-center bg-zinc-50 border border-dashed border-zinc-200 rounded-2xl text-xs text-zinc-500">
-              상단 <strong>[✨ AI 요약 생성]</strong> 버튼을 누르면 대화나 영상의 핵심 내용을 보기 쉽게 요약·정리해 드립니다.
+              상단 <strong>[AI 요약 생성]</strong> 버튼을 누르면 대화나 영상의 핵심 내용을 보기 쉽게 요약·정리해 드립니다.
             </div>
           )}
 

@@ -1,7 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
+import brandIcon from '@/app/icon.png';
+import { CloseIcon, GiftIcon } from './StudioIcons';
 import { openExternal } from '@/components/studio/openExternal';
 import { PRODUCTION_WEB_URL } from '@/lib/release';
 import { getSupabaseClient } from '@/lib/supabase';
@@ -78,20 +81,26 @@ export function StudioLoginModal({
 
   return (
     <div className="fixed inset-0 bg-black/45 backdrop-blur-sm z-[210] flex items-center justify-center p-4">
-      <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-sm p-7 border border-zinc-100">
+      <div className="ts-modal-panel relative rounded-3xl w-full max-w-sm p-7">
         <button
           type="button"
           onClick={onClose}
           title="닫고 먼저 둘러보기"
           aria-label="로그인 창 닫기"
-          className="absolute right-4 top-4 w-8 h-8 rounded-full border border-zinc-200 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-50 transition-colors"
+          className="ts-btn ts-btn-surface absolute right-4 top-4 w-8 h-8 rounded-full text-zinc-500"
         >
-          ×
+          <CloseIcon size={14} />
         </button>
 
         <div className="text-center mb-5">
-          <div className="inline-flex items-center justify-center w-12 h-12 bg-zinc-900 rounded-2xl mb-3 shadow-md shadow-zinc-900/15">
-            <span className="text-white text-xl">🎙</span>
+          <div className="inline-flex items-center justify-center w-14 h-14 bg-white border border-zinc-200/90 rounded-2xl mb-3 shadow-[0_8px_20px_rgba(79,51,214,0.12)]">
+            <Image
+              src={brandIcon}
+              alt="TalkSync"
+              width={42}
+              height={42}
+              className="w-10 h-10 rounded-xl pointer-events-none"
+            />
           </div>
           <h2 className="text-xl font-bold text-zinc-900 tracking-tight">TalkSync 로그인</h2>
           <p className="text-xs text-zinc-500 mt-1">
@@ -100,8 +109,8 @@ export function StudioLoginModal({
         </div>
 
         <div className="flex justify-center mb-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-xs font-semibold">
-            <span>🎁</span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-xs font-semibold">
+            <GiftIcon size={13} />
             <span>신규 가입 시 10분 무료 체험 자동 지급</span>
           </div>
         </div>
@@ -132,7 +141,7 @@ export function StudioLoginModal({
             type="button"
             onClick={() => void handleOAuthLogin('kakao')}
             disabled={isBusy}
-            className="w-full flex items-center justify-center gap-2.5 px-5 py-3.5 bg-[#FEE500] hover:bg-[#FDD800] disabled:opacity-60 text-[#191919] font-semibold rounded-2xl transition-all duration-200 shadow-sm text-sm"
+            className="ts-btn w-full gap-2.5 px-5 py-3.5 bg-[#FEE500] hover:bg-[#FDD800] disabled:opacity-60 text-[#191919] font-semibold rounded-2xl border border-[#E6CE00] shadow-[0_1px_2px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.45)] text-sm"
           >
             {loadingProvider === 'kakao' ? (
               <span className="w-5 h-5 border-2 border-[#191919]/25 border-t-[#191919] rounded-full animate-spin" />
@@ -153,7 +162,7 @@ export function StudioLoginModal({
             type="button"
             onClick={() => void handleOAuthLogin('google')}
             disabled={isBusy}
-            className="w-full flex items-center justify-center gap-3 px-5 py-3.5 bg-white hover:bg-gray-50 disabled:bg-gray-50 border border-zinc-200 hover:border-zinc-300 text-zinc-800 font-medium rounded-2xl transition-all duration-200 shadow-sm hover:shadow-md text-sm"
+            className="ts-btn ts-btn-surface w-full gap-3 px-5 py-3.5 disabled:opacity-60 font-semibold rounded-2xl text-sm"
           >
             {loadingProvider === 'google' ? (
               <span className="w-5 h-5 border-2 border-zinc-300 border-t-zinc-600 rounded-full animate-spin" />

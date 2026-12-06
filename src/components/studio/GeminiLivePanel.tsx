@@ -1,10 +1,17 @@
 import { GEMINI_LIVE_TRANSLATE_DISPLAY_NAME } from '@/lib/geminiModels';
+import {
+  AlertIcon,
+  BoltIcon,
+  HeadphonesIcon,
+  MicIcon,
+  StopIcon,
+} from './StudioIcons';
 
 // ─────────────────────────────────────────────
 // Gemini Live Translate 상태 시각화 — 파동 애니메이션
 // ─────────────────────────────────────────────
 export const LIVE_VOICES = [
-  { name: 'auto',   label: '🎭 화자 목소리 그대로 복제 (Gemini 4)' },
+  { name: 'auto',   label: '화자 목소리 그대로 복제 (Gemini 4)' },
   { name: 'Aoede',  label: 'Aoede — 밝은 여성' },
   { name: 'Puck',   label: 'Puck — 경쾌한 남성' },
   { name: 'Charon', label: 'Charon — 차분한 남성' },
@@ -114,38 +121,38 @@ export function GeminiLivePanel({
         <div className="flex-1" />
 
         {/* TTS 출력 모드 세그먼트 컨트롤 */}
-        <div className="flex items-center shrink-0 bg-zinc-100 rounded-xl p-0.5 gap-0.5">
+        <div className="ts-segmented shrink-0 rounded-xl p-0.5 gap-0.5">
           <button
+            type="button"
             onClick={() => onCustomTTSChange(false)}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all ${
-              !liveCustomTTS
-                ? 'bg-white text-zinc-900 shadow-sm'
-                : 'text-zinc-500 hover:text-zinc-700'
+            className={`ts-segmented-item px-2.5 py-1.5 rounded-[10px] text-[11px] font-semibold ${
+              !liveCustomTTS ? 'ts-segmented-item-active' : ''
             }`}
           >
-            ⚡ 초저지연
+            <BoltIcon size={12} />
+            <span>초저지연</span>
           </button>
           <button
+            type="button"
             onClick={() => onCustomTTSChange(true)}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all ${
-              liveCustomTTS
-                ? 'bg-white text-zinc-900 shadow-sm'
-                : 'text-zinc-500 hover:text-zinc-700'
+            className={`ts-segmented-item px-2.5 py-1.5 rounded-[10px] text-[11px] font-semibold ${
+              liveCustomTTS ? 'ts-segmented-item-active' : ''
             }`}
           >
-            🎧 프리미엄
+            <HeadphonesIcon size={12} />
+            <span>프리미엄</span>
           </button>
         </div>
 
         {/* 음성 선택 (초저지연 모드에서만 표시) */}
         {!liveCustomTTS && (
           <div className="flex items-center gap-1.5 shrink-0">
-            <label className="text-xs text-zinc-400">음성</label>
+            <label className="text-xs text-zinc-500 font-medium">음성</label>
             <select
               value={liveVoice}
               onChange={(e) => onVoiceChange(e.target.value)}
               disabled={liveActive}
-              className="h-8 px-2 text-xs bg-white border border-zinc-200 rounded-lg text-zinc-700 focus:outline-none disabled:opacity-50 cursor-pointer"
+              className="ts-select h-8 px-2 text-xs rounded-lg text-zinc-700 font-medium"
             >
               {LIVE_VOICES.map((v) => <option key={v.name} value={v.name}>{v.label}</option>)}
             </select>
@@ -155,17 +162,16 @@ export function GeminiLivePanel({
         {/* 반응 속도 */}
         <div className="flex flex-col gap-1 shrink-0">
           <div className="flex items-center gap-1.5">
-            <label className="text-xs text-zinc-400">속도</label>
-            <div className="flex rounded-lg border border-zinc-200 overflow-hidden text-xs">
+            <label className="text-xs text-zinc-500 font-medium">속도</label>
+            <div className="ts-segmented rounded-lg text-xs">
               {(['fast', 'balanced', 'accurate'] as const).map((s) => (
                 <button
                   key={s}
+                  type="button"
                   disabled={liveActive}
                   onClick={() => onVadSpeedChange(s)}
-                  className={`px-2.5 py-1 transition-colors disabled:opacity-50 ${
-                    vadSpeed === s
-                      ? 'bg-zinc-900 text-white'
-                      : 'bg-white text-zinc-500 hover:bg-zinc-50'
+                  className={`ts-segmented-item px-2.5 py-1 rounded-[6px] font-semibold disabled:opacity-50 ${
+                    vadSpeed === s ? 'ts-segmented-item-active' : ''
                   }`}
                 >
                   {s === 'fast' ? '빠름' : s === 'balanced' ? '보통' : '정확'}
@@ -182,13 +188,13 @@ export function GeminiLivePanel({
 
         {/* 프리미엄 모드 안내 레이블 */}
         {liveCustomTTS && (
-          <span className="text-[11px] text-violet-600 bg-violet-50 border border-violet-200 px-2.5 py-1.5 rounded-xl shrink-0">
+          <span className="text-[11px] font-medium text-violet-700 bg-violet-50 border border-violet-200 px-2.5 py-1.5 rounded-xl shrink-0">
             커스텀 TTS 모드
           </span>
         )}
 
         {disabled && disabledReason && !liveActive && (
-          <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-xl shrink-0">
+          <span className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-xl shrink-0">
             {disabledReason}
           </span>
         )}
@@ -196,48 +202,50 @@ export function GeminiLivePanel({
         {/* 시작 / 정지 버튼 */}
         {!liveActive ? (
           <button
+            type="button"
             onClick={onStart}
             disabled={startDisabled}
-            className="flex items-center gap-1.5 px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-zinc-300 disabled:shadow-none text-white text-xs font-medium rounded-xl transition-colors shrink-0 shadow shadow-indigo-600/20"
+            className="ts-btn ts-btn-primary px-4 py-1.5 text-xs font-semibold rounded-xl shrink-0"
           >
             {isConnecting ? (
               <>
                 <span className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                연결 중...
+                <span>연결 중...</span>
               </>
             ) : disabled ? (
               '격리 조건 미충족'
             ) : (
               <>
-                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3zm6 10a1 1 0 0 0-2 0 4 4 0 0 1-8 0 1 1 0 0 0-2 0 6 6 0 0 0 5 5.92V19H9a1 1 0 0 0 0 2h6a1 1 0 0 0 0-2h-2v-2.08A6 6 0 0 0 18 11z"/>
-                </svg>
-                Live Translate 시작
+                <MicIcon size={13} />
+                <span>Live Translate 시작</span>
               </>
             )}
           </button>
         ) : (
           <button
+            type="button"
             onClick={onStop}
-            className="flex items-center gap-1.5 px-4 py-1.5 bg-red-500 hover:bg-red-600 text-white text-xs font-medium rounded-xl transition-colors shrink-0 shadow shadow-red-500/20"
+            className="ts-btn ts-btn-danger px-4 py-1.5 text-xs font-semibold rounded-xl shrink-0"
           >
-            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-            정지
+            <StopIcon size={11} />
+            <span>정지</span>
           </button>
         )}
       </div>
 
       {/* TalkSync Tx(회의방 송출) 실패 경고 — 세션은 동작하지만 상대방에게 번역 음성이 전달되지 않음 */}
       {liveActive && txWarning && (
-        <div className="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
-          ⚠ {txWarning}
+        <div className="mt-2 flex items-start gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
+          <AlertIcon size={14} className="mt-0.5 text-amber-600" />
+          <span>{txWarning}</span>
         </div>
       )}
 
       {/* 인라인 에러 */}
       {liveError && (
-        <div className="mt-2 text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2 leading-relaxed">
-          ⚠ {liveError}
+        <div className="mt-2 flex items-start gap-2 text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2 leading-relaxed">
+          <AlertIcon size={14} className="mt-0.5 text-red-500" />
+          <span>{liveError}</span>
         </div>
       )}
     </div>

@@ -6,6 +6,15 @@ import { DOMAIN_PRESETS, type DomainPresetId } from '@/lib/domainPresets';
 import { type UserAuthProfile } from '@/lib/authSafeguards';
 import { formatRemainingTime } from '@/lib/billing';
 import { openExternal } from './openExternal';
+import {
+  BoltIcon,
+  BookOpenIcon,
+  CheckIcon,
+  CloseIcon,
+  ExternalLinkIcon,
+  KeyIcon,
+  ShieldCheckIcon,
+} from './StudioIcons';
 
 export type StudioSettingsTab = 'general' | 'audio' | 'guide';
 
@@ -69,8 +78,8 @@ export function StudioSettingsModal({
   }, [onClose]);
 
   const tabClass = (active: boolean) =>
-    `flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition ${
-      active ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500 hover:text-zinc-800'
+    `ts-segmented-item flex-1 py-2 px-3 rounded-lg text-xs font-semibold ${
+      active ? 'ts-segmented-item-active' : ''
     }`;
 
   return (
@@ -79,7 +88,7 @@ export function StudioSettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl bg-white rounded-3xl border border-zinc-200 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="ts-modal-panel w-full max-w-2xl rounded-3xl overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
@@ -90,15 +99,15 @@ export function StudioSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-500 flex items-center justify-center text-sm transition"
+            className="ts-btn ts-btn-surface w-8 h-8 rounded-xl text-zinc-500"
             aria-label="설정 닫기"
           >
-            ✕
+            <CloseIcon size={15} />
           </button>
         </div>
 
         <div className="px-6 pt-3 pb-2 bg-zinc-50/70 border-b border-zinc-100">
-          <div className="flex gap-1 p-1 bg-zinc-200/70 rounded-xl">
+          <div className="ts-segmented w-full p-1 rounded-xl gap-1">
             <button type="button" onClick={() => setTab('general')} className={tabClass(tab === 'general')}>
               일반 · 통역
             </button>
@@ -114,28 +123,57 @@ export function StudioSettingsModal({
         <div className="p-6 overflow-y-auto space-y-5">
           {tab === 'general' && (
             <>
-              <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+              <div className="rounded-2xl border border-zinc-200/90 p-4 space-y-3">
                 <div>
                   <h3 className="text-xs font-bold text-zinc-900">전문 용어 통역 프리셋</h3>
                   <p className="text-[11px] text-zinc-500 mt-0.5">
                     도메인에 맞는 용어와 어조로 통역 정확도를 높입니다.
                   </p>
                 </div>
-                <select
-                  value={domainPreset}
-                  onChange={(e) => onDomainPresetChange(e.target.value as DomainPresetId)}
-                  disabled={anySessionActive}
-                  className="w-full text-sm bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2.5 text-zinc-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
-                >
-                  {DOMAIN_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {DOMAIN_PRESETS.map((p) => {
+                    const active = domainPreset === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={anySessionActive}
+                        onClick={() => onDomainPresetChange(p.id)}
+                        className={`ts-btn flex-col items-start justify-start text-left p-3 rounded-xl border ${
+                          active
+                            ? 'bg-indigo-50/90 border-indigo-300 shadow-[0_1px_3px_rgba(79,51,214,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] ring-1 ring-indigo-500/20'
+                            : 'ts-btn-surface'
+                        } disabled:opacity-55`}
+                      >
+                        <div className="w-full flex items-center justify-between gap-2">
+                          <span className={`text-xs font-bold ${active ? 'text-indigo-900' : 'text-zinc-900'}`}>
+                            {p.shortLabel}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {p.badge && (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
+                                  active
+                                    ? 'bg-indigo-100 text-indigo-700 border-indigo-200'
+                                    : 'bg-zinc-100 text-zinc-600 border-zinc-200/80'
+                                }`}
+                              >
+                                {p.badge}
+                              </span>
+                            )}
+                            {active && <CheckIcon size={13} className="text-indigo-600" />}
+                          </div>
+                        </div>
+                        <p className={`text-[11px] leading-relaxed font-normal ${active ? 'text-indigo-700/90' : 'text-zinc-500'}`}>
+                          {p.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="rounded-2xl border border-zinc-200 p-4 flex items-center justify-between gap-4">
+              <div className="rounded-2xl border border-zinc-200/90 p-4 flex items-center justify-between gap-4">
                 <div>
                   <h3 className="text-xs font-bold text-zinc-900">고유명사 · 부품 단어장</h3>
                   <p className="text-[11px] text-zinc-500 mt-0.5">
@@ -149,13 +187,14 @@ export function StudioSettingsModal({
                     onClose();
                     onOpenGlossary();
                   }}
-                  className="shrink-0 px-3.5 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 text-xs font-semibold transition disabled:opacity-50"
+                  className="ts-btn ts-btn-tinted-violet shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold"
                 >
-                  📖 단어장 관리 ({glossaryCount})
+                  <BookOpenIcon size={13} />
+                  <span>단어장 관리 ({glossaryCount})</span>
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+              <div className="rounded-2xl border border-zinc-200/90 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div>
                     <h3 className="text-xs font-bold text-zinc-900">이용권 및 API 키 모드</h3>
@@ -172,9 +211,10 @@ export function StudioSettingsModal({
                       <button
                         type="button"
                         onClick={onOpenBilling}
-                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition"
+                        className="ts-btn ts-btn-primary px-3 py-1.5 rounded-xl text-xs font-semibold"
                       >
-                        ⚡ 시간 충전
+                        <BoltIcon size={13} />
+                        <span>시간 충전</span>
                       </button>
                     )}
                     {authMode === 'byok' && (
@@ -184,9 +224,10 @@ export function StudioSettingsModal({
                           onClose();
                           onOpenApiKey();
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition"
+                        className="ts-btn ts-btn-surface px-3 py-1.5 rounded-xl text-xs font-semibold"
                       >
-                        🔑 API 키 변경
+                        <KeyIcon size={13} />
+                        <span>API 키 변경</span>
                       </button>
                     )}
                     {isManagedReady && (
@@ -194,7 +235,7 @@ export function StudioSettingsModal({
                         type="button"
                         disabled={anySessionActive}
                         onClick={onToggleAuthMode}
-                        className="px-3 py-1.5 rounded-xl bg-zinc-50 hover:bg-zinc-100 text-zinc-600 border border-zinc-200 text-xs font-medium transition disabled:opacity-50"
+                        className="ts-btn ts-btn-surface px-3 py-1.5 rounded-xl text-xs font-medium"
                       >
                         {authMode === 'managed' ? 'BYOK 모드로 전환' : '시간권 모드로 전환'}
                       </button>
@@ -204,7 +245,7 @@ export function StudioSettingsModal({
               </div>
 
               {accountProfile && (
-                <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 flex items-center justify-between gap-3 flex-wrap">
+                <div className="rounded-2xl border border-zinc-200/90 bg-zinc-50/70 p-4 flex items-center justify-between gap-3 flex-wrap">
                   <div className="min-w-0">
                     <h3 className="text-xs font-bold text-zinc-900">현재 로그인 계정</h3>
                     <div className="flex items-center gap-2 mt-1 flex-wrap">
@@ -236,9 +277,10 @@ export function StudioSettingsModal({
                     <Link
                       href="/admin"
                       onClick={onClose}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition"
+                      className="ts-btn ts-btn-dark px-3.5 py-2 rounded-xl text-xs font-semibold"
                     >
-                      🛡 관리자 콘솔 열기
+                      <ShieldCheckIcon size={13} />
+                      <span>관리자 콘솔 열기</span>
                     </Link>
                   )}
                 </div>
@@ -248,7 +290,7 @@ export function StudioSettingsModal({
                     onClose();
                     onLogout();
                   }}
-                  className="px-3.5 py-2 rounded-xl border border-zinc-200 text-zinc-600 hover:bg-zinc-100 text-xs font-medium transition"
+                  className="ts-btn ts-btn-surface px-3.5 py-2 rounded-xl text-xs font-medium"
                 >
                   로그아웃
                 </button>
@@ -258,7 +300,7 @@ export function StudioSettingsModal({
 
           {tab === 'audio' && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+              <div className="rounded-2xl border border-zinc-200/90 p-4 space-y-3">
                 <div>
                   <h3 className="text-xs font-bold text-zinc-900">마이크 · 가상 오디오 · 이어폰 장치</h3>
                   <p className="text-[11px] text-zinc-500 mt-0.5">
@@ -269,7 +311,7 @@ export function StudioSettingsModal({
               </div>
 
               {advancedContent && (
-                <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+                <div className="rounded-2xl border border-zinc-200/90 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <h3 className="text-xs font-bold text-zinc-900">고급 · 진단 모드</h3>
@@ -280,7 +322,7 @@ export function StudioSettingsModal({
                     <button
                       type="button"
                       onClick={() => setShowAdvanced((v) => !v)}
-                      className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-medium transition"
+                      className="ts-btn ts-btn-surface px-3 py-1.5 rounded-xl text-xs font-semibold"
                     >
                       {showAdvanced ? '숨기기' : '펼치기'}
                     </button>
@@ -293,15 +335,15 @@ export function StudioSettingsModal({
 
           {tab === 'guide' && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3">
+              <div className="rounded-2xl border border-zinc-200/90 bg-zinc-50/70 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-zinc-900">앱별 30초 실전 세팅</h3>
-                  <div className="flex rounded-lg bg-zinc-200/70 p-0.5 text-[11px]">
+                  <div className="ts-segmented rounded-lg text-[11px]">
                     <button
                       type="button"
                       onClick={() => setGuideTab('wechat')}
-                      className={`px-2.5 py-1 rounded-md font-medium transition ${
-                        guideTab === 'wechat' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
+                      className={`ts-segmented-item px-2.5 py-1 rounded-md font-semibold ${
+                        guideTab === 'wechat' ? 'ts-segmented-item-active' : ''
                       }`}
                     >
                       WeChat
@@ -309,8 +351,8 @@ export function StudioSettingsModal({
                     <button
                       type="button"
                       onClick={() => setGuideTab('teams')}
-                      className={`px-2.5 py-1 rounded-md font-medium transition ${
-                        guideTab === 'teams' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
+                      className={`ts-segmented-item px-2.5 py-1 rounded-md font-semibold ${
+                        guideTab === 'teams' ? 'ts-segmented-item-active' : ''
                       }`}
                     >
                       Teams
@@ -377,9 +419,10 @@ export function StudioSettingsModal({
                 <button
                   type="button"
                   onClick={() => openExternal(ESTON_URL)}
-                  className="shrink-0 py-2 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition"
+                  className="ts-btn ts-btn-dark shrink-0 py-2 px-3.5 rounded-xl text-xs font-semibold"
                 >
-                  견적온 열기 ↗
+                  <span>견적온 열기</span>
+                  <ExternalLinkIcon size={12} />
                 </button>
               </div>
             </div>

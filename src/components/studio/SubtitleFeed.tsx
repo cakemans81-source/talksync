@@ -1,6 +1,20 @@
 import type { Ref } from 'react';
+import Image from 'next/image';
+import brandIcon from '@/app/icon.png';
 import type { AutoAudioState } from '@/hooks/useAutoAudioSetup';
 import { LiveStatusIndicator, type LivePhase } from './GeminiLivePanel';
+import {
+  AlertIcon,
+  BookOpenIcon,
+  ClockIcon,
+  CopyIcon,
+  DownloadIcon,
+  HeadphonesIcon,
+  MicIcon,
+  SettingsGearIcon,
+  SparklesIcon,
+  TrashIcon,
+} from './StudioIcons';
 import type { LiveSubtitle } from './constants';
 
 function formatLangTag(code?: string): string | null {
@@ -71,36 +85,40 @@ export function SubtitleFeed({
               <button
                 type="button"
                 onClick={onOpenSummary}
-                className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
+                className="ts-btn ts-btn-tinted-indigo text-[11px] font-semibold px-2.5 py-1 rounded-lg"
               >
-                ✨ AI 요약 정리
+                <SparklesIcon size={12} />
+                <span>AI 요약 정리</span>
               </button>
             )}
             {onCopyTranscript && (
               <button
                 type="button"
                 onClick={onCopyTranscript}
-                className="text-[11px] text-zinc-600 hover:text-zinc-900 px-2 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200 transition-colors"
+                className="ts-btn ts-btn-surface text-[11px] font-medium px-2.5 py-1 rounded-lg"
               >
-                📋 복사
+                <CopyIcon size={12} />
+                <span>복사</span>
               </button>
             )}
             {onDownloadTranscript && (
               <button
                 type="button"
                 onClick={onDownloadTranscript}
-                className="text-[11px] text-zinc-600 hover:text-zinc-900 px-2 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200 transition-colors"
+                className="ts-btn ts-btn-surface text-[11px] font-medium px-2.5 py-1 rounded-lg"
               >
-                📥 대본 저장
+                <DownloadIcon size={12} />
+                <span>대본 저장</span>
               </button>
             )}
             {onClear && (
               <button
                 type="button"
                 onClick={onClear}
-                className="text-[11px] text-zinc-400 hover:text-zinc-700 px-2 py-1 rounded-lg hover:bg-zinc-100 transition-colors"
+                className="ts-btn text-[11px] text-zinc-400 hover:text-zinc-700 px-2 py-1 rounded-lg hover:bg-zinc-200/60"
               >
-                자막 지우기
+                <TrashIcon size={12} />
+                <span>자막 지우기</span>
               </button>
             )}
           </div>
@@ -108,7 +126,7 @@ export function SubtitleFeed({
       </div>
 
       {/* 좌우 2단 분할 대본 카드 */}
-      <div className="rounded-2xl border border-zinc-200/90 bg-white shadow-xs overflow-hidden">
+      <div className="rounded-2xl border border-zinc-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.05),0_6px_16px_rgba(15,23,42,0.02)] overflow-hidden">
         {/* 2단 헤더 */}
         <div className="hidden md:grid md:grid-cols-2 border-b border-zinc-200/80 bg-zinc-50/90">
           <div className="px-5 py-2.5 border-r border-zinc-200/70 flex items-center justify-between">
@@ -150,13 +168,14 @@ export function SubtitleFeed({
                 <div className="px-4 py-3.5 md:px-5 md:py-4 md:border-r md:border-zinc-100">
                   <div className="flex items-center gap-1.5 mb-2 flex-wrap">
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                         isTx
                           ? 'bg-violet-50 text-violet-700 border border-violet-200/70'
-                          : 'bg-zinc-100 text-zinc-600'
+                          : 'bg-zinc-100 text-zinc-600 border border-zinc-200/60'
                       }`}
                     >
-                      {isTx ? '🎙 내 발화' : '🎧 상대방'}
+                      {isTx ? <MicIcon size={10} /> : <HeadphonesIcon size={10} />}
+                      <span>{isTx ? '내 발화' : '상대방'}</span>
                     </span>
                     {srcTag && (
                       <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200/60">
@@ -259,9 +278,15 @@ export function UsageGuide({
   onOpenGuide?: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center h-full text-center px-6 py-10 gap-5">
-      <div className="w-14 h-14 bg-white border border-zinc-200/80 rounded-2xl flex items-center justify-center shadow-xs">
-        <span className="text-2xl">🎙</span>
+    <div className="select-none flex flex-col items-center justify-center h-full text-center px-6 py-10 gap-5">
+      <div className="w-16 h-16 bg-white border border-zinc-200/90 rounded-[20px] flex items-center justify-center shadow-[0_8px_24px_rgba(79,51,214,0.12),0_1px_3px_rgba(0,0,0,0.06)]">
+        <Image
+          src={brandIcon}
+          alt="TalkSync"
+          width={48}
+          height={48}
+          className="w-12 h-12 rounded-xl pointer-events-none"
+        />
       </div>
 
       <div className="space-y-1.5 max-w-md">
@@ -270,7 +295,7 @@ export function UsageGuide({
             ? '아래에서 회의 앱을 선택하고 [통역 시작]을 누르세요'
             : '아래에서 [탭 공유] 후 [통역 시작]을 누르세요'}
         </h2>
-        <p className="text-xs text-zinc-400 leading-relaxed">
+        <p className="text-xs text-zinc-500 leading-relaxed">
           {isElectron
             ? 'WeChat · Teams · Zoom 상대방 음성을 드라이버 없이 바로 번역하고, 필요 시 내 말 통역도 함께 켤 수 있습니다.'
             : 'Teams 웹 · Google Meet · YouTube 탭 음성을 실시간 번역하고, 통역 종료 후 AI 회의록으로 정리합니다.'}
@@ -282,39 +307,43 @@ export function UsageGuide({
           <button
             type="button"
             onClick={onOpenBilling}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-semibold rounded-xl hover:bg-indigo-100 transition"
+            className="ts-btn ts-btn-tinted-indigo px-4 py-2 text-xs font-semibold rounded-xl"
           >
-            ⏱ 통역 시간 충전 필요 ({Math.floor(balanceSeconds / 60)}분 보유)
+            <ClockIcon size={14} />
+            <span>통역 시간 충전 필요 ({Math.floor(balanceSeconds / 60)}분 보유)</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onOpenApiKey}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-50 border border-amber-200 text-amber-700 text-xs font-semibold rounded-xl hover:bg-amber-100 transition"
+            className="ts-btn ts-btn-tinted-amber px-4 py-2 text-xs font-semibold rounded-xl"
           >
-            ⚠ Gemini API 키 설정 필요
+            <AlertIcon size={14} />
+            <span>Gemini API 키 설정 필요</span>
           </button>
         )
       )}
 
       {(onOpenGlossary || onOpenGuide) && (
-        <div className="flex items-center justify-center gap-2 flex-wrap">
+        <div className="flex items-center justify-center gap-2.5 flex-wrap">
           {onOpenGlossary && (
             <button
               type="button"
               onClick={onOpenGlossary}
-              className="text-xs px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200 transition"
+              className="ts-btn ts-btn-surface text-xs font-semibold px-3.5 py-2 rounded-xl"
             >
-              📖 단어장 설정
+              <BookOpenIcon size={14} className="text-violet-600" />
+              <span>단어장 설정</span>
             </button>
           )}
           {onOpenGuide && (
             <button
               type="button"
               onClick={onOpenGuide}
-              className="text-xs px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200 transition"
+              className="ts-btn ts-btn-surface text-xs font-semibold px-3.5 py-2 rounded-xl"
             >
-              ⚙ 오디오 · WeChat/Teams 세팅 가이드
+              <SettingsGearIcon size={14} className="text-zinc-600" />
+              <span>오디오 · WeChat/Teams 세팅 가이드</span>
             </button>
           )}
         </div>

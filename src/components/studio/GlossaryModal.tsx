@@ -2,6 +2,14 @@
 
 import { useState } from 'react';
 import {
+  BookOpenIcon,
+  CloseIcon,
+  PlusIcon,
+  SlidersIcon,
+  TranscriptDocIcon,
+  TrashIcon,
+} from './StudioIcons';
+import {
   MAX_GLOSSARY_ENTRIES,
   PARTSTREAM_SAMPLE_GLOSSARY,
   parseGlossaryBulkText,
@@ -88,20 +96,26 @@ export function GlossaryModal({
 
   return (
     <div className="fixed inset-0 z-[170] bg-zinc-950/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl border border-zinc-200 shadow-2xl w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden">
+      <div className="ts-modal-panel rounded-3xl w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-zinc-900">📖 나만의 고유명사 · 전문용어 단어장</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              세션 시작 시 Gemini 4 Live Translate 지침에 자동 주입됩니다. ({items.length}/{MAX_GLOSSARY_ENTRIES})
-            </p>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-violet-50 border border-violet-200/80 text-violet-700 flex items-center justify-center shrink-0">
+              <BookOpenIcon size={16} />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-zinc-900">나만의 고유명사 · 전문용어 단어장</h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                세션 시작 시 Gemini 4 Live Translate 지침에 자동 주입됩니다. ({items.length}/{MAX_GLOSSARY_ENTRIES})
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-xs px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-600 transition"
+            aria-label="단어장 닫기"
+            className="ts-btn ts-btn-surface w-8 h-8 rounded-xl text-zinc-500"
           >
-            닫기
+            <CloseIcon size={15} />
           </button>
         </div>
 
@@ -112,20 +126,21 @@ export function GlossaryModal({
               value={sourceInput}
               onChange={(e) => setSourceInput(e.target.value)}
               placeholder="고유명사 / 원문 (예: AL6061, 초도품)"
-              className="sm:col-span-5 h-10 px-3 text-xs bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className="sm:col-span-5 h-10 px-3 text-xs bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20"
             />
             <input
               type="text"
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}
               placeholder="고정 번역어 (비우면 원문 그대로 유지)"
-              className="sm:col-span-5 h-10 px-3 text-xs bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className="sm:col-span-5 h-10 px-3 text-xs bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20"
             />
             <button
               type="submit"
-              className="sm:col-span-2 h-10 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition"
+              className="ts-btn ts-btn-primary sm:col-span-2 h-10 px-3 text-xs font-semibold rounded-xl"
             >
-              + 추가
+              <PlusIcon size={13} />
+              <span>추가</span>
             </button>
           </form>
 
@@ -134,25 +149,28 @@ export function GlossaryModal({
               <button
                 type="button"
                 onClick={handleLoadSamples}
-                className="text-[11px] font-medium px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition"
+                className="ts-btn ts-btn-tinted-indigo text-[11px] font-semibold px-3 py-1.5 rounded-xl"
               >
-                ⚙️ 견적온 제조·소싱 예시 추가
+                <SlidersIcon size={12} />
+                <span>견적온 제조·소싱 예시 추가</span>
               </button>
               <button
                 type="button"
                 onClick={() => setBulkOpen((prev) => !prev)}
-                className="text-[11px] font-medium px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 transition"
+                className="ts-btn ts-btn-surface text-[11px] font-semibold px-3 py-1.5 rounded-xl"
               >
-                {bulkOpen ? '일괄 입력 닫기' : '📋 여러 줄 일괄 입력'}
+                <TranscriptDocIcon size={12} />
+                <span>{bulkOpen ? '일괄 입력 닫기' : '여러 줄 일괄 입력'}</span>
               </button>
             </div>
             {items.length > 0 && (
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="text-[11px] text-zinc-400 hover:text-red-600 transition"
+                className="ts-btn text-[11px] text-zinc-400 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50"
               >
-                전체 삭제
+                <TrashIcon size={12} />
+                <span>전체 삭제</span>
               </button>
             )}
           </div>
@@ -173,7 +191,7 @@ export function GlossaryModal({
                 <button
                   type="button"
                   onClick={handleApplyBulk}
-                  className="px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition"
+                  className="ts-btn ts-btn-dark px-3.5 py-1.5 rounded-xl text-xs font-semibold"
                 >
                   일괄 추가 적용
                 </button>
@@ -212,7 +230,7 @@ export function GlossaryModal({
                   <button
                     type="button"
                     onClick={() => handleRemove(item.id)}
-                    className="text-xs text-zinc-400 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 transition shrink-0"
+                    className="ts-btn text-xs text-zinc-400 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 shrink-0"
                   >
                     삭제
                   </button>

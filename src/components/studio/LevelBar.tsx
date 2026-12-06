@@ -12,7 +12,7 @@ export function LevelBar({
   barRef?: Ref<HTMLDivElement>;
 }) {
   return (
-    <div className="h-1.5 bg-zinc-100 rounded-full overflow-hidden w-20">
+    <div className="h-2 w-16 bg-zinc-200/80 border border-zinc-300/60 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)] rounded-full overflow-hidden p-[1px]">
       <div
         ref={barRef}
         className={`h-full ${color} transition-all duration-75 rounded-full`}

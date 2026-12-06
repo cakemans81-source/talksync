@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CheckIcon, CloseIcon, KeyIcon, LockIcon } from './StudioIcons';
 import { validateGeminiKey } from '@/lib/gemini';
 import { encryptApiKey, cacheApiKeyInSession, saveKeyLocally } from '@/lib/crypto';
 import { getCurrentUser, saveEncryptedKey } from '@/lib/supabase';
@@ -67,21 +68,21 @@ export function ApiKeyModal({
 
   return (
     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[220] flex items-center justify-center p-4">
-      <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-lg p-8 border border-zinc-100">
+      <div className="ts-modal-panel relative rounded-3xl w-full max-w-lg p-8">
         <button
           type="button"
           onClick={onClose}
           disabled={loading}
           aria-label="API 키 설정 닫기"
-          className="absolute right-5 top-5 w-8 h-8 rounded-full border border-zinc-200 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 transition-colors"
+          className="ts-btn ts-btn-surface absolute right-5 top-5 w-8 h-8 rounded-full text-zinc-500 disabled:opacity-40"
         >
-          ×
+          <CloseIcon size={14} />
         </button>
 
         {/* 헤더 */}
         <div className="flex items-start gap-4 mb-7">
-          <div className="w-12 h-12 bg-zinc-900 rounded-2xl flex items-center justify-center flex-shrink-0">
-            <span className="text-white text-xl">🔑</span>
+          <div className="w-12 h-12 bg-zinc-900 rounded-2xl flex items-center justify-center flex-shrink-0 text-white shadow-sm">
+            <KeyIcon size={20} />
           </div>
           <div>
             <h2 className="text-lg font-semibold text-zinc-900">Gemini API 키 설정</h2>
@@ -131,8 +132,9 @@ export function ApiKeyModal({
             className="w-full px-4 py-3 bg-zinc-50 border border-zinc-200 rounded-xl text-sm font-mono text-zinc-900 placeholder-zinc-300 focus:outline-none focus:ring-2 focus:ring-zinc-900/20 focus:border-zinc-400 transition pr-20"
           />
           {validated && (
-            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs bg-green-50 text-green-600 font-medium px-2 py-1 rounded-lg border border-green-100">
-              ✓ 유효
+            <span className="absolute right-3 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-xs bg-emerald-50 text-emerald-700 font-semibold px-2 py-1 rounded-lg border border-emerald-200">
+              <CheckIcon size={12} />
+              <span>유효</span>
             </span>
           )}
         </div>
@@ -140,24 +142,27 @@ export function ApiKeyModal({
         {/* 버튼 */}
         {!validated ? (
           <button
+            type="button"
             onClick={handleValidate}
             disabled={loading || !apiKey.trim()}
-            className="w-full py-3 border-2 border-zinc-900 text-zinc-900 hover:bg-zinc-900 hover:text-white disabled:border-zinc-200 disabled:text-zinc-300 font-medium rounded-2xl transition-colors text-sm"
+            className="ts-btn ts-btn-surface w-full py-3 font-semibold rounded-2xl text-sm"
           >
             {loading ? '확인 중...' : '키 유효성 확인'}
           </button>
         ) : (
           <button
+            type="button"
             onClick={handleSave}
             disabled={loading}
-            className="w-full py-3 bg-zinc-900 hover:bg-zinc-700 disabled:bg-zinc-300 text-white font-medium rounded-2xl transition-colors text-sm shadow-lg shadow-zinc-900/20"
+            className="ts-btn ts-btn-dark w-full py-3 font-semibold rounded-2xl text-sm"
           >
             {loading ? '저장 중...' : '저장하고 통역 시작하기 →'}
           </button>
         )}
 
-        <p className="text-center text-xs text-zinc-300 mt-4">
-          🔒 키는 AES-256으로 암호화 저장됩니다
+        <p className="inline-flex items-center justify-center gap-1.5 w-full text-xs text-zinc-400 mt-4">
+          <LockIcon size={12} />
+          <span>키는 AES-256으로 암호화 저장됩니다</span>
         </p>
       </div>
     </div>

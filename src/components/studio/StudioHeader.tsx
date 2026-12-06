@@ -1,7 +1,21 @@
 import type { MouseEvent } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
+import brandIcon from '@/app/icon.png';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import LanguageSelectPopover from './LanguageSelectPopover';
+import {
+  ArrowLeftIcon,
+  ClockIcon,
+  HeadphonesIcon,
+  KeyIcon,
+  MicIcon,
+  SettingsGearIcon,
+  TranscriptDocIcon,
+  UnlockIcon,
+  UserIcon,
+  WindowOverlayIcon,
+} from './StudioIcons';
 import {
   evaluateBalanceAlert,
   formatCountdownMmSs,
@@ -73,12 +87,12 @@ export function StudioHeader({
     ? formatCountdownMmSs(balanceSeconds)
     : formatRemainingTime(balanceSeconds);
 
-  const balanceBadgeStyle =
+  const balanceBadgeVariant =
     alertLevel === 'exhausted'
-      ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+      ? 'bg-red-50 text-red-700 border-red-200/90 hover:bg-red-100/90 shadow-xs'
       : alertLevel === 'critical_1m' || alertLevel === 'low_3m'
-        ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-        : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100';
+        ? 'ts-btn-tinted-amber'
+        : 'ts-btn-tinted-emerald';
 
   const balanceDotStyle =
     alertLevel === 'exhausted'
@@ -96,46 +110,69 @@ export function StudioHeader({
   }
 
   return (
-    <header className="flex items-center justify-between px-5 py-3 bg-white border-b border-zinc-100 gap-3 flex-wrap">
-      {/* 좌측: 로고 + 메인 이동 + 상태 */}
+    <header className="select-none flex items-center justify-between px-5 py-2.5 bg-white/95 backdrop-blur-md border-b border-zinc-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] gap-3 flex-wrap">
+      {/* 좌측: 브랜드 심볼 + 로고 + 메인 이동 + 상태 */}
       <div className="flex items-center gap-2.5">
         {isElectron ? (
-          <span className="text-lg font-bold text-zinc-900 tracking-tight">TalkSync</span>
+          <div className="flex items-center gap-2">
+            <Image
+              src={brandIcon}
+              alt=""
+              width={28}
+              height={28}
+              className="w-7 h-7 rounded-lg shrink-0 pointer-events-none"
+            />
+            <span className="text-[17px] font-bold text-zinc-900 tracking-tight">TalkSync</span>
+          </div>
         ) : (
           <>
             <Link
               href="/"
               onClick={handleNavigateHome}
               title="메인 페이지로 이동"
-              className="text-lg font-bold text-zinc-900 hover:text-indigo-600 tracking-tight transition-colors"
+              className="flex items-center gap-2 text-[17px] font-bold text-zinc-900 hover:text-indigo-600 tracking-tight transition-colors"
             >
-              TalkSync
+              <Image
+                src={brandIcon}
+                alt=""
+                width={28}
+                height={28}
+                className="w-7 h-7 rounded-lg shrink-0 pointer-events-none"
+              />
+              <span>TalkSync</span>
             </Link>
             <Link
               href="/"
               onClick={handleNavigateHome}
               title="메인 페이지로 돌아가기"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 transition-colors"
+              className="ts-btn ts-btn-surface px-2.5 py-1 rounded-lg text-xs font-medium"
             >
-              <span aria-hidden="true">←</span>
+              <ArrowLeftIcon size={13} />
               <span>메인</span>
             </Link>
           </>
         )}
         <div
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
-            active ? 'bg-indigo-50 text-indigo-700' : 'bg-zinc-100 text-zinc-500'
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${
+            active
+              ? 'bg-indigo-50 text-indigo-700 border-indigo-200/90 shadow-[0_0_0_2px_rgba(99,102,241,0.08)]'
+              : 'bg-zinc-100/80 text-zinc-500 border-zinc-200/80'
           }`}
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-indigo-500 animate-pulse' : 'bg-zinc-300'}`} />
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              active ? 'bg-indigo-500 animate-pulse' : 'bg-zinc-400'
+            }`}
+          />
           {active ? '통역 중' : '대기'}
         </div>
       </div>
 
       {/* 중앙: 언어 방향 (상대방 자동감지 → 내 언어 / 내 말 송출 → 상대방 언어) */}
       <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 bg-emerald-50/60 border border-emerald-200/80 rounded-xl pl-2.5 pr-1.5 py-1">
-          <span className="text-[11px] font-semibold text-emerald-800 whitespace-nowrap">🎧 자동감지 →</span>
+        <div className="flex items-center gap-1.5 bg-emerald-50/75 border border-emerald-200/80 rounded-xl pl-2.5 pr-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
+          <HeadphonesIcon size={13} className="text-emerald-700" />
+          <span className="text-[11px] font-semibold text-emerald-800 whitespace-nowrap">자동감지 →</span>
           <LanguageSelectPopover
             value={micLang}
             onChange={onMicLangChange}
@@ -145,8 +182,9 @@ export function StudioHeader({
           />
         </div>
 
-        <div className="flex items-center gap-1.5 bg-violet-50/60 border border-violet-200/80 rounded-xl pl-2.5 pr-1.5 py-1">
-          <span className="text-[11px] font-semibold text-violet-800 whitespace-nowrap">🎙 송출 →</span>
+        <div className="flex items-center gap-1.5 bg-violet-50/75 border border-violet-200/80 rounded-xl pl-2.5 pr-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
+          <MicIcon size={13} className="text-violet-700" />
+          <span className="text-[11px] font-semibold text-violet-800 whitespace-nowrap">송출 →</span>
           <LanguageSelectPopover
             value={sysLang}
             onChange={onSysLangChange}
@@ -163,33 +201,34 @@ export function StudioHeader({
           <button
             type="button"
             onClick={onOpenLogin}
-            className="flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-xl border border-indigo-200 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition shadow-xs"
+            className="ts-btn ts-btn-primary text-xs px-3.5 py-1.5 rounded-xl font-semibold"
           >
-            <span>👤 로그인 · 무료 시작</span>
+            <UserIcon size={14} />
+            <span>로그인 · 무료 시작</span>
           </button>
         ) : isManagedReady && authMode === 'managed' ? (
           <button
             type="button"
             onClick={onOpenBilling}
             title="클릭하여 시간 충전"
-            className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl border font-semibold transition ${balanceBadgeStyle}`}
+            className={`ts-btn text-xs px-3 py-1.5 rounded-xl border font-semibold ${balanceBadgeVariant}`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${balanceDotStyle}`} />
-            <span>⏱ {formattedBalance}</span>
+            <ClockIcon size={13} />
+            <span className="tabular-nums">{formattedBalance}</span>
             <span className="opacity-65">· 충전</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onOpenApiKey}
-            className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl border font-medium transition ${
-              apiKey
-                ? 'text-green-700 bg-green-50 hover:bg-green-100 border-green-200'
-                : 'text-amber-700 bg-amber-50 hover:bg-amber-100 border-amber-200'
+            className={`ts-btn text-xs px-3 py-1.5 rounded-xl font-semibold ${
+              apiKey ? 'ts-btn-tinted-emerald' : 'ts-btn-tinted-amber'
             }`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${apiKey ? 'bg-green-500' : 'bg-amber-400 animate-pulse'}`} />
-            {apiKey ? `🔑 ···${apiKey.slice(-4)}` : '🔑 API 키 설정'}
+            <span className={`w-1.5 h-1.5 rounded-full ${apiKey ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
+            <KeyIcon size={13} />
+            <span>{apiKey ? `···${apiKey.slice(-4)}` : 'API 키 설정'}</span>
           </button>
         )}
 
@@ -199,26 +238,24 @@ export function StudioHeader({
               type="button"
               onClick={onToggleOverlay}
               title="단축키: Ctrl+Shift+O"
-              className={`text-xs px-3 py-1.5 rounded-xl border font-medium transition ${
-                overlayOpen
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                  : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+              className={`ts-btn text-xs px-3 py-1.5 rounded-xl font-semibold ${
+                overlayOpen ? 'ts-btn-primary' : 'ts-btn-surface'
               }`}
             >
-              🪟 {overlayOpen ? '자막창 ON' : '자막창'}
+              <WindowOverlayIcon size={14} />
+              <span>{overlayOpen ? '자막창 ON' : '자막창'}</span>
             </button>
             {overlayOpen && onToggleTranscriptOverlay && (
               <button
                 type="button"
                 onClick={onToggleTranscriptOverlay}
                 title="우측 원문·번역 기록 창 열기/숨기기"
-                className={`text-xs px-2.5 py-1.5 rounded-xl border font-medium transition ${
-                  overlayTranscriptOpen
-                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
-                    : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                className={`ts-btn text-xs px-2.5 py-1.5 rounded-xl font-semibold ${
+                  overlayTranscriptOpen ? 'ts-btn-tinted-indigo' : 'ts-btn-surface'
                 }`}
               >
-                📄 {overlayTranscriptOpen ? '원문창 ON' : '원문창'}
+                <TranscriptDocIcon size={14} />
+                <span>{overlayTranscriptOpen ? '원문창 ON' : '원문창'}</span>
               </button>
             )}
             {overlayOpen && overlayClickThrough && onUnlockOverlay && (
@@ -226,9 +263,10 @@ export function StudioHeader({
                 type="button"
                 onClick={onUnlockOverlay}
                 title="투과 잠금 해제 (Ctrl+Shift+L)"
-                className="text-xs px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition"
+                aria-label="투과 잠금 해제"
+                className="ts-btn ts-btn-tinted-amber text-xs px-2.5 py-1.5 rounded-xl font-semibold"
               >
-                🔓
+                <UnlockIcon size={14} />
               </button>
             )}
           </>
@@ -239,9 +277,10 @@ export function StudioHeader({
             type="button"
             onClick={onOpenSettings}
             title="프리셋 · 단어장 · 오디오 장치 · 세팅 가이드"
-            className="relative flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 transition"
+            className="ts-btn ts-btn-surface relative text-xs font-semibold px-3 py-1.5 rounded-xl"
           >
-            <span>⚙ 설정</span>
+            <SettingsGearIcon size={14} />
+            <span>설정</span>
             {hasCustomSetting && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />}
           </button>
         )}

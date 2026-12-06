@@ -1,5 +1,11 @@
 'use client';
 
+import {
+  AlertIcon,
+  VolumeLowIcon,
+  VolumeOffIcon,
+} from '@/components/studio/StudioIcons';
+
 export function SourceVolumeControlBar({
   volumePercent,
   muted,
@@ -17,8 +23,9 @@ export function SourceVolumeControlBar({
 }) {
   if (unsupportedHint) {
     return (
-      <div className="px-3 py-1.5 rounded-xl bg-zinc-50 border border-zinc-200/80 text-[11px] text-zinc-500">
-        💡 {unsupportedHint}
+      <div className="ts-well px-3 py-1.5 rounded-xl flex items-center gap-2 text-[11px] text-zinc-500">
+        <AlertIcon size={13} className="text-zinc-400" />
+        <span>{unsupportedHint}</span>
       </div>
     );
   }
@@ -26,24 +33,20 @@ export function SourceVolumeControlBar({
   const effectivePercent = muted ? 0 : volumePercent;
   const isMuted = effectivePercent === 0;
   const sliderAccent = accent === 'blue' ? 'accent-blue-600' : 'accent-emerald-600';
-  const muteActiveCls =
-    accent === 'blue'
-      ? 'bg-blue-600 text-white border-blue-600'
-      : 'bg-emerald-600 text-white border-emerald-600';
+  const muteActiveCls = accent === 'blue' ? 'ts-btn-blue' : 'ts-btn-emerald';
 
   return (
-    <div className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-zinc-50/90 border border-zinc-200/80">
+    <div className="ts-well flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl">
       <button
         type="button"
         onClick={onToggleMute}
         title={isMuted ? '원본 음성 다시 켜기' : '원본 음성을 음소거하고 번역 음성만 듣기'}
-        className={`shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
-          isMuted
-            ? muteActiveCls
-            : 'bg-white hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+        className={`ts-btn shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+          isMuted ? muteActiveCls : 'ts-btn-surface'
         }`}
       >
-        {isMuted ? '🔇 원본 음소거됨 (번역음성만)' : '🔉 원본 음소거'}
+        {isMuted ? <VolumeOffIcon size={12} /> : <VolumeLowIcon size={12} />}
+        <span>{isMuted ? '원본 음소거됨' : '원본 음소거'}</span>
       </button>
 
       <div className="flex-1 flex items-center gap-2 min-w-0">

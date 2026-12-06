@@ -51,6 +51,13 @@ import { ManualDeviceSelectors } from '@/components/studio/ManualDeviceSelectors
 import { MeetingSummaryModal } from '@/components/studio/MeetingSummaryModal';
 import { openExternal } from '@/components/studio/openExternal';
 import { StudioHeader } from '@/components/studio/StudioHeader';
+import {
+  AlertIcon,
+  CheckIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  GlobeIcon,
+} from '@/components/studio/StudioIcons';
 import { StudioLoginModal } from '@/components/studio/StudioLoginModal';
 import {
   StudioSettingsModal,
@@ -1107,18 +1114,28 @@ export default function StudioPage() {
     });
     try {
       await navigator.clipboard.writeText(md);
-      setLiveToast('📋 회의 대본을 클립보드에 복사했습니다.');
+      setLiveToast('회의 대본을 클립보드에 복사했습니다.');
     } catch {
       setLiveToast('클립보드 복사에 실패했습니다.');
     }
   }
 
+  const isSuccessToast = Boolean(
+    liveToast && (liveToast.includes('복사') || liveToast.includes('완료'))
+  );
+
   return (
     <>
-      {/* Gemini Live Translate 에러 / 경고 토스트 */}
+      {/* Gemini Live Translate 상태 / 알림 토스트 */}
       {liveToast && (
-        <div className="fixed top-4 right-4 z-[150] bg-zinc-900 text-white px-4 py-3 rounded-2xl shadow-2xl text-sm flex items-center gap-2.5 max-w-xs animate-in slide-in-from-right-4">
-          <span className="shrink-0 w-5 h-5 rounded-full bg-red-500 flex items-center justify-center text-[10px] font-bold">!</span>
+        <div className="fixed top-4 right-4 z-[150] bg-zinc-900/95 backdrop-blur-md border border-white/10 text-white px-4 py-3 rounded-2xl shadow-2xl text-sm flex items-center gap-2.5 max-w-xs animate-in slide-in-from-right-4">
+          <span
+            className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center ${
+              isSuccessToast ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'
+            }`}
+          >
+            {isSuccessToast ? <CheckIcon size={12} /> : <AlertIcon size={12} />}
+          </span>
           <span className="leading-relaxed">{liveToast}</span>
         </div>
       )}
@@ -1280,7 +1297,7 @@ export default function StudioPage() {
         />
       )}
 
-      <div className="flex flex-col h-screen bg-zinc-50">
+      <div className="flex flex-col h-screen bg-[#f4f5f7]">
         {/* ── 심플 헤더 ── */}
         <StudioHeader
           liveActive={liveActive}
@@ -1315,10 +1332,13 @@ export default function StudioPage() {
 
         {/* 데스크톱 앱 새 버전 알림 배너 */}
         {isElectron === true && appUpdateInfo && !dismissedUpdate && (
-          <div className="px-5 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-3 flex-wrap text-xs text-emerald-900">
+          <div className="px-5 py-2 bg-emerald-50/90 border-b border-emerald-200/90 flex items-center justify-between gap-3 flex-wrap text-xs text-emerald-900">
             <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold tracking-wide">
+                NEW
+              </span>
               <span>
-                🚀 새 버전 <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> 이 출시되었습니다. (현재 v{appUpdateInfo.currentVersion})
+                새 버전 <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> 이 출시되었습니다. (현재 v{appUpdateInfo.currentVersion})
               </span>
               {updateProgress?.stage === 'error' && updateProgress.message && (
                 <span className="text-red-700 font-medium">· {updateProgress.message}</span>
@@ -1344,23 +1364,25 @@ export default function StudioPage() {
                       type="button"
                       disabled={isUpdating}
                       onClick={() => void handleInstallAppUpdate()}
-                      className="font-semibold px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition disabled:opacity-70 disabled:cursor-wait"
+                      className="ts-btn ts-btn-emerald font-semibold px-3 py-1 rounded-lg disabled:cursor-wait"
                     >
-                      {buttonLabel}
+                      <DownloadIcon size={12} />
+                      <span>{buttonLabel}</span>
                     </button>
                     {!isUpdating && (
                       <>
                         <button
                           type="button"
                           onClick={() => window.electronAPI?.openExternal(appUpdateInfo.downloadUrl)}
-                          className="font-medium px-2 py-1 rounded-lg text-emerald-800 hover:bg-emerald-100 transition"
+                          className="ts-btn ts-btn-tinted-emerald font-semibold px-2.5 py-1 rounded-lg"
                         >
-                          수동 다운로드 ↗
+                          <span>수동 다운로드</span>
+                          <ExternalLinkIcon size={11} />
                         </button>
                         <button
                           type="button"
                           onClick={() => setDismissedUpdate(true)}
-                          className="text-emerald-700 hover:text-emerald-950 px-2 py-1 rounded-lg hover:bg-emerald-100 transition"
+                          className="ts-btn ts-btn-surface px-2.5 py-1 rounded-lg font-medium"
                         >
                           닫기
                         </button>
@@ -1375,25 +1397,29 @@ export default function StudioPage() {
 
         {/* 웹 브라우저 안내 배너 */}
         {isElectron === false && (
-          <div className="px-5 py-2 bg-indigo-50/90 border-b border-indigo-100 flex items-center justify-between gap-3 flex-wrap text-xs text-indigo-900">
-            <span>
-              🌐 <strong>웹 스튜디오</strong> (브라우저 탭·마이크 통역 지원) · PC용 WeChat·Teams 무드라이버 분리 캡처와 투명 자막 오버레이는 데스크톱 앱에서 제공됩니다.
+          <div className="px-5 py-2 bg-indigo-50/85 border-b border-indigo-200/70 flex items-center justify-between gap-3 flex-wrap text-xs text-indigo-950">
+            <span className="inline-flex items-center gap-2">
+              <GlobeIcon size={14} className="text-indigo-600" />
+              <span>
+                <strong>웹 스튜디오</strong> (브라우저 탭·마이크 통역 지원) · PC용 WeChat·Teams 무드라이버 분리 캡처와 투명 자막 오버레이는 데스크톱 앱에서 제공됩니다.
+              </span>
             </span>
             <div className="flex items-center gap-2 shrink-0">
               {userId && (
                 <button
                   type="button"
                   onClick={() => void launchDesktopAppWithHandoff({ onNotice: setLiveToast })}
-                  className="font-semibold px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition"
+                  className="ts-btn ts-btn-primary font-semibold px-3 py-1 rounded-lg"
                 >
                   데스크톱 앱으로 열기 (로그인 유지)
                 </button>
               )}
               <a
                 href={WINDOWS_INSTALLER_URL}
-                className="font-semibold text-indigo-700 hover:underline px-1.5 py-1"
+                className="ts-btn ts-btn-surface font-semibold px-2.5 py-1 rounded-lg text-indigo-700"
               >
-                Windows 앱 다운로드 ↗
+                <DownloadIcon size={12} />
+                <span>Windows 앱 다운로드</span>
               </a>
             </div>
           </div>
@@ -1431,7 +1457,7 @@ export default function StudioPage() {
         </main>
 
         {/* ── 하단 고정 2카드 컨트롤 도크 ── */}
-        <div className="bg-white border-t border-zinc-100 px-4 sm:px-6 py-3.5 shadow-[0_-4px_24px_rgba(0,0,0,0.03)]">
+        <div className="bg-white/95 backdrop-blur-md border-t border-zinc-200/80 px-4 sm:px-6 py-3.5 shadow-[0_-8px_28px_rgba(15,23,42,0.05)]">
           <div className="max-w-5xl mx-auto space-y-2.5">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {isElectron === true ? (
@@ -1528,14 +1554,15 @@ export default function StudioPage() {
               />
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-zinc-400 flex-wrap gap-2 px-1">
-              <span>🎧 + 🎙 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.</span>
+            <div className="flex items-center justify-between text-[11px] text-zinc-500 flex-wrap gap-2 px-1">
+              <span>상대방 듣기 + 내 말 보내기 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.</span>
               <button
                 type="button"
                 onClick={() => openExternal('https://eston.co.kr')}
-                className="hover:text-zinc-600 transition"
+                className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
               >
-                견적온 자매 서비스 ↗
+                <span>견적온 자매 서비스</span>
+                <ExternalLinkIcon size={11} />
               </button>
             </div>
           </div>

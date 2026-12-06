@@ -3,6 +3,14 @@
 import { useState, type ReactNode } from 'react';
 import type { AutoAudioResult } from '@/hooks/useAutoAudioSetup';
 import { DeviceBadge } from './DeviceBadge';
+import {
+  AlertIcon,
+  CheckCircleIcon,
+  HeadphonesIcon,
+  RadioIcon,
+  RefreshIcon,
+  VolumeUpIcon,
+} from './StudioIcons';
 
 // ── 오디오 자동 설정 패널 (scanning / ready / manual-review / no-cable·error) ──
 // manualSelectors: <ManualDeviceSelectors /> — ready 고급 설정과 manual-review에서 공용
@@ -32,11 +40,12 @@ export function AudioSetupPanel({
       {autoAudio.state === 'ready' && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2.5 py-2.5 px-4 bg-emerald-50 border border-emerald-200 rounded-2xl">
-            <span className="text-emerald-600 text-base">✅</span>
+            <CheckCircleIcon size={16} className="text-emerald-600" />
             <span className="text-sm font-medium text-emerald-700">TalkSync 전용 오디오 라우팅 자동 설정 완료</span>
             <button
+              type="button"
               onClick={() => setShowAdvancedDevices((v) => !v)}
-              className="ml-auto text-[11px] text-zinc-400 hover:text-zinc-600 underline underline-offset-2 transition-colors"
+              className="ts-btn ts-btn-surface ml-auto px-2.5 py-1 rounded-lg text-[11px] font-semibold"
             >
               {showAdvancedDevices ? '접기' : '고급 설정'}
             </button>
@@ -44,9 +53,9 @@ export function AudioSetupPanel({
 
           {/* 장치 뱃지 */}
           <div className="flex gap-2 flex-wrap px-1">
-            <DeviceBadge icon="🎧" label="입력" value={autoAudio.labels.mic} />
-            <DeviceBadge icon="📡" label="송출" value={autoAudio.labels.virtualMic} />
-            <DeviceBadge icon="🔊" label="이어폰" value={autoAudio.labels.earphone} />
+            <DeviceBadge icon={<HeadphonesIcon size={12} />} label="입력" value={autoAudio.labels.mic} />
+            <DeviceBadge icon={<RadioIcon size={12} />} label="송출" value={autoAudio.labels.virtualMic} />
+            <DeviceBadge icon={<VolumeUpIcon size={12} />} label="이어폰" value={autoAudio.labels.earphone} />
           </div>
 
           {/* 고급 설정 (수동 오버라이드) */}
@@ -58,7 +67,7 @@ export function AudioSetupPanel({
       {autoAudio.state === 'manual-review' && (
         <div className="flex flex-col gap-2">
           <div className="flex items-start gap-2.5 py-2.5 px-4 bg-amber-50 border border-amber-200 rounded-2xl">
-            <span className="text-amber-500 text-base mt-0.5">⚠️</span>
+            <AlertIcon size={16} className="text-amber-600 mt-0.5" />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-amber-800">가상 오디오 장치 수동 확인 필요</p>
               <p className="text-[11px] text-amber-600 mt-0.5 leading-relaxed">
@@ -73,17 +82,19 @@ export function AudioSetupPanel({
               ))}
             </div>
             <button
+              type="button"
               onClick={autoAudio.rescan}
-              className="text-xs px-3 py-1.5 bg-white border border-amber-300 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors shrink-0"
+              className="ts-btn ts-btn-surface text-xs px-3 py-1.5 rounded-lg font-semibold shrink-0"
             >
-              재검사
+              <RefreshIcon size={12} />
+              <span>재검사</span>
             </button>
           </div>
 
           <div className="flex gap-2 flex-wrap px-1">
-            <DeviceBadge icon="🎧" label="입력" value={autoAudio.labels.mic} />
-            <DeviceBadge icon="📡" label="송출 후보" value={autoAudio.labels.virtualMic} />
-            <DeviceBadge icon="🔊" label="이어폰" value={autoAudio.labels.earphone} />
+            <DeviceBadge icon={<HeadphonesIcon size={12} />} label="입력" value={autoAudio.labels.mic} />
+            <DeviceBadge icon={<RadioIcon size={12} />} label="송출 후보" value={autoAudio.labels.virtualMic} />
+            <DeviceBadge icon={<VolumeUpIcon size={12} />} label="이어폰" value={autoAudio.labels.earphone} />
           </div>
 
           {manualSelectors}
@@ -94,7 +105,7 @@ export function AudioSetupPanel({
       {(autoAudio.state === 'no-cable' || autoAudio.state === 'error') && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2.5 py-2.5 px-4 bg-amber-50 border border-amber-200 rounded-2xl">
-            <span className="text-amber-500 text-base">⚠️</span>
+            <AlertIcon size={16} className="text-amber-600" />
             <div className="flex-1">
               <p className="text-sm font-medium text-amber-800">가상 오디오 드라이버 설치가 필요합니다</p>
               <p className="text-[11px] text-amber-600 mt-0.5">
@@ -103,10 +114,12 @@ export function AudioSetupPanel({
             </div>
             <div className="flex gap-2 shrink-0">
               <button
+                type="button"
                 onClick={autoAudio.rescan}
-                className="text-xs px-3 py-1.5 bg-white border border-amber-300 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                className="ts-btn ts-btn-surface text-xs px-3 py-1.5 rounded-lg font-semibold"
               >
-                재검사
+                <RefreshIcon size={12} />
+                <span>재검사</span>
               </button>
             </div>
           </div>

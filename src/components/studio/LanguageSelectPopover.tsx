@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SUPPORTED_LANGUAGES, type SupportedLanguageItem } from '@/lib/stt';
 import { toGeminiLiveTranslateLanguageCode } from '@/lib/geminiModels';
+import { CheckIcon, ChevronDownIcon, CloseIcon } from './StudioIcons';
 
 interface LanguageSelectPopoverProps {
   value: string;
@@ -99,13 +100,13 @@ export default function LanguageSelectPopover({
 
   const triggerAccent =
     variant === 'rx'
-      ? 'border-emerald-200/80 hover:border-emerald-300 focus-visible:ring-emerald-400/50'
-      : 'border-violet-200/80 hover:border-violet-300 focus-visible:ring-violet-400/50';
+      ? 'hover:border-emerald-300/90 focus-visible:ring-emerald-400/50'
+      : 'hover:border-violet-300/90 focus-visible:ring-violet-400/50';
 
   const activeItemAccent =
     variant === 'rx'
-      ? 'bg-emerald-50 text-emerald-900 border-emerald-200 font-semibold'
-      : 'bg-violet-50 text-violet-900 border-violet-200 font-semibold';
+      ? 'bg-emerald-50 text-emerald-900 border-emerald-200/90 font-semibold shadow-xs'
+      : 'bg-violet-50 text-violet-900 border-violet-200/90 font-semibold shadow-xs';
 
   const checkAccent = variant === 'rx' ? 'text-emerald-600' : 'text-violet-600';
 
@@ -118,17 +119,20 @@ export default function LanguageSelectPopover({
         title={title}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`flex items-center gap-1.5 text-xs font-medium bg-white border rounded-lg px-2.5 py-1 text-zinc-800 transition focus:outline-none focus-visible:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${triggerAccent}`}
+        className={`ts-btn ts-btn-surface text-xs font-semibold rounded-lg px-2.5 py-1 disabled:opacity-50 ${triggerAccent}`}
       >
         <span>{selected.flag}</span>
         <span className="max-w-[130px] truncate">{selected.label}</span>
-        <span className="text-[10px] text-zinc-400 ml-0.5">▾</span>
+        <ChevronDownIcon
+          size={13}
+          className={`text-zinc-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+        />
       </button>
 
       {open && (
         <div
           role="listbox"
-          className="absolute left-0 top-full mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-white border border-zinc-200 shadow-2xl p-2.5 z-50"
+          className="ts-modal-panel absolute left-0 top-full mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-2xl p-2.5 z-50"
         >
           <div className="relative mb-2">
             <input
@@ -137,7 +141,7 @@ export default function LanguageSelectPopover({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="언어 검색 (예: 태국어, 아랍어, Hindi, pt-BR)"
-              className="w-full text-xs bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-indigo-300"
+              className="w-full text-xs bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 pr-8 text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-indigo-300 focus:ring-2 focus:ring-indigo-500/15"
             />
             {query && (
               <button
@@ -147,9 +151,9 @@ export default function LanguageSelectPopover({
                   searchInputRef.current?.focus();
                 }}
                 aria-label="검색어 지우기"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-zinc-400 hover:text-zinc-700"
+                className="ts-btn absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/60"
               >
-                ✕
+                <CloseIcon size={12} />
               </button>
             )}
           </div>
@@ -169,7 +173,7 @@ export default function LanguageSelectPopover({
                       role="option"
                       aria-selected={active}
                       onClick={() => handleSelect(item.code)}
-                      className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg border text-left text-xs transition ${
+                      className={`ts-btn justify-between px-2 py-1.5 rounded-lg border text-left text-xs ${
                         active
                           ? activeItemAccent
                           : 'border-transparent hover:bg-zinc-100 text-zinc-700'
@@ -179,7 +183,7 @@ export default function LanguageSelectPopover({
                         <span className="shrink-0">{item.flag}</span>
                         <span className="truncate">{item.label}</span>
                       </span>
-                      {active && <span className={`text-[11px] shrink-0 ${checkAccent}`}>✓</span>}
+                      {active && <CheckIcon size={12} className={checkAccent} />}
                     </button>
                   );
                 })}
@@ -206,7 +210,7 @@ export default function LanguageSelectPopover({
                     role="option"
                     aria-selected={active}
                     onClick={() => handleSelect(item.code)}
-                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-left text-xs transition ${
+                    className={`ts-btn w-full justify-between px-2 py-1.5 rounded-lg border text-left text-xs ${
                       active
                         ? activeItemAccent
                         : 'border-transparent hover:bg-zinc-100 text-zinc-700'
@@ -221,7 +225,7 @@ export default function LanguageSelectPopover({
                         </span>
                       )}
                     </span>
-                    {active && <span className={`text-[11px] shrink-0 ${checkAccent}`}>✓</span>}
+                    {active && <CheckIcon size={12} className={checkAccent} />}
                   </button>
                 );
               })
