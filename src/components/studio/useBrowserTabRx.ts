@@ -38,7 +38,6 @@ export function useBrowserTabRx({
     disconnect: disconnectBrowserTabLive,
     disableCustomTTS: disableBrowserTabCustomTTS,
     sendAudioChunk: sendBrowserTabAudioChunk,
-    sendAudioStreamEnd: sendBrowserTabAudioStreamEnd,
     setSubtitleCallback: setBrowserTabSubtitleCallback,
     setTranscriptCallback: setBrowserTabTranscriptCallback,
     muteUntilRef: browserTabMuteUntilRef,
@@ -102,7 +101,6 @@ export function useBrowserTabRx({
         audioOnlyStream,
         {
           onAudioChunk: (base64) => sendBrowserTabAudioChunk(base64, 16000),
-          onStreamPause: () => sendBrowserTabAudioStreamEnd(),
           onSpeechActivity: (active) => {
             if (active) {
               setBrowserTabRxState('translating');
@@ -163,7 +161,6 @@ export function useBrowserTabRx({
     browserTabMuteUntilRef,
     disconnectBrowserTabLive,
     sendBrowserTabAudioChunk,
-    sendBrowserTabAudioStreamEnd,
   ]);
 
   useEffect(() => {

@@ -40,7 +40,6 @@ export function useTargetAppRx({
     disconnect: disconnectLive,
     disableCustomTTS,
     sendAudioChunk,
-    sendAudioStreamEnd,
     setSubtitleCallback,
     setTranscriptCallback,
   } = geminiLive;
@@ -196,9 +195,6 @@ export function useTargetAppRx({
     // WASAPI 앱 오디오(100ms 16kHz PCM16)를 VAD 재가공 없이 직접 연속 전달
     setChunkHandler((chunk) => {
       sendAudioChunk(chunk.pcmBase64, 16000);
-      if (chunk.streamEnded) {
-        sendAudioStreamEnd();
-      }
     });
 
     startedRef.current = true;

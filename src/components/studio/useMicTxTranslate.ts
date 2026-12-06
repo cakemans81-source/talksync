@@ -31,11 +31,9 @@ export function useMicTxTranslate({
     disconnect,
     disableCustomTTS,
     sendAudioChunk,
-    sendAudioStreamEnd,
     setMonitorOutput,
     setTranscriptCallback,
     rotateEphemeralToken,
-    muteUntilRef,
   } = txGeminiLive;
 
   const [txState, setTxState] = useState<MicTxState>('idle');
@@ -115,12 +113,12 @@ export function useMicTxTranslate({
         micStream,
         {
           onAudioChunk: (base64) => sendAudioChunk(base64, 16000),
-          onStreamPause: () => sendAudioStreamEnd(),
         },
         {
-          muteUntilRef,
+          // 물리 마이크는 WebRTC AEC(echoCancellation: true)가 동작하므로 muteUntilRef 차단 없이
+          // 미리듣기 중에도 연속 발화를 끊김 없이 양방향(full-duplex) 전송한다.
           idleRmsThreshold: 0.001,
-          maxTrailingSilentFrames: 20,
+          maxTrailingSilentFrames: 25,
         }
       )
         .then((cleanup) => {
@@ -162,8 +160,6 @@ export function useMicTxTranslate({
     txGeminiLive.error,
     getMicStream,
     sendAudioChunk,
-    sendAudioStreamEnd,
-    muteUntilRef,
     disconnect,
     stop,
   ]);

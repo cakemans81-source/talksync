@@ -56,6 +56,7 @@ import { useBrowserTabRx } from '@/components/studio/useBrowserTabRx';
 import { useLiveCustomTTS } from '@/components/studio/useLiveCustomTTS';
 import { useMicTxTranslate } from '@/components/studio/useMicTxTranslate';
 import { useTargetAppRx } from '@/components/studio/useTargetAppRx';
+import { useVoiceSelfTest } from '@/components/studio/useVoiceSelfTest';
 import { useVirtualCableCheck } from '@/components/studio/useVirtualCableCheck';
 
 // ─────────────────────────────────────────────
@@ -229,15 +230,19 @@ export default function StudioPage() {
     setSummaryError(null);
   }, []);
 
+  const capturedMicIdRef = useRef<string | null>(null);
   const ensureMicCapture = useCallback(
     async (targetMicId: string) => {
-      if (!pipeline.isMicActive) {
+      if (!pipeline.isMicActive || capturedMicIdRef.current !== targetMicId) {
         await setMicDevice(targetMicId);
         await captureMic();
+        capturedMicIdRef.current = targetMicId;
       }
     },
     [captureMic, pipeline, setMicDevice]
   );
+
+  const selfTest = useVoiceSelfTest();
 
   // 입(Tx) — 내 말 실시간 통역 송출 전용 세션
   const micTx = useMicTxTranslate({
@@ -467,7 +472,6 @@ export default function StudioPage() {
           sysStream,
           {
             onAudioChunk: (base64) => geminiLive.sendAudioChunk(base64, 16000),
-            onStreamPause: () => geminiLive.sendAudioStreamEnd(),
             onSpeechActivity: (active) => setIsVADProcessing(active),
           },
           {
@@ -585,8 +589,46 @@ export default function StudioPage() {
   }
 
   function handleStartMicTx() {
+    selfTest.dismiss();
     runWithAudioConsent(() => {
       void startMicTxWithAuth();
+    });
+  }
+
+  function handleStartSelfTest() {
+    if (micTx.isRunning()) return;
+    runWithAudioConsent(() => {
+      void startSelfTestWithAuth();
+    });
+  }
+
+  async function startSelfTestWithAuth() {
+    if (micTx.isRunning()) return;
+
+    const creds = await acquireCredentials(
+      'tx',
+      () => {},
+      (reason) => {
+        setLiveToast(reason);
+        selfTest.dismiss();
+        void managed.releaseChannelSession('tx');
+      }
+    );
+    if (!creds) return;
+
+    await selfTest.startTest({
+      apiKey: creds.apiKey,
+      ephemeralToken: creds.ephemeralToken,
+      model: creds.model,
+      sysLang,
+      txVoice,
+      micDeviceId,
+      earphoneDeviceId,
+      domainPreset,
+      customGlossary,
+      onSessionRelease: () => {
+        void managed.releaseChannelSession('tx');
+      },
     });
   }
 
@@ -1317,6 +1359,11 @@ export default function StudioPage() {
                 apiKeyReady={authReady}
                 authMissingLabel={authMissingLabel}
                 getMicLevel={getMicLevel}
+                selfTestState={selfTest.state}
+                selfTestRemainingMs={selfTest.remainingMs}
+                selfTestSourceText={selfTest.sourceText}
+                selfTestTranslatedText={selfTest.translatedText}
+                selfTestError={selfTest.error}
                 onVoiceChange={setTxVoice}
                 onTogglePreview={micTx.setPreviewInEarphone}
                 onOpenAudioSettings={() => {
@@ -1325,6 +1372,11 @@ export default function StudioPage() {
                 }}
                 onStart={handleStartMicTx}
                 onStop={micTx.stop}
+                onStartSelfTest={handleStartSelfTest}
+                onFinishSelfTestEarly={selfTest.finishEarly}
+                onReplaySelfTest={selfTest.replay}
+                onStopSelfTestPlayback={selfTest.stopPlayback}
+                onDismissSelfTest={selfTest.dismiss}
               />
             </div>
 

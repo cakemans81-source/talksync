@@ -7,6 +7,16 @@ const CHUNK_SAMPLES = 1600; // 100ms @ 16kHz (official Gemini Live Translate chu
 const PRE_ROLL_CHUNKS = 2; // 200ms pre-roll before speech onset
 const DEFAULT_IDLE_RMS = 0.0005;
 const DEFAULT_MAX_TRAILING_SILENT_FRAMES = 25; // 2.5s trailing pause frames so Gemini streaming clock keeps advancing
+const MUTE_FLUSH_SILENT_FRAMES = 10; // 1.0s digital silence flush when loopback mutes during dubbing
+const SILENCE_PCM16_B64 = (() => {
+  const bytes = new Uint8Array(CHUNK_SAMPLES * 2);
+  let binary = '';
+  const BLOCK = 8192;
+  for (let i = 0; i < bytes.length; i += BLOCK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + BLOCK));
+  }
+  return typeof btoa === 'function' ? btoa(binary) : '';
+})();
 
 export function float32ToPcm16LeBase64(samples: Float32Array): string {
   const int16 = new Int16Array(samples.length);
@@ -76,11 +86,16 @@ export async function attachDirectPcmStream(
 
   const isMuted = () => muteUntilRef != null && Date.now() < muteUntilRef.current;
 
-  const pauseStream = () => {
+  const pauseStream = (flushSilence: boolean) => {
     preRoll.length = 0;
     if (streaming) {
       streaming = false;
       silentFrames = 0;
+      if (flushSilence && SILENCE_PCM16_B64) {
+        for (let i = 0; i < MUTE_FLUSH_SILENT_FRAMES; i += 1) {
+          callbacks.onAudioChunk(SILENCE_PCM16_B64);
+        }
+      }
       callbacks.onSpeechActivity?.(false);
       callbacks.onStreamPause?.();
     }
@@ -90,7 +105,7 @@ export async function attachDirectPcmStream(
     if (closed || chunk.length === 0) return;
 
     if (isMuted()) {
-      pauseStream();
+      pauseStream(true);
       return;
     }
 
@@ -119,7 +134,7 @@ export async function attachDirectPcmStream(
         // Forward silence frames continuously for 2.5s so Gemini's streaming decoder finishes phrases without stalling
         callbacks.onAudioChunk(b64);
       } else {
-        pauseStream();
+        pauseStream(false);
       }
     } else {
       preRoll.push(b64);
@@ -188,7 +203,7 @@ export async function attachDirectPcmStream(
   return () => {
     if (closed) return;
     closed = true;
-    pauseStream();
+    pauseStream(false);
     try {
       source.disconnect();
     } catch {
