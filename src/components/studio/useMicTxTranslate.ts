@@ -129,6 +129,8 @@ export function useMicTxTranslate({
           // 미리듣기 중에도 연속 발화를 끊김 없이 양방향(full-duplex) 전송한다.
           idleRmsThreshold: 0.001,
           maxTrailingSilentFrames: 25,
+          warmupDropChunks: 1,
+          highPassHz: 85,
         }
       )
         .then((cleanup) => {

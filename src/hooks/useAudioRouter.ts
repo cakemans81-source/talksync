@@ -186,9 +186,13 @@ class AudioRouter {
   async captureMic(): Promise<void> {
     if (this.ctx.state === 'suspended') await this.ctx.resume();
     const audioConstraints: MediaTrackConstraints = {
-      echoCancellation: true, noiseSuppression: true, autoGainControl: true, sampleRate: 16000,
+      channelCount: { ideal: 1 },
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      sampleRate: 16000,
     };
-    if (this.micDeviceId && this.micDeviceId !== 'default') {
+    if (this.micDeviceId && this.micDeviceId !== 'default' && this.micDeviceId !== 'communications') {
       audioConstraints.deviceId = { exact: this.micDeviceId };
     }
     const nextStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });

@@ -17,6 +17,7 @@ import {
 } from '@/lib/geminiModels';
 import { isKoreanUi } from '@/lib/studioI18n';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
+import { createTurnAudioCollector, polishSelfTestPcm } from '@/lib/voiceSelfTestAudio';
 import { buildLiveTranslateInstruction } from './liveInstructions';
 
 export type VoiceSelfTestState =
@@ -51,23 +52,11 @@ function decodePcm16Base64ToFloat32(base64: string): Float32Array {
   return out;
 }
 
-function concatFloat32Arrays(chunks: Float32Array[]): Float32Array {
-  let total = 0;
-  for (const c of chunks) total += c.length;
-  const combined = new Float32Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    combined.set(c, offset);
-    offset += c.length;
-  }
-  return combined;
-}
-
 async function resolveSafePhysicalSinkId(requestedId: string): Promise<string | undefined> {
   try {
     const all = await navigator.mediaDevices.enumerateDevices();
     const outputs = all.filter((d) => d.kind === 'audiooutput');
-    if (!requestedId || requestedId === 'default') {
+    if (!requestedId || requestedId === 'default' || requestedId === 'communications') {
       const physical = outputs.find(isPhysicalOutputDevice);
       if (physical) return physical.deviceId;
       const hasVirtual = outputs.some(isVirtualAudioDevice);
@@ -84,7 +73,9 @@ async function resolveSafePhysicalSinkId(requestedId: string): Promise<string | 
     }
     return requestedId;
   } catch {
-    return requestedId && requestedId !== 'default' ? requestedId : undefined;
+    return requestedId && requestedId !== 'default' && requestedId !== 'communications'
+      ? requestedId
+      : undefined;
   }
 }
 
@@ -107,7 +98,7 @@ export function useVoiceSelfTest() {
   const playbackCtxRef = useRef<AudioContextWithSink | null>(null);
   const playbackSourceRef = useRef<AudioBufferSourceNode | null>(null);
 
-  const pcmChunksRef = useRef<Float32Array[]>([]);
+  const audioCollectorRef = useRef(createTurnAudioCollector());
   const outputSampleRateRef = useRef<number>(24000);
   const audioResultRef = useRef<Float32Array | null>(null);
   const earphoneDeviceIdRef = useRef<string>('default');
@@ -229,7 +220,7 @@ export function useVoiceSelfTest() {
           setSyncedState('ready');
         }
       };
-      source.start(ctx.currentTime + 0.03);
+      source.start(ctx.currentTime + 0.06);
     } catch (err) {
       if (runSeqRef.current !== seq) return;
       setSyncedState('error');
@@ -250,8 +241,8 @@ export function useVoiceSelfTest() {
     if (stateRef.current !== 'synthesizing' && stateRef.current !== 'recording') return;
 
     teardownCaptureAndSocket();
-    const combined = concatFloat32Arrays(pcmChunksRef.current);
-    pcmChunksRef.current = [];
+    const rawCombined = audioCollectorRef.current.consumeCombined();
+    const combined = polishSelfTestPcm(rawCombined, outputSampleRateRef.current || 24000);
     if (combined.length === 0) {
       audioResultRef.current = null;
       setSyncedState('error');
@@ -290,7 +281,7 @@ export function useVoiceSelfTest() {
 
     setSyncedState('synthesizing');
 
-    // 2. 짧은 무음 프레임을 흘려 마지막 단어를 자연스럽게 플러시 (audioStreamEnd 미사용)
+    // 2. 실시간(100ms) 무음 프레임으로 자연스럽게 말끝을 플러시한 뒤 audioStreamEnd 전송
     const ws = wsRef.current;
     let sent = 0;
     const sendSilenceFrame = () => {
@@ -312,17 +303,24 @@ export function useVoiceSelfTest() {
         })
       );
       sent += 1;
-      if (sent >= 12 && flushTimerRef.current) {
-        clearInterval(flushTimerRef.current);
-        flushTimerRef.current = null;
+      if (sent >= 8) {
+        if (flushTimerRef.current) {
+          clearInterval(flushTimerRef.current);
+          flushTimerRef.current = null;
+        }
+        try {
+          ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+        } catch {
+          /* ignore */
+        }
       }
     };
     sendSilenceFrame();
-    flushTimerRef.current = setInterval(sendSilenceFrame, 40);
+    flushTimerRef.current = setInterval(sendSilenceFrame, 100);
 
-    // 이미 청크를 다 받은 상태일 수도 있으므로 짧은 무응답 타이머 + 최종 하드 타임아웃 예약
-    if (pcmChunksRef.current.length > 0) {
-      chunkIdleTimerRef.current = setTimeout(() => finalizeAndPlay(seq), 750);
+    // 이미 확정/수신 청크를 다 받은 상태일 수도 있으므로 짧은 무응답 타이머 + 최종 하드 타임아웃 예약
+    if (audioCollectorRef.current.hasAudio()) {
+      chunkIdleTimerRef.current = setTimeout(() => finalizeAndPlay(seq), 850);
     }
     hardDeadlineRef.current = setTimeout(() => finalizeAndPlay(seq), 3600);
   }, [finalizeAndPlay, setSyncedState]);
@@ -356,7 +354,7 @@ export function useVoiceSelfTest() {
 
       stopPlaybackOnly();
       teardownCaptureAndSocket();
-      pcmChunksRef.current = [];
+      audioCollectorRef.current.reset();
       outputSampleRateRef.current = 24000;
       audioResultRef.current = null;
       earphoneDeviceIdRef.current = earphoneDeviceId || 'default';
@@ -368,6 +366,27 @@ export function useVoiceSelfTest() {
       setError(null);
       setSyncedState('connecting');
 
+      // 재생 AudioContext & setSinkId 사전 워밍업 (Windows WASAPI/USB 엔드포인트 클럭 선잠금)
+      try {
+        if (!playbackCtxRef.current || playbackCtxRef.current.state === 'closed') {
+          playbackCtxRef.current = new AudioContext({ latencyHint: 'interactive' }) as AudioContextWithSink;
+        }
+        const warmCtx = playbackCtxRef.current;
+        if (warmCtx.state === 'suspended') {
+          await warmCtx.resume().catch(() => {});
+        }
+        const warmSinkId = await resolveSafePhysicalSinkId(earphoneDeviceIdRef.current);
+        if (warmSinkId && typeof warmCtx.setSinkId === 'function') {
+          await warmCtx.setSinkId(warmSinkId).catch(() => {});
+        }
+      } catch {
+        /* fallback on playback */
+      }
+      if (runSeqRef.current !== seq) {
+        releaseManagedSessionOnce();
+        return;
+      }
+
       let wsUrl: string;
       try {
         wsUrl = buildLiveWebSocketUrl({ apiKey, ephemeralToken });
@@ -378,16 +397,28 @@ export function useVoiceSelfTest() {
         return;
       }
 
+      const hasExactMic = Boolean(
+        micDeviceId && micDeviceId !== 'default' && micDeviceId !== 'communications'
+      );
       let micStream: MediaStream;
       try {
-        const audioConstraints: MediaTrackConstraints = {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          sampleRate: 16000,
-          ...(micDeviceId && micDeviceId !== 'default' ? { deviceId: { exact: micDeviceId } } : {}),
+        // 5초 셀프 테스트는 녹음 중 재생이 없으므로 WebRTC AEC/AGC/NS 및 스테레오 합성을 끄고
+        // 모노 원음을 보존해 auto 목소리 복제의 기계음·이중 DSP 울림을 방지
+        const cleanConstraints: MediaTrackConstraints = {
+          channelCount: { ideal: 1 },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          sampleRate: { ideal: 16000 },
+          ...(hasExactMic ? { deviceId: { exact: micDeviceId } } : {}),
         };
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: cleanConstraints });
+        } catch {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: hasExactMic ? { deviceId: { exact: micDeviceId } } : true,
+          });
+        }
       } catch (err) {
         releaseManagedSessionOnce();
         setSyncedState('error');
@@ -465,8 +496,11 @@ export function useVoiceSelfTest() {
               },
             },
             {
-              idleRmsThreshold: 0,
-              maxTrailingSilentFrames: 100,
+              // 300ms 마이크 오픈 팝/잡음 스킵 + 85Hz 고역통과 + 저에너지 배경소음 차단 → 깔끔한 음색 복제
+              idleRmsThreshold: 0.0008,
+              maxTrailingSilentFrames: 60,
+              warmupDropChunks: 3,
+              highPassHz: 85,
             }
           )
             .then((cleanup) => {
@@ -491,6 +525,17 @@ export function useVoiceSelfTest() {
           return;
         }
 
+        if (dispatch.interrupted) {
+          audioCollectorRef.current.onInterrupted();
+          if (chunkIdleTimerRef.current) {
+            clearTimeout(chunkIdleTimerRef.current);
+            chunkIdleTimerRef.current = null;
+          }
+          setSourceText(completedSources.join(' '));
+          setTranslatedText(completedTranslated.join(' '));
+          return;
+        }
+
         if (dispatch.audioSampleRate) {
           outputSampleRateRef.current = dispatch.audioSampleRate;
         }
@@ -499,7 +544,7 @@ export function useVoiceSelfTest() {
           for (const b64 of dispatch.audioChunks) {
             const decoded = decodePcm16Base64ToFloat32(b64);
             if (decoded.length > 0) {
-              pcmChunksRef.current.push(decoded);
+              audioCollectorRef.current.pushChunk(decoded);
             }
           }
           if (stateRef.current === 'synthesizing') {
@@ -521,9 +566,12 @@ export function useVoiceSelfTest() {
           }
         }
 
-        if (dispatch.turnComplete && stateRef.current === 'synthesizing' && pcmChunksRef.current.length > 0) {
-          if (chunkIdleTimerRef.current) clearTimeout(chunkIdleTimerRef.current);
-          chunkIdleTimerRef.current = setTimeout(() => finalizeAndPlay(seq), 250);
+        if (dispatch.turnComplete) {
+          audioCollectorRef.current.onTurnComplete();
+          if (stateRef.current === 'synthesizing' && audioCollectorRef.current.hasAudio()) {
+            if (chunkIdleTimerRef.current) clearTimeout(chunkIdleTimerRef.current);
+            chunkIdleTimerRef.current = setTimeout(() => finalizeAndPlay(seq), 250);
+          }
         }
       };
 
@@ -563,7 +611,7 @@ export function useVoiceSelfTest() {
           teardownCaptureAndSocket();
           setSyncedState('error');
           setError(`${GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE} [${ev.code}]`);
-        } else if (stateRef.current === 'synthesizing' && pcmChunksRef.current.length > 0) {
+        } else if (stateRef.current === 'synthesizing' && audioCollectorRef.current.hasAudio()) {
           finalizeAndPlay(seq);
         }
       };
@@ -600,7 +648,7 @@ export function useVoiceSelfTest() {
     runSeqRef.current += 1;
     stopPlaybackOnly();
     teardownCaptureAndSocket();
-    pcmChunksRef.current = [];
+    audioCollectorRef.current.reset();
     audioResultRef.current = null;
     setSourceText('');
     setTranslatedText('');

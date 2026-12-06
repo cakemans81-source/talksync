@@ -132,6 +132,28 @@ try {
     );
   }
 
+  // A3b — Windows Chromium communications pseudo-device blocked as physical earphone
+  {
+    const commEarphone = {
+      deviceId: 'communications',
+      kind: 'audiooutput',
+      label: 'Communications - Headphones (Realtek)',
+    };
+    const r = evaluateIsolationHardGate({
+      scanState: 'ready',
+      bindingMode: 'exact-talksync',
+      inputs: [mic, talksyncIn],
+      outputs: [ear, talksyncOut, commEarphone],
+      micDeviceId: mic.deviceId,
+      virtualMicDeviceId: talksyncOut.deviceId,
+      earphoneDeviceId: commEarphone.deviceId,
+    });
+    assert(
+      'communications pseudo-device blocked as physical earphone',
+      r.ok === false && r.blockers.some((b) => b.code === 'earphone_virtual')
+    );
+  }
+
   // A4 — generic VB-Cable alone blocked
   {
     const r = evaluateIsolationHardGate({

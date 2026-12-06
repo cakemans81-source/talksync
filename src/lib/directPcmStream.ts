@@ -52,6 +52,10 @@ export type DirectPcmStreamOptions = {
   muteUntilRef?: MutableRefObject<number>;
   idleRmsThreshold?: number;
   maxTrailingSilentFrames?: number;
+  /** Newly opened stream chunks (100ms each) to drop so hardware mic-open transients are skipped */
+  warmupDropChunks?: number;
+  /** Optional 2nd-order Butterworth high-pass cutoff in Hz (e.g. 85) to strip room rumble / DC */
+  highPassHz?: number;
 };
 
 /**
@@ -69,6 +73,8 @@ export async function attachDirectPcmStream(
     muteUntilRef,
     idleRmsThreshold = DEFAULT_IDLE_RMS,
     maxTrailingSilentFrames = DEFAULT_MAX_TRAILING_SILENT_FRAMES,
+    warmupDropChunks = 0,
+    highPassHz = 0,
   } = options;
 
   const ctx = new AudioContext({
@@ -82,6 +88,7 @@ export async function attachDirectPcmStream(
   let closed = false;
   let streaming = false;
   let silentFrames = 0;
+  let remainingWarmupChunks = Math.max(0, Math.floor(warmupDropChunks));
   const preRoll: string[] = [];
 
   const isMuted = () => muteUntilRef != null && Date.now() < muteUntilRef.current;
@@ -103,6 +110,11 @@ export async function attachDirectPcmStream(
 
   const handleChunk = (chunk: Float32Array) => {
     if (closed || chunk.length === 0) return;
+
+    if (remainingWarmupChunks > 0) {
+      remainingWarmupChunks -= 1;
+      return;
+    }
 
     if (isMuted()) {
       pauseStream(true);
@@ -145,6 +157,17 @@ export async function attachDirectPcmStream(
   };
 
   const source = ctx.createMediaStreamSource(stream);
+  let highPassNode: BiquadFilterNode | null = null;
+  let captureInput: AudioNode = source;
+  if (Number.isFinite(highPassHz) && highPassHz > 0) {
+    highPassNode = ctx.createBiquadFilter();
+    highPassNode.type = 'highpass';
+    highPassNode.frequency.value = highPassHz;
+    highPassNode.Q.value = Math.SQRT1_2;
+    source.connect(highPassNode);
+    captureInput = highPassNode;
+  }
+
   const silentGain = ctx.createGain();
   silentGain.gain.value = 0;
 
@@ -163,15 +186,14 @@ export async function attachDirectPcmStream(
     workletNode = new AudioWorkletNode(ctx, 'talksync-pcm-capture', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
-      channelCount: 2,
-      channelCountMode: 'explicit',
+      channelCountMode: 'max',
     });
     workletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
       if (ev.data instanceof Float32Array) {
         handleChunk(ev.data);
       }
     };
-    source.connect(workletNode);
+    captureInput.connect(workletNode);
     workletNode.connect(silentGain);
     silentGain.connect(ctx.destination);
   } catch (workletErr) {
@@ -195,7 +217,7 @@ export async function attachDirectPcmStream(
         }
       }
     };
-    source.connect(scriptNode);
+    captureInput.connect(scriptNode);
     scriptNode.connect(silentGain);
     silentGain.connect(ctx.destination);
   }
@@ -208,6 +230,13 @@ export async function attachDirectPcmStream(
       source.disconnect();
     } catch {
       /* ignore */
+    }
+    if (highPassNode) {
+      try {
+        highPassNode.disconnect();
+      } catch {
+        /* ignore */
+      }
     }
     if (workletNode) {
       workletNode.port.onmessage = null;
