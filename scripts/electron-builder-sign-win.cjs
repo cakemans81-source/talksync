@@ -85,7 +85,6 @@ exports.sign = async function sign(configuration) {
     "/fd", "SHA256",
     "/tr", timestampUrl,
     "/td", "SHA256",
-    "/v",
     file,
   ];
 

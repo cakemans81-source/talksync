@@ -15,6 +15,13 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+$windowsPowerShellModulePaths = @(
+  (Join-Path $HOME "Documents\WindowsPowerShell\Modules"),
+  (Join-Path $env:ProgramFiles "WindowsPowerShell\Modules"),
+  (Join-Path $env:SystemRoot "system32\WindowsPowerShell\v1.0\Modules")
+)
+$env:PSModulePath = ($windowsPowerShellModulePaths -join [System.IO.Path]::PathSeparator)
+
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $SignScript = Join-Path $PSScriptRoot "sign-win.ps1"
 $VerifyScript = Join-Path $PSScriptRoot "verify-win-signatures.ps1"
@@ -66,7 +73,31 @@ function Clear-ReleaseOutput {
 }
 
 if (-not $DryRun -and [string]::IsNullOrWhiteSpace($Thumbprint)) {
-  Fail "Certificate thumbprint is required for a real Windows release build. Pass -Thumbprint."
+  $store = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+    [System.Security.Cryptography.X509Certificates.StoreName]::My,
+    [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+  )
+  try {
+    $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $detectedCert = $store.Certificates |
+      Where-Object {
+        $_.HasPrivateKey -and
+        $_.Subject -match 'IRU' -and
+        ($_.Extensions | Where-Object {
+          $_ -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] -and
+          ($_.EnhancedKeyUsages | Where-Object { $_.Value -eq '1.3.6.1.5.5.7.3.3' })
+        })
+      } |
+      Sort-Object NotAfter -Descending |
+      Select-Object -First 1
+  } finally {
+    $store.Close()
+  }
+  if ($null -eq $detectedCert) {
+    Fail "No IRU code-signing certificate found in CurrentUser\My. Connect the EV USB token or pass -Thumbprint."
+  }
+  $Thumbprint = $detectedCert.Thumbprint
+  Write-Host "Detected code-signing certificate in CurrentUser\My ($($detectedCert.Subject))."
 }
 
 if ([string]::IsNullOrWhiteSpace($TimestampUrl)) {
