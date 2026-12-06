@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { formatOAuthCallbackError } from '@/lib/authSafeguards';
 import { getSupabaseClient } from '@/lib/supabase';
 
 export default function LoginPage() {
@@ -23,10 +24,33 @@ export default function LoginPage() {
       const accessToken = hash.get('access_token');
       const refreshToken = hash.get('refresh_token');
 
+      const oauthErrMsg = formatOAuthCallbackError(
+        url.searchParams.get('error_code') || url.searchParams.get('error') || hash.get('error_code') || hash.get('error'),
+        url.searchParams.get('error_description') || hash.get('error_description')
+      );
+      if (oauthErrMsg) {
+        setError(oauthErrMsg);
+        setLoadingProvider(null);
+        return false;
+      }
+
       if (code) {
-        await supabase.auth.exchangeCodeForSession(code);
+        const { error: exchangeErr } = await supabase.auth.exchangeCodeForSession(code);
+        if (exchangeErr) {
+          setError(formatOAuthCallbackError(exchangeErr.code, exchangeErr.message) || '로그인 콜백 처리에 실패했습니다.');
+          setLoadingProvider(null);
+          return false;
+        }
       } else if (accessToken && refreshToken) {
-        await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+        const { error: sessionErr } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (sessionErr) {
+          setError(formatOAuthCallbackError(sessionErr.code, sessionErr.message) || '로그인 세션 설정에 실패했습니다.');
+          setLoadingProvider(null);
+          return false;
+        }
       }
       router.replace('/studio');
       return true;
@@ -38,6 +62,13 @@ export default function LoginPage() {
   }, [router]);
 
   useEffect(() => {
+    const queryTimer = window.setTimeout(() => {
+      const authError = new URLSearchParams(window.location.search).get('auth_error');
+      if (authError?.trim()) {
+        setError(authError.trim());
+      }
+    }, 0);
+
     const api = window.electronAPI;
     if (api?.isElectron && api.consumePendingDeepLink) {
       void api.consumePendingDeepLink().then((pending) => {
@@ -49,6 +80,7 @@ export default function LoginPage() {
     }
 
     return () => {
+      window.clearTimeout(queryTimer);
       cleanupRef.current?.();
       cleanupRef.current = null;
     };

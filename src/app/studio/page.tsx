@@ -1069,6 +1069,7 @@ export default function StudioPage() {
           balanceSeconds={managed.displayBalanceSeconds}
           apiKey={apiKey}
           isAdmin={Boolean(managed.wallet?.isAdmin)}
+          accountProfile={managed.authProfile}
           audioSetupContent={
             <AudioSetupPanel
               autoAudio={autoAudio}

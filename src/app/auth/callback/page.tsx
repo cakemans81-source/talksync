@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { formatOAuthCallbackError } from '@/lib/authSafeguards';
 import { getSupabaseClient } from '@/lib/supabase';
 
 function sanitizeNextPath(raw: string | null): string {
@@ -32,18 +33,39 @@ export default function AuthCallbackPage() {
         const refreshToken = hash.get('refresh_token');
         targetPath = sanitizeNextPath(url.searchParams.get('next'));
 
+        const oauthErrMsg = formatOAuthCallbackError(
+          url.searchParams.get('error_code') || url.searchParams.get('error') || hash.get('error_code') || hash.get('error'),
+          url.searchParams.get('error_description') || hash.get('error_description')
+        );
+        if (oauthErrMsg) {
+          targetPath = `/login?auth_error=${encodeURIComponent(oauthErrMsg)}`;
+          return;
+        }
+
         if (code) {
-          await supabase.auth.exchangeCodeForSession(code);
+          const { error: exchangeErr } = await supabase.auth.exchangeCodeForSession(code);
+          if (exchangeErr) {
+            const msg = formatOAuthCallbackError(exchangeErr.code, exchangeErr.message);
+            targetPath = `/login?auth_error=${encodeURIComponent(msg || '로그인 세션 교환에 실패했습니다.')}`;
+          }
         } else if (accessToken && refreshToken) {
-          await supabase.auth.setSession({
+          const { error: sessionErr } = await supabase.auth.setSession({
             access_token: accessToken,
             refresh_token: refreshToken,
           });
+          if (sessionErr) {
+            const msg = formatOAuthCallbackError(sessionErr.code, sessionErr.message);
+            targetPath = `/login?auth_error=${encodeURIComponent(msg || '로그인 세션 설정에 실패했습니다.')}`;
+          }
         } else {
           await supabase.auth.getSession();
         }
-      } catch {
-        // 코드 교환 실패 시에도 대상 페이지로 이동 (인증 가드가 처리)
+      } catch (err) {
+        const msg = formatOAuthCallbackError(
+          null,
+          err instanceof Error ? err.message : '로그인 처리 중 오류가 발생했습니다.'
+        );
+        targetPath = `/login?auth_error=${encodeURIComponent(msg || '로그인 처리 중 오류가 발생했습니다.')}`;
       } finally {
         router.replace(targetPath);
       }

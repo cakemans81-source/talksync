@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { DOMAIN_PRESETS, type DomainPresetId } from '@/lib/domainPresets';
+import { type UserAuthProfile } from '@/lib/authSafeguards';
 import { formatRemainingTime } from '@/lib/billing';
 import { openExternal } from './openExternal';
 
@@ -20,6 +21,7 @@ export function StudioSettingsModal({
   balanceSeconds,
   apiKey,
   isAdmin,
+  accountProfile = null,
   audioSetupContent,
   advancedContent,
   onDomainPresetChange,
@@ -39,6 +41,7 @@ export function StudioSettingsModal({
   balanceSeconds: number;
   apiKey: string;
   isAdmin: boolean;
+  accountProfile?: UserAuthProfile | null;
   audioSetupContent: ReactNode;
   advancedContent?: ReactNode;
   onDomainPresetChange: (preset: DomainPresetId) => void;
@@ -199,6 +202,33 @@ export function StudioSettingsModal({
                   </div>
                 </div>
               </div>
+
+              {accountProfile && (
+                <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold text-zinc-900">현재 로그인 계정</h3>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          accountProfile.primaryProvider === 'kakao'
+                            ? 'bg-[#FEE500] text-[#191919]'
+                            : 'bg-white border border-zinc-200 text-zinc-800'
+                        }`}
+                      >
+                        {accountProfile.providerLabel} 로그인
+                      </span>
+                      <span className="text-xs text-zinc-700 truncate">
+                        {accountProfile.email || '(이메일 미제공 계정)'}
+                      </span>
+                    </div>
+                    {accountProfile.linkedProviders.length > 1 && (
+                      <p className="text-[11px] text-zinc-500 mt-1">
+                        연결된 소셜 수단: {accountProfile.linkedProviders.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-3">
                 <div>

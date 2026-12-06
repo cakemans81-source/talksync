@@ -11,6 +11,11 @@ import {
   formatSignedDuration,
   type TimePassPlanId,
 } from '@/lib/billing';
+import {
+  evaluateBillingAccountMismatch,
+  extractUserAuthProfile,
+  type UserAuthProfile,
+} from '@/lib/authSafeguards';
 import { getSupabaseClient } from '@/lib/supabase';
 import {
   fetchMyBillingHistory,
@@ -40,6 +45,13 @@ export default function BillingPage() {
   const [fromDesktop, setFromDesktop] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userProfile, setUserProfile] = useState<UserAuthProfile | null>(null);
+  const [expectedHint, setExpectedHint] = useState<{
+    uidPrefix: string | null;
+    provider: string | null;
+    email: string | null;
+  }>({ uidPrefix: null, provider: null, email: null });
+  const [allowMismatchCheckout, setAllowMismatchCheckout] = useState(false);
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [walletUnconfigured, setWalletUnconfigured] = useState(false);
@@ -79,22 +91,30 @@ export default function BillingPage() {
   );
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setFromDesktop(params.get('from') === 'desktop');
-
     async function load() {
       try {
+        const params = new URLSearchParams(window.location.search);
         const supabase = getSupabaseClient();
         const {
           data: { user },
         } = await supabase.auth.getUser();
 
+        setFromDesktop(params.get('from') === 'desktop');
+        setExpectedHint({
+          uidPrefix: params.get('expect_uid'),
+          provider: params.get('expect_provider'),
+          email: params.get('expect_email'),
+        });
+
         if (!user) {
           setUserId(null);
+          setUserEmail(null);
+          setUserProfile(null);
           return;
         }
         setUserId(user.id);
         setUserEmail(user.email ?? null);
+        setUserProfile(extractUserAuthProfile(user));
 
         const [res, historyRes] = await Promise.all([
           fetchOrInitWallet(),
@@ -145,7 +165,8 @@ export default function BillingPage() {
 
     setError(null);
     const supabase = getSupabaseClient();
-    const nextPath = fromDesktop ? '/billing?from=desktop' : '/billing';
+    const search = window.location.search || (fromDesktop ? '?from=desktop' : '');
+    const nextPath = `/billing${search}`;
     const { error: oauthErr } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
@@ -157,6 +178,24 @@ export default function BillingPage() {
     }
   }
 
+  async function handleSwitchAccount() {
+    setError(null);
+    await getSupabaseClient().auth.signOut();
+    setUserId(null);
+    setUserEmail(null);
+    setUserProfile(null);
+    setWallet(null);
+    setAllowMismatchCheckout(false);
+  }
+
+  const mismatchInfo = userProfile
+    ? evaluateBillingAccountMismatch(expectedHint, {
+        userId: userProfile.userId,
+        email: userProfile.email,
+        provider: userProfile.primaryProvider,
+      })
+    : null;
+
   async function handleCheckout() {
     if (typeof window !== 'undefined' && !window.location.protocol.startsWith('http') && window.electronAPI?.openExternal) {
       window.electronAPI.openExternal(getWebBillingUrl(true));
@@ -164,6 +203,10 @@ export default function BillingPage() {
     }
 
     if (!userId) return;
+    if (mismatchInfo?.mismatch && !allowMismatchCheckout) {
+      setError('스튜디오 로그인 계정과 다른 계정으로 로그인되어 있습니다. 계정을 전환하거나 확인 체크 후 진행해 주세요.');
+      return;
+    }
     if (!agreedTerms) {
       setError('실시간 AI 음성 처리 및 시간권 환불 정책 동의 체크가 필요합니다.');
       return;
@@ -300,9 +343,30 @@ export default function BillingPage() {
             {/* 현재 잔여 시간 카드 */}
             <div className="bg-white border border-zinc-200 rounded-3xl p-6 flex items-center justify-between flex-wrap gap-4 shadow-sm">
               <div>
-                <p className="text-xs text-zinc-500">
-                  충전 계정: <span className="font-medium text-zinc-800">{userEmail ?? userId}</span>
-                </p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs text-zinc-500">충전 계정:</span>
+                  {userProfile && (
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                        userProfile.primaryProvider === 'kakao'
+                          ? 'bg-[#FEE500] text-[#191919]'
+                          : 'bg-zinc-100 border border-zinc-200 text-zinc-800'
+                      }`}
+                    >
+                      {userProfile.providerLabel}
+                    </span>
+                  )}
+                  <span className="text-xs font-medium text-zinc-800">
+                    {userEmail || '(이메일 미제공 계정)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleSwitchAccount()}
+                    className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 underline ml-1"
+                  >
+                    계정 전환
+                  </button>
+                </div>
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   <p className="text-sm font-medium text-zinc-600">
                     현재 보유 잔여 시간:{' '}
@@ -325,6 +389,42 @@ export default function BillingPage() {
                 유효기간: 결제일로부터 1년 · 기존 잔여 시간과 합산
               </div>
             </div>
+
+            {mismatchInfo?.mismatch && (
+              <div className="p-5 rounded-3xl bg-amber-50 border-2 border-amber-300 space-y-3 shadow-sm">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-amber-950">
+                      ⚠️ 스튜디오 앱 계정과 다른 소셜 계정으로 로그인되어 있습니다
+                    </p>
+                    <p className="text-xs text-amber-900 leading-relaxed">
+                      스튜디오 계정: <strong>{mismatchInfo.expectedSummary}</strong> / 현재 결제 계정:{' '}
+                      <strong>{mismatchInfo.actualSummary}</strong>
+                      <br />
+                      다른 소셜 계정(카카오 ↔ Google)으로 결제하면 스튜디오에서 잔여 시간이 공유되지 않습니다.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSwitchAccount()}
+                    className="shrink-0 px-4 py-2 rounded-xl bg-amber-900 hover:bg-amber-950 text-white text-xs font-semibold transition"
+                  >
+                    스튜디오와 같은 계정으로 다시 로그인
+                  </button>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-amber-900 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={allowMismatchCheckout}
+                    onChange={(e) => setAllowMismatchCheckout(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-amber-700"
+                  />
+                  <span>
+                    현재 웹 계정(<strong>{mismatchInfo.actualSummary}</strong>)에 직접 충전하는 것을 확인했습니다.
+                  </span>
+                </label>
+              </div>
+            )}
 
             {walletUnconfigured && (
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
@@ -424,7 +524,7 @@ export default function BillingPage() {
                 <button
                   type="button"
                   onClick={() => void handleCheckout()}
-                  disabled={paying || !agreedTerms || !tossClientKey}
+                  disabled={paying || !agreedTerms || !tossClientKey || Boolean(mismatchInfo?.mismatch && !allowMismatchCheckout)}
                   className="px-7 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-zinc-300 text-white text-sm font-semibold transition shadow-lg shadow-indigo-600/20 disabled:shadow-none"
                 >
                   {paying ? '토스페이먼츠 결제창 연결 중...' : `${selectedPlan.priceKrw.toLocaleString('ko-KR')}원 결제하기`}

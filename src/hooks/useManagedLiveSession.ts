@@ -14,6 +14,7 @@ import {
   settleLiveSessionHold,
   type WalletSnapshot,
 } from '@/lib/walletClient';
+import { extractUserAuthProfile, type UserAuthProfile } from '@/lib/authSafeguards';
 import { getSupabaseClient } from '@/lib/supabase';
 
 export type AuthMode = 'managed' | 'byok';
@@ -52,6 +53,7 @@ export function useManagedLiveSession({
 }) {
   const [walletStatus, setWalletStatus] = useState<WalletLoadStatus>('loading');
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
+  const [authProfile, setAuthProfile] = useState<UserAuthProfile | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode>('managed');
   const [sessionElapsedSeconds, setSessionElapsedSeconds] = useState(0);
   const [sessionDisplayBaseSeconds, setSessionDisplayBaseSeconds] = useState(0);
@@ -68,6 +70,7 @@ export function useManagedLiveSession({
   > | null>(null);
   const cancelledDuringAcquireRef = useRef(false);
   const lastFocusRefreshRef = useRef(0);
+  const shownTrialGuardRef = useRef(false);
 
   useEffect(() => {
     onToastRef.current = onToast;
@@ -87,6 +90,12 @@ export function useManagedLiveSession({
   const refreshWallet = useCallback(async (opts?: { notifyOnIncrease?: boolean }): Promise<WalletSnapshot | null> => {
     const res = await fetchOrInitWallet();
     if (res.status === 'ready') {
+      if (res.wallet.trialBlockedByGuard && !shownTrialGuardRef.current) {
+        shownTrialGuardRef.current = true;
+        onToastRef.current(
+          '안내: 동일 기기·네트워크에서 이미 무료 체험이 사용되어 추가 무료 체험 지급이 제한되었습니다.'
+        );
+      }
       setWallet((prev) => {
         if (opts?.notifyOnIncrease && prev && res.wallet.balanceSeconds > prev.balanceSeconds) {
           onToastRef.current('⚡ 이용권 충전이 완료되어 잔여 시간이 갱신되었습니다!');
@@ -119,9 +128,20 @@ export function useManagedLiveSession({
     void refreshWallet();
 
     const supabase = getSupabaseClient();
+    void supabase.auth.getUser().then(({ data }) => {
+      if (data.user) {
+        setAuthProfile(extractUserAuthProfile(data.user));
+      }
+    });
+
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (session?.user) {
+        setAuthProfile(extractUserAuthProfile(session.user));
+      } else if (event === 'SIGNED_OUT') {
+        setAuthProfile(null);
+      }
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
         void refreshWallet();
       }
@@ -171,13 +191,22 @@ export function useManagedLiveSession({
   }, [refreshWallet]);
 
   const openBillingPage = useCallback(() => {
-    const url = getWebBillingUrl(Boolean(isElectron));
+    const url = getWebBillingUrl(
+      Boolean(isElectron),
+      authProfile
+        ? {
+            userId: authProfile.userId,
+            email: authProfile.email,
+            provider: authProfile.primaryProvider,
+          }
+        : undefined
+    );
     if (isElectron && window.electronAPI?.openExternal) {
       window.electronAPI.openExternal(url);
       return;
     }
     window.open(url, '_blank', 'noopener,noreferrer');
-  }, [isElectron]);
+  }, [authProfile, isElectron]);
 
   const endManagedSession = useCallback(async (forceFullRefund = false) => {
     cancelledDuringAcquireRef.current = true;
@@ -538,6 +567,7 @@ export function useManagedLiveSession({
   return {
     walletStatus,
     wallet,
+    authProfile,
     authMode,
     setAuthMode,
     isManagedReady,

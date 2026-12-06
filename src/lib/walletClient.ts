@@ -1,4 +1,8 @@
 import type { TimePassPlanId } from './billing';
+import {
+  buildBillingExpectationQuery,
+  getOrCreateTrialDeviceHash,
+} from './authSafeguards';
 import { PRODUCTION_WEB_URL } from './release';
 import { getSupabaseClient } from './supabase';
 
@@ -13,6 +17,7 @@ export type WalletSnapshot = {
   managedEnabled: boolean;
   tossClientKey?: string;
   isAdmin?: boolean;
+  trialBlockedByGuard?: boolean;
 };
 
 export type FetchWalletResult =
@@ -122,7 +127,11 @@ export async function fetchOrInitWallet(): Promise<FetchWalletResult> {
       return { status: 'unauthenticated' };
     }
 
-    const { data, error } = await supabase.rpc('ensure_my_wallet');
+    const deviceHash = await getOrCreateTrialDeviceHash();
+    const { data, error } = await supabase.rpc(
+      'ensure_my_wallet',
+      deviceHash ? { p_device_hash: deviceHash } : {}
+    );
     if (error) {
       if (isMissingBackendError(error.code, error.message)) {
         return { status: 'unconfigured', reason: error.message };
@@ -148,6 +157,7 @@ export async function fetchOrInitWallet(): Promise<FetchWalletResult> {
         managedEnabled: payload.managedEnabled !== false,
         tossClientKey: typeof payload.tossClientKey === 'string' ? payload.tossClientKey : '',
         isAdmin: Boolean(payload.isAdmin),
+        trialBlockedByGuard: Boolean(payload.trialBlockedByGuard),
       },
     };
   } catch (err) {
@@ -285,15 +295,24 @@ export async function confirmTossPayment(params: {
   return res.data;
 }
 
-export function getWebBillingUrl(isElectron: boolean): string {
+export function getWebBillingUrl(
+  isElectron: boolean,
+  hint?: { userId?: string; email?: string; provider?: string }
+): string {
+  const query = buildBillingExpectationQuery({
+    isElectron,
+    userId: hint?.userId,
+    email: hint?.email,
+    provider: hint?.provider,
+  });
   const configuredOrigin = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, '');
   if (configuredOrigin) {
-    return `${configuredOrigin}/billing${isElectron ? '?from=desktop' : ''}`;
+    return `${configuredOrigin}/billing${query}`;
   }
   if (typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
-    return `${window.location.origin}/billing${isElectron ? '?from=desktop' : ''}`;
+    return `${window.location.origin}/billing${query}`;
   }
-  return `${PRODUCTION_WEB_URL}/billing${isElectron ? '?from=desktop' : ''}`;
+  return `${PRODUCTION_WEB_URL}/billing${query}`;
 }
 
 function extractReceiptUrl(rawResponse: unknown): string | null {
