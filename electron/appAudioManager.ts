@@ -11,6 +11,7 @@ export type CaptureTargetApp = {
 export type AppAudioChunk = {
   pcmBase64: string;
   level: number;
+  streamEnded?: boolean;
 };
 
 export type AppAudioEndedInfo = {
@@ -19,8 +20,8 @@ export type AppAudioEndedInfo = {
 };
 
 const FRAME_BYTES = 3200; // 1600 samples * 2 bytes (100ms @ 16kHz PCM16)
-const MAX_SILENT_FRAMES = 15; // 1.5s trailing silence after speech
-const MIN_RMS = 0.002;
+const MAX_SILENT_FRAMES = 25; // 2.5s trailing silence after speech
+const MIN_RMS = 0.0006;
 const EMPTY_PCM: Buffer<ArrayBufferLike> = Buffer.alloc(0);
 const MAX_STDERR_BUF_CHARS = 16384;
 
@@ -205,12 +206,16 @@ export class AppAudioCaptureManager {
 
           const rms = computePcm16Rms(frame);
           let forward = false;
+          let streamEnded = false;
           if (rms >= MIN_RMS) {
             trailingSilent = 0;
             forward = true;
           } else if (trailingSilent < MAX_SILENT_FRAMES) {
             trailingSilent += 1;
             forward = true;
+            if (trailingSilent === MAX_SILENT_FRAMES) {
+              streamEnded = true;
+            }
           }
 
           if (forward) {
@@ -218,6 +223,7 @@ export class AppAudioCaptureManager {
             onChunk({
               pcmBase64: frame.toString('base64'),
               level,
+              ...(streamEnded && { streamEnded: true }),
             });
           }
         }

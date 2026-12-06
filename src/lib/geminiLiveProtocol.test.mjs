@@ -246,8 +246,26 @@ try {
   );
   const generalInst = instMod.buildLiveTranslateInstruction('Korean', 'general');
   assert(
-    'general preset omits domain hint suffix',
-    !generalInst.includes('CNC machining') && generalInst.includes('natural, accurate Korean')
+    'general preset returns empty instruction for pure AI Studio low-latency fidelity',
+    generalInst === ''
+  );
+
+  // Language codes and dynamic output PCM sample rate extraction
+  const langSampleDispatch = proc.processMessage({
+    serverContent: {
+      modelTurn: {
+        parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }],
+      },
+      inputTranscription: { text: 'Test', languageCode: 'en' },
+      outputTranscription: { text: '테스트', languageCode: 'ko' },
+      turnComplete: true,
+    },
+  });
+  assert(
+    'extracts audioSampleRate, sourceLangCode, and targetLangCode from serverContent',
+    langSampleDispatch.audioSampleRate === 24000 &&
+      langSampleDispatch.transcriptEvent?.sourceLangCode === 'en' &&
+      langSampleDispatch.transcriptEvent?.targetLangCode === 'ko'
   );
 
   // Official 78 Gemini 4 Live Translate language codes

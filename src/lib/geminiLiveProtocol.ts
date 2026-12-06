@@ -30,6 +30,7 @@ export type LiveSetupOptions = {
 
 export type LiveTranscription = {
   text?: string;
+  languageCode?: string;
   finished?: boolean;
 };
 
@@ -64,6 +65,8 @@ export type LiveTranscriptEvent = {
   turnId: string;
   sourceText: string;
   translatedText: string;
+  sourceLangCode?: string;
+  targetLangCode?: string;
   isFinal: boolean;
 };
 
@@ -73,6 +76,7 @@ export type LiveMessageDispatch = {
   goAwayDelayMs?: number;
   interrupted: boolean;
   audioChunks: string[];
+  audioSampleRate?: number;
   transcriptEvent?: LiveTranscriptEvent;
   turnComplete: boolean;
 };
@@ -160,6 +164,8 @@ export function createLiveMessageProcessor(turnPrefix = 'turn') {
   let outputAcc = '';
   let fallbackPartTextAcc = '';
   let hasOutputTranscription = false;
+  let latestInputLang: string | undefined;
+  let latestOutputLang: string | undefined;
   let latestResumptionHandle: string | null = null;
 
   const currentTurnId = () => `${turnPrefix}-${turnSeq}`;
@@ -169,6 +175,8 @@ export function createLiveMessageProcessor(turnPrefix = 'turn') {
     outputAcc = '';
     fallbackPartTextAcc = '';
     hasOutputTranscription = false;
+    latestInputLang = undefined;
+    latestOutputLang = undefined;
   };
 
   const processMessage = (msg: LiveServerMessage): LiveMessageDispatch => {
@@ -213,6 +221,13 @@ export function createLiveMessageProcessor(turnPrefix = 'turn') {
         for (const part of modelTurn.parts) {
           if (part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) {
             dispatch.audioChunks.push(part.inlineData.data);
+            const rateMatch = /rate=(\d+)/i.exec(part.inlineData.mimeType);
+            if (rateMatch) {
+              const parsedRate = Number(rateMatch[1]);
+              if (Number.isFinite(parsedRate) && parsedRate > 0) {
+                dispatch.audioSampleRate = parsedRate;
+              }
+            }
           }
           if (part.text) {
             fallbackPartTextAcc += part.text;
@@ -221,11 +236,17 @@ export function createLiveMessageProcessor(turnPrefix = 'turn') {
         }
       }
 
+      if (inputTranscription?.languageCode) {
+        latestInputLang = inputTranscription.languageCode;
+      }
       if (inputTranscription?.text) {
         inputAcc += inputTranscription.text;
         hadTextUpdate = true;
       }
 
+      if (outputTranscription?.languageCode) {
+        latestOutputLang = outputTranscription.languageCode;
+      }
       if (outputTranscription?.text) {
         outputAcc += outputTranscription.text;
         hasOutputTranscription = true;
@@ -242,6 +263,8 @@ export function createLiveMessageProcessor(turnPrefix = 'turn') {
             turnId: currentTurnId(),
             sourceText,
             translatedText,
+            ...(latestInputLang && { sourceLangCode: latestInputLang }),
+            ...(latestOutputLang && { targetLangCode: latestOutputLang }),
             isFinal: true,
           };
         }
@@ -252,6 +275,8 @@ export function createLiveMessageProcessor(turnPrefix = 'turn') {
           turnId: currentTurnId(),
           sourceText,
           translatedText,
+          ...(latestInputLang && { sourceLangCode: latestInputLang }),
+          ...(latestOutputLang && { targetLangCode: latestOutputLang }),
           isFinal: false,
         };
       }

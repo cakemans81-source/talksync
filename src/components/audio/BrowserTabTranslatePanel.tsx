@@ -1,6 +1,7 @@
 'use client';
 
 import type { BrowserTabAudioCaptureState } from '@/hooks/useBrowserTabAudioCapture';
+import { LIVE_VOICES } from '@/components/studio/GeminiLivePanel';
 
 export type BrowserTabLiveTranslateState =
   | 'idle'
@@ -24,6 +25,8 @@ type BrowserTabTranslatePanelProps = {
   apiKeyReady: boolean;
   authMissingLabel?: string;
   dubbingEnabled?: boolean;
+  liveVoice?: string;
+  onVoiceChange?: (voice: string) => void;
   onToggleDubbing?: (enabled: boolean) => void;
   onStartCapture: () => void;
   onStopCapture: () => void;
@@ -43,6 +46,8 @@ export function BrowserTabTranslatePanel({
   apiKeyReady,
   authMissingLabel = 'API 키 필요',
   dubbingEnabled = true,
+  liveVoice = 'auto',
+  onVoiceChange,
   onToggleDubbing,
   onStartCapture,
   onStopCapture,
@@ -83,7 +88,23 @@ export function BrowserTabTranslatePanel({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onVoiceChange && dubbingEnabled && (
+            <select
+              value={liveVoice}
+              onChange={(e) => onVoiceChange(e.target.value)}
+              disabled={isLiveConnecting || isLiveTranslating || isLiveStopping}
+              title="더빙 목소리 선택"
+              aria-label="더빙 목소리 선택"
+              className="h-7 max-w-[140px] px-2 text-[11px] bg-white border border-zinc-200 rounded-lg text-zinc-700 focus:outline-none disabled:opacity-50"
+            >
+              {LIVE_VOICES.map((v) => (
+                <option key={v.name} value={v.name}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          )}
           {onToggleDubbing && (
             <button
               type="button"

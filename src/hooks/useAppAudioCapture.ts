@@ -13,7 +13,7 @@ export function useAppAudioCapture() {
   const [error, setError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
 
-  const chunkHandlerRef = useRef<((chunk: { pcmBase64: string; level: number }) => void) | null>(null);
+  const chunkHandlerRef = useRef<((chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) | null>(null);
   const selectedPidRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -126,7 +126,7 @@ export function useAppAudioCapture() {
   }, []);
 
   const setChunkHandler = useCallback(
-    (handler: ((chunk: { pcmBase64: string; level: number }) => void) | null) => {
+    (handler: ((chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) | null) => {
       chunkHandlerRef.current = handler;
     },
     []

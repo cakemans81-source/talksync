@@ -20,6 +20,8 @@ export type LiveSubtitle = {
   id: string;
   text: string;
   sourceText?: string;
+  sourceLangCode?: string;
+  targetLangCode?: string;
   speaker?: 'rx' | 'tx';
   speakerLabel?: string;
   isFinal?: boolean;

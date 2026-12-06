@@ -3,16 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppAudioCapture } from '@/hooks/useAppAudioCapture';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
-import { float32ToPcm16Base64, pcm16LeToFloat32 } from '@/lib/appAudioCapture';
 import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
   toGeminiLiveTranslateLanguageCode,
 } from '@/lib/geminiModels';
-import { createRmsVadEngine, type RmsVadEngine } from '@/lib/rmsVadEngine';
 import type { GlossaryEntry } from '@/lib/customGlossary';
 import type { DomainPresetId } from '@/lib/domainPresets';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
-import { VAD_SPEED_PRESETS, type VADSpeed } from './constants';
 import { buildLiveTranslateInstruction } from './liveInstructions';
 
 export type TargetAppLiveState =
@@ -25,13 +22,11 @@ export type TargetAppLiveState =
   | 'error';
 
 export function useTargetAppRx({
-  vadSpeed,
   onSubtitle,
   onTranscript,
   onSessionStart,
   onMissingApiKey,
 }: {
-  vadSpeed: VADSpeed;
   onSubtitle?: (text: string) => void;
   onTranscript?: (ev: LiveTranscriptEvent) => void;
   onSessionStart: () => void;
@@ -43,6 +38,7 @@ export function useTargetAppRx({
     disconnect: disconnectLive,
     disableCustomTTS,
     sendAudioChunk,
+    sendAudioStreamEnd,
     setSubtitleCallback,
     setTranscriptCallback,
   } = geminiLive;
@@ -54,7 +50,6 @@ export function useTargetAppRx({
   const dubbingEnabledRef = useRef(true);
   const startedRef = useRef(false);
   const wasReadyRef = useRef(false);
-  const vadEngineRef = useRef<RmsVadEngine | null>(null);
 
   useEffect(() => {
     setSubtitleCallback(onSubtitle ?? null);
@@ -71,8 +66,6 @@ export function useTargetAppRx({
       setRxState(nextState === 'error' ? 'error' : 'stopping');
 
       setChunkHandler(null);
-      vadEngineRef.current?.reset();
-      vadEngineRef.current = null;
       disconnectLive();
       disableCustomTTS();
 
@@ -98,8 +91,6 @@ export function useTargetAppRx({
       startedRef.current = false;
       wasReadyRef.current = false;
       setChunkHandler(null);
-      vadEngineRef.current?.reset();
-      vadEngineRef.current = null;
       disconnectLive();
       setRxState('error');
       setRxError(msg);
@@ -109,8 +100,6 @@ export function useTargetAppRx({
       startedRef.current = false;
       wasReadyRef.current = false;
       setChunkHandler(null);
-      vadEngineRef.current?.reset();
-      vadEngineRef.current = null;
       setRxState('stopped');
       setRxError('Gemini Live Translate 연결이 종료되었습니다.');
     }
@@ -128,8 +117,6 @@ export function useTargetAppRx({
   useEffect(() => {
     return () => {
       setChunkHandler(null);
-      vadEngineRef.current?.reset();
-      vadEngineRef.current = null;
       disconnectLive();
     };
   }, [disconnectLive, setChunkHandler]);
@@ -188,7 +175,6 @@ export function useTargetAppRx({
       return;
     }
 
-    // 1-click 통역 시작: 아직 캡처 중이 아니거나 다른 앱이면 자동 캡처 시작
     if (appAudio.state !== 'capturing' || appAudio.selectedPid !== targetPid) {
       const captured = await startCapture(targetPid);
       if (!captured) {
@@ -197,39 +183,12 @@ export function useTargetAppRx({
       }
     }
 
-    const preset = VAD_SPEED_PRESETS[vadSpeed];
-    const engine = createRmsVadEngine(
-      {
-        sampleRate: 16000,
-        minRms: preset.minRms,
-        rmsTimeoutMs: preset.rmsTimeoutMs,
-        minSpeechMs: preset.minSpeechMs,
-        maxSpeechMs: preset.maxSpeechMs,
-        streamMode: 'continuous',
-        streaming: true,
-        chunkSamples: 1600,
-      },
-      {
-        onSpeechStart: () => {
-          setRxState('translating');
-          setRxError(null);
-        },
-        onSpeechEnd: () => {},
-        onSpeechFrame: (pcm) => {
-          sendAudioChunk(float32ToPcm16Base64(pcm), 16000);
-        },
-      }
-    );
-    vadEngineRef.current = engine;
-
-    // WASAPI 프로세스 루프백은 TalkSync 자체 프로세스 출력을 포함하지 않으므로 에코 게이트 불필요
+    // WASAPI 앱 오디오(100ms 16kHz PCM16)를 VAD 재가공 없이 직접 연속 전달
     setChunkHandler((chunk) => {
-      const binary = atob(chunk.pcmBase64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
+      sendAudioChunk(chunk.pcmBase64, 16000);
+      if (chunk.streamEnded) {
+        sendAudioStreamEnd();
       }
-      vadEngineRef.current?.process(pcm16LeToFloat32(bytes), false);
     });
 
     startedRef.current = true;
@@ -239,10 +198,11 @@ export function useTargetAppRx({
     onSessionStart();
     disableCustomTTS();
 
-    const targetLangLabel = SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.label ?? micLang;
+    const targetLangEnglish =
+      SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.englishName ?? 'English';
     const targetLanguageCode = toGeminiLiveTranslateLanguageCode(micLang);
     const systemInstruction = buildLiveTranslateInstruction(
-      targetLangLabel,
+      targetLangEnglish,
       domainPreset,
       customGlossary
     );
@@ -257,14 +217,12 @@ export function useTargetAppRx({
         muteLocalOutput: !dubbingEnabledRef.current,
         inputSampleRate: 16000,
         translationTargetLanguageCode: targetLanguageCode,
-        systemInstruction,
+        ...(systemInstruction ? { systemInstruction } : {}),
       });
     } catch (err) {
       startedRef.current = false;
       wasReadyRef.current = false;
       setChunkHandler(null);
-      vadEngineRef.current?.reset();
-      vadEngineRef.current = null;
       setRxState('error');
       setRxError(err instanceof Error ? `연결 실패: ${err.message}` : '연결 실패');
     }

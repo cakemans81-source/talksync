@@ -35,11 +35,10 @@ import {
 } from '@/components/studio/AudioConsentModal';
 import { AudioSetupPanel } from '@/components/studio/AudioSetupPanel';
 import {
-  VAD_SPEED_PRESETS,
   type LiveSubtitle,
   type VADSpeed,
 } from '@/components/studio/constants';
-import { extractTranslation } from '@/components/studio/extractTranslation';
+import { attachDirectPcmStream } from '@/lib/directPcmStream';
 import { GeminiLivePanel, type LivePhase } from '@/components/studio/GeminiLivePanel';
 import { GlossaryModal } from '@/components/studio/GlossaryModal';
 import { IsolationChecklist } from '@/components/studio/IsolationChecklist';
@@ -67,7 +66,7 @@ export default function StudioPage() {
   const pipeline = useAudioRouter();
   // useAudioRouter / useGeminiLive는 매 렌더 새 객체를 반환하므로 deps에는 안정적인 useCallback 멤버만 사용
   // (pipeline.isMicActive / isSysActive는 getter — 호출 시점에 직접 읽음)
-  const { getMicLevel, startVADWeb, playBlobToEarphone, setMicDevice, setVirtualMicDevice, setEarphoneDevice, captureMic, refreshDevices } = pipeline;
+  const { getMicLevel, getMicStream, getSysStream, playBlobToEarphone, setMicDevice, setVirtualMicDevice, setEarphoneDevice, captureMic, refreshDevices } = pipeline;
   const geminiLive = useGeminiLive();
   const { setMuteUntil, setTranscriptCallback: setLiveTranscriptCallback } = geminiLive;
   const autoAudio = useAutoAudioSetup();
@@ -164,10 +163,7 @@ export default function StudioPage() {
   const upsertTranscript = useCallback(
     (ev: LiveTranscriptEvent & { speaker?: 'rx' | 'tx'; speakerLabel?: string }) => {
       const targetLang = ev.speaker === 'tx' ? sysLangRef.current : micLangRef.current;
-      const translated =
-        ev.isFinal && ev.translatedText
-          ? extractTranslation(ev.translatedText, targetLang)
-          : ev.translatedText;
+      const fallbackTargetCode = toGeminiLiveTranslateLanguageCode(targetLang).split('-')[0]?.toUpperCase();
 
       setLiveSubtitles((prev) => {
         const idx = prev.findIndex((item) => item.id === ev.turnId);
@@ -176,7 +172,9 @@ export default function StudioPage() {
           next[idx] = {
             ...next[idx],
             sourceText: ev.sourceText || next[idx].sourceText,
-            text: translated,
+            text: ev.translatedText,
+            sourceLangCode: ev.sourceLangCode ?? next[idx].sourceLangCode,
+            targetLangCode: ev.targetLangCode ?? next[idx].targetLangCode ?? fallbackTargetCode,
             speaker: ev.speaker ?? next[idx].speaker ?? 'rx',
             speakerLabel: ev.speakerLabel ?? next[idx].speakerLabel,
             isFinal: ev.isFinal,
@@ -188,7 +186,9 @@ export default function StudioPage() {
           {
             id: ev.turnId,
             sourceText: ev.sourceText,
-            text: translated,
+            text: ev.translatedText,
+            sourceLangCode: ev.sourceLangCode,
+            targetLangCode: ev.targetLangCode ?? fallbackTargetCode,
             speaker: ev.speaker ?? 'rx',
             speakerLabel: ev.speakerLabel,
             isFinal: ev.isFinal,
@@ -219,17 +219,14 @@ export default function StudioPage() {
 
   // 입(Tx) — 내 말 실시간 통역 송출 전용 세션
   const micTx = useMicTxTranslate({
-    startVADWeb,
+    getMicStream,
     ensureMicCapture,
-    vadSpeed,
     onTranscript: upsertTranscript,
     onMissingAuth: openApiKeyModal,
   });
 
   // Browser Tab Live Translate Rx — 탭 오디오 캡처 + 전용 Gemini Live 세션
   const browserTabRx = useBrowserTabRx({
-    startVADWeb,
-    vadSpeed,
     onTranscript: upsertTranscript,
     onSessionStart: clearSubtitles,
     onMissingApiKey: openApiKeyModal,
@@ -238,7 +235,6 @@ export default function StudioPage() {
 
   // Target App Live Translate Rx — Windows WASAPI 앱별(PID) 분리 캡처 + 전용 Gemini Live 세션
   const targetAppRx = useTargetAppRx({
-    vadSpeed,
     onTranscript: upsertTranscript,
     onSessionStart: clearSubtitles,
     onMissingApiKey: openApiKeyModal,
@@ -436,33 +432,35 @@ export default function StudioPage() {
 
     if (geminiLive.state === 'ready' && !stopLiveSysVADRef.current) {
       liveWasReadyRef.current = true;
-      if (pipeline.isSysActive) {
-        stopLiveSysVADRef.current = () => {};
-        startVADWeb(
-          'sys',
+      const sysStream = getSysStream();
+      if (pipeline.isSysActive && sysStream) {
+        let cancelled = false;
+        stopLiveSysVADRef.current = () => {
+          cancelled = true;
+        };
+        attachDirectPcmStream(
+          sysStream,
           {
-            onSpeechStart: () => setIsVADProcessing(true),
-            onSpeechFrame: (base64) => {
-              geminiLive.sendAudioChunk(base64);
-            },
-            onSpeechEnd: () => {
-              setIsVADProcessing(false);
-            },
-            onVADFallback: (reason) =>
-              setLiveToast(`시스템 오디오 VAD 폴백 동작 중 (${reason})`),
+            onAudioChunk: (base64) => geminiLive.sendAudioChunk(base64, 16000),
+            onStreamPause: () => geminiLive.sendAudioStreamEnd(),
+            onSpeechActivity: (active) => setIsVADProcessing(active),
           },
           {
             muteUntilRef: geminiLive.muteUntilRef,
-            streamMode: 'continuous',
-            ...VAD_SPEED_PRESETS[vadSpeed],
+            idleRmsThreshold: 0.0005,
+            maxTrailingSilentFrames: 25,
           }
         )
           .then((cleanup) => {
+            if (cancelled) {
+              cleanup();
+              return;
+            }
             stopLiveSysVADRef.current = cleanup;
           })
           .catch((err: Error) => {
             stopLiveSysVADRef.current = null;
-            setLiveToast(`시스템 VAD 시작 실패: ${err.message}`);
+            setLiveToast(`시스템 오디오 스트리밍 실패: ${err.message}`);
             handleLiveStop();
           });
       } else {
@@ -653,10 +651,11 @@ export default function StudioPage() {
       geminiLive.disableCustomTTS();
     }
 
-    const targetLangLabel = SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.label ?? micLang;
+    const targetLangEnglish =
+      SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.englishName ?? 'English';
     const targetLanguageCode = toGeminiLiveTranslateLanguageCode(micLang);
     const systemInstruction = buildLiveTranslateInstruction(
-      targetLangLabel,
+      targetLangEnglish,
       domainPreset,
       customGlossary
     );
@@ -669,7 +668,7 @@ export default function StudioPage() {
       voiceName: liveVoice,
       outputDeviceId: earphoneDeviceId,
       translationTargetLanguageCode: targetLanguageCode,
-      systemInstruction,
+      ...(systemInstruction ? { systemInstruction } : {}),
     }).catch((err: Error) => {
       setLiveToast(`수신(Rx) 연결 실패: ${err.message}`);
       liveStartedRef.current = false;
@@ -1035,6 +1034,8 @@ export default function StudioPage() {
                   apiKeyReady={authReady}
                   authMissingLabel={authMissingLabel}
                   dubbingEnabled={browserTabRx.dubbingEnabled}
+                  liveVoice={liveVoice}
+                  onVoiceChange={setLiveVoice}
                   onToggleDubbing={browserTabRx.setDubbingEnabled}
                   onStartCapture={browserTabRx.startCapture}
                   onStopCapture={browserTabRx.stopCapture}
@@ -1180,7 +1181,7 @@ export default function StudioPage() {
 
         {/* ── 메인 자막 영역 ── */}
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
-          <div className="max-w-4xl mx-auto h-full">
+          <div className="max-w-6xl mx-auto h-full">
             {showSubtitleFeed ? (
               <SubtitleFeed
                 subtitles={liveSubtitles}
@@ -1226,6 +1227,8 @@ export default function StudioPage() {
                   apiKeyReady={authReady}
                   authMissingLabel={authMissingLabel}
                   dubbingEnabled={targetAppRx.dubbingEnabled}
+                  liveVoice={liveVoice}
+                  onVoiceChange={setLiveVoice}
                   onToggleDubbing={targetAppRx.setDubbingEnabled}
                   onSelectPid={targetAppCapture.setSelectedPid}
                   onRefreshApps={() => void targetAppCapture.refreshApps()}
@@ -1248,6 +1251,8 @@ export default function StudioPage() {
                   apiKeyReady={authReady}
                   authMissingLabel={authMissingLabel}
                   dubbingEnabled={browserTabRx.dubbingEnabled}
+                  liveVoice={liveVoice}
+                  onVoiceChange={setLiveVoice}
                   onToggleDubbing={browserTabRx.setDubbingEnabled}
                   onStartCapture={browserTabRx.startCapture}
                   onStopCapture={browserTabRx.stopCapture}

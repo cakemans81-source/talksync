@@ -43,7 +43,7 @@ interface ElectronAPI {
   listAudioApps: () => Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }>;
   startAppAudioCapture: (pid: number) => Promise<{ ok: boolean; reason?: string }>;
   stopAppAudioCapture: () => Promise<void>;
-  onAppAudioChunk: (callback: (chunk: { pcmBase64: string; level: number }) => void) => () => void;
+  onAppAudioChunk: (callback: (chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) => () => void;
   onAppAudioEnded: (callback: (info: { pid: number; reason?: string }) => void) => () => void;
   toggleOverlay: () => Promise<OverlayWindowState>;
   getOverlayState: () => Promise<OverlayWindowState>;

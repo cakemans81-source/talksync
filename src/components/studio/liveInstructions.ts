@@ -2,37 +2,42 @@ import { buildGlossaryPromptSuffix, type GlossaryEntry } from '../../lib/customG
 import { getDomainPreset, type DomainPresetId } from '../../lib/domainPresets';
 
 // ── Gemini Live Translate 세션 systemInstruction 빌더 ──────────
-// Live Translate 모델(gemini-4-live-translate)은 번역 톤·용어·화자 맥락
-// 지침만 지원한다. 출력 포맷 강제나 비번역 지시는 품질을 저하시키므로 넣지 않는다.
+// 기본(general + 단어장 없음)일 때는 Google AI Studio와 동일하게
+// systemInstruction을 생략해 모델 순정 저지연·음질 성능을 그대로 사용한다.
+// 전문 분야 프리셋이나 고유명사 단어장이 있을 때만 번역 톤/용어 지침을 생성한다.
 
 export function buildLiveTranslateInstruction(
-  targetLangLabel: string,
+  targetLangEnglishName: string,
   domainPresetId?: DomainPresetId,
   customGlossary?: readonly GlossaryEntry[]
 ): string {
   const preset = getDomainPreset(domainPresetId);
   const glossarySuffix = buildGlossaryPromptSuffix(customGlossary);
-  const base =
-    `You are translating live spoken audio into natural, accurate ${targetLangLabel}. ` +
-    `Preserve exact meaning, tone, technical terms, product and brand names, numbers, and speaker intent. ` +
-    `Do not add greetings, explanations, or commentary.`;
+  const hasDomainHint = Boolean(domainPresetId && domainPresetId !== 'general' && preset.promptHint);
+  if (!hasDomainHint && !glossarySuffix) {
+    return '';
+  }
 
-  return [base, preset.promptHint, glossarySuffix].filter(Boolean).join(' ');
+  const base =
+    `Translate live spoken audio into natural, accurate ${targetLangEnglishName || 'English'}. ` +
+    `Preserve exact meaning, numbers, technical terms, and speaker tone.`;
+
+  return [base, hasDomainHint ? preset.promptHint : '', glossarySuffix].filter(Boolean).join(' ');
 }
 
 export function buildBidirectionalInstruction(
   _sourceLangLabel: string,
-  targetLangLabel: string,
+  targetLangEnglishName: string,
   domainPresetId?: DomainPresetId,
   customGlossary?: readonly GlossaryEntry[]
 ): string {
-  return buildLiveTranslateInstruction(targetLangLabel, domainPresetId, customGlossary);
+  return buildLiveTranslateInstruction(targetLangEnglishName, domainPresetId, customGlossary);
 }
 
 export function buildBrowserTabRxInstruction(
-  targetLangLabel: string,
+  targetLangEnglishName: string,
   domainPresetId?: DomainPresetId,
   customGlossary?: readonly GlossaryEntry[]
 ): string {
-  return buildLiveTranslateInstruction(targetLangLabel, domainPresetId, customGlossary);
+  return buildLiveTranslateInstruction(targetLangEnglishName, domainPresetId, customGlossary);
 }

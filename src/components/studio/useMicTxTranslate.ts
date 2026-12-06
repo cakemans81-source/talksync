@@ -1,32 +1,27 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { useAudioRouter } from '@/hooks/useAudioRouter';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import type { GlossaryEntry } from '@/lib/customGlossary';
+import { attachDirectPcmStream } from '@/lib/directPcmStream';
 import type { DomainPresetId } from '@/lib/domainPresets';
 import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
   toGeminiLiveTranslateLanguageCode,
 } from '@/lib/geminiModels';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
-import { VAD_SPEED_PRESETS, type VADSpeed } from './constants';
 import { buildLiveTranslateInstruction } from './liveInstructions';
-
-type StartVADWeb = ReturnType<typeof useAudioRouter>['startVADWeb'];
 
 export type MicTxState = 'idle' | 'connecting' | 'transmitting' | 'error';
 
 export function useMicTxTranslate({
-  startVADWeb,
+  getMicStream,
   ensureMicCapture,
-  vadSpeed,
   onTranscript,
   onMissingAuth,
 }: {
-  startVADWeb: StartVADWeb;
+  getMicStream: () => MediaStream | null;
   ensureMicCapture: (micDeviceId: string) => Promise<void>;
-  vadSpeed: VADSpeed;
   onTranscript?: (ev: LiveTranscriptEvent & { speaker: 'tx'; speakerLabel?: string }) => void;
   onMissingAuth: () => void;
 }) {
@@ -36,6 +31,7 @@ export function useMicTxTranslate({
     disconnect,
     disableCustomTTS,
     sendAudioChunk,
+    sendAudioStreamEnd,
     setMonitorOutput,
     setTranscriptCallback,
     rotateEphemeralToken,
@@ -49,7 +45,7 @@ export function useMicTxTranslate({
   const hasVirtualMicRef = useRef(false);
   const targetLangLabelRef = useRef('');
 
-  const stopVadRef = useRef<(() => void) | null>(null);
+  const stopStreamRef = useRef<(() => void) | null>(null);
   const startedRef = useRef(false);
   const wasReadyRef = useRef(false);
   const onTranscriptRef = useRef(onTranscript);
@@ -78,8 +74,8 @@ export function useMicTxTranslate({
     (message?: string, nextState: MicTxState = 'idle') => {
       startedRef.current = false;
       wasReadyRef.current = false;
-      stopVadRef.current?.();
-      stopVadRef.current = null;
+      stopStreamRef.current?.();
+      stopStreamRef.current = null;
       disconnect();
       disableCustomTTS();
       setTxState(nextState);
@@ -98,39 +94,47 @@ export function useMicTxTranslate({
     [setMonitorOutput]
   );
 
-  // WS 상태 변화 감지 → ready 시 마이크 VAD 시작
+  // WS 상태 변화 감지 → ready 시 마이크 무손실 100ms 스트리밍 시작
   useEffect(() => {
     if (!startedRef.current) return;
 
-    if (txGeminiLive.state === 'ready' && !stopVadRef.current) {
+    if (txGeminiLive.state === 'ready' && !stopStreamRef.current) {
       wasReadyRef.current = true;
-      stopVadRef.current = () => {};
-      startVADWeb(
-        'mic',
+      const micStream = getMicStream();
+      if (!micStream) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        stop('마이크 스트림이 비활성 상태입니다. 마이크 장치를 확인해 주세요.', 'error');
+        return;
+      }
+
+      let cancelled = false;
+      stopStreamRef.current = () => {
+        cancelled = true;
+      };
+      attachDirectPcmStream(
+        micStream,
         {
-          onSpeechStart: () => {},
-          onSpeechFrame: (base64) => {
-            sendAudioChunk(base64, 16000);
-          },
-          onSpeechEnd: () => {},
-          onVADFallback: (reason) => {
-            setTxError(`VAD 폴백 동작 중 (${reason})`);
-          },
+          onAudioChunk: (base64) => sendAudioChunk(base64, 16000),
+          onStreamPause: () => sendAudioStreamEnd(),
         },
         {
           muteUntilRef,
-          streamMode: 'speech',
-          ...VAD_SPEED_PRESETS[vadSpeed],
+          idleRmsThreshold: 0.001,
+          maxTrailingSilentFrames: 20,
         }
       )
         .then((cleanup) => {
-          stopVadRef.current = cleanup;
+          if (cancelled) {
+            cleanup();
+            return;
+          }
+          stopStreamRef.current = cleanup;
           setTxState('transmitting');
           setTxError(null);
         })
         .catch((err: Error) => {
-          stopVadRef.current = null;
-          stop(`마이크 VAD 시작 실패: ${err.message}`, 'error');
+          stopStreamRef.current = null;
+          stop(`마이크 스트리밍 시작 실패: ${err.message}`, 'error');
         });
     }
 
@@ -138,10 +142,9 @@ export function useMicTxTranslate({
       const msg = txGeminiLive.error ?? GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE;
       startedRef.current = false;
       wasReadyRef.current = false;
-      stopVadRef.current?.();
-      stopVadRef.current = null;
+      stopStreamRef.current?.();
+      stopStreamRef.current = null;
       disconnect();
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setTxState('error');
       setTxError(msg);
     }
@@ -149,27 +152,26 @@ export function useMicTxTranslate({
     if (txGeminiLive.state === 'disconnected' && wasReadyRef.current) {
       startedRef.current = false;
       wasReadyRef.current = false;
-      stopVadRef.current?.();
-      stopVadRef.current = null;
+      stopStreamRef.current?.();
+      stopStreamRef.current = null;
       setTxState('idle');
       setTxError('내 말 통역 송출 연결이 종료되었습니다.');
     }
   }, [
     txGeminiLive.state,
     txGeminiLive.error,
-    startVADWeb,
+    getMicStream,
     sendAudioChunk,
+    sendAudioStreamEnd,
     muteUntilRef,
-    vadSpeed,
     disconnect,
     stop,
   ]);
 
-  // 언마운트 정리
   useEffect(() => {
     return () => {
-      stopVadRef.current?.();
-      stopVadRef.current = null;
+      stopStreamRef.current?.();
+      stopStreamRef.current = null;
       disconnect();
     };
   }, [disconnect]);
@@ -215,24 +217,24 @@ export function useMicTxTranslate({
     const hasVirtualMic = Boolean(virtualMicDeviceId && virtualMicDeviceId !== 'default');
     hasVirtualMicRef.current = hasVirtualMic;
 
-    const targetLangLabel = SUPPORTED_LANGUAGES.find((l) => l.code === sysLang)?.label ?? sysLang;
-    targetLangLabelRef.current = targetLangLabel;
+    const langEntry = SUPPORTED_LANGUAGES.find((l) => l.code === sysLang);
+    targetLangLabelRef.current = langEntry?.label ?? sysLang;
+    const targetLangEnglish = langEntry?.englishName ?? 'English';
     const targetLanguageCode = toGeminiLiveTranslateLanguageCode(sysLang);
     const systemInstruction = buildLiveTranslateInstruction(
-      targetLangLabel,
+      targetLangEnglish,
       domainPreset,
       customGlossary
     );
 
-    stopVadRef.current?.();
-    stopVadRef.current = null;
+    stopStreamRef.current?.();
+    stopStreamRef.current = null;
     startedRef.current = true;
     wasReadyRef.current = false;
     setTxState('connecting');
     setTxError(null);
     disableCustomTTS();
 
-    // 가상 마이크가 없으면 내 이어폰/스피커로 통역 음성을 들으며 즉시 검증/대면 통역 가능
     const muteLocalOutput = hasVirtualMic ? !previewInEarphoneRef.current : false;
 
     try {
@@ -246,14 +248,14 @@ export function useMicTxTranslate({
         muteLocalOutput,
         inputSampleRate: 16000,
         translationTargetLanguageCode: targetLanguageCode,
-        systemInstruction,
+        ...(systemInstruction ? { systemInstruction } : {}),
       });
       return true;
     } catch (err) {
       startedRef.current = false;
       wasReadyRef.current = false;
       setTxState('error');
-      setTxError(err instanceof Error ? `연결 실패: ${err.message}` : '연결 실패');
+      setTxError(err instanceof Error ? err.message : '연결 실패');
       return false;
     }
   }
@@ -264,8 +266,8 @@ export function useMicTxTranslate({
     txWarning: txGeminiLive.txError,
     previewInEarphone,
     setPreviewInEarphone,
-    rotateEphemeralToken,
     isRunning: () => startedRef.current,
+    rotateEphemeralToken,
     start,
     stop: () => stop(undefined, 'idle'),
   };

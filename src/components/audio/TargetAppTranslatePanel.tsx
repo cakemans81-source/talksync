@@ -2,6 +2,7 @@
 
 import type { AppAudioCaptureState } from '@/hooks/useAppAudioCapture';
 import type { TargetAppLiveState } from '@/components/studio/useTargetAppRx';
+import { LIVE_VOICES } from '@/components/studio/GeminiLivePanel';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
 
 type TargetAppTranslatePanelProps = {
@@ -16,6 +17,8 @@ type TargetAppTranslatePanelProps = {
   apiKeyReady: boolean;
   authMissingLabel?: string;
   dubbingEnabled?: boolean;
+  liveVoice?: string;
+  onVoiceChange?: (voice: string) => void;
   onToggleDubbing?: (enabled: boolean) => void;
   onSelectPid: (pid: number | null) => void;
   onRefreshApps: () => void;
@@ -37,6 +40,8 @@ export function TargetAppTranslatePanel({
   apiKeyReady,
   authMissingLabel = 'API 키 필요',
   dubbingEnabled = true,
+  liveVoice = 'auto',
+  onVoiceChange,
   onToggleDubbing,
   onSelectPid,
   onRefreshApps,
@@ -78,7 +83,23 @@ export function TargetAppTranslatePanel({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onVoiceChange && dubbingEnabled && (
+            <select
+              value={liveVoice}
+              onChange={(e) => onVoiceChange(e.target.value)}
+              disabled={isConnecting || isTranslating || isStopping}
+              title="더빙 목소리 선택"
+              aria-label="더빙 목소리 선택"
+              className="h-7 max-w-[140px] px-2 text-[11px] bg-white border border-zinc-200 rounded-lg text-zinc-700 focus:outline-none disabled:opacity-50"
+            >
+              {LIVE_VOICES.map((v) => (
+                <option key={v.name} value={v.name}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          )}
           {onToggleDubbing && (
             <button
               type="button"

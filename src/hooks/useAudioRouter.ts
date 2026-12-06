@@ -286,6 +286,8 @@ class AudioRouter {
 
   get isMicActive() { return !!this.micStream?.active; }
   get isSysActive() { return !!this.sysStream?.active; }
+  getMicStream(): MediaStream | null { return this.micStream; }
+  getSysStream(): MediaStream | null { return this.sysStream; }
 
   destroy(): void {
     this.destroyed = true;
@@ -358,6 +360,8 @@ export function useAudioRouter() {
     ) => getRouter().startVADWeb(source, callbacks, options),
     [getRouter]
   );
+  const getMicStream = useCallback(() => routerRef.current?.getMicStream() ?? null, []);
+  const getSysStream = useCallback(() => routerRef.current?.getSysStream() ?? null, []);
 
   useEffect(() => {
     refreshDevices();
@@ -377,7 +381,7 @@ export function useAudioRouter() {
       captureMic, captureSystemAudio,
       setMicDevice, setVirtualMicDevice, setEarphoneDevice,
       playBlobToEarphone,
-      getMicLevel, startVADWeb,
+      getMicLevel, startVADWeb, getMicStream, getSysStream,
       get isMicActive() { return routerRef.current?.isMicActive ?? false; },
       get isSysActive() { return routerRef.current?.isSysActive ?? false; },
     }),
@@ -386,7 +390,7 @@ export function useAudioRouter() {
       captureMic, captureSystemAudio,
       setMicDevice, setVirtualMicDevice, setEarphoneDevice,
       playBlobToEarphone,
-      getMicLevel, startVADWeb,
+      getMicLevel, startVADWeb, getMicStream, getSysStream,
     ]
   );
 }

@@ -35,8 +35,79 @@ export type { LiveTranscriptEvent } from '@/lib/geminiLiveProtocol';
 const GEMINI_LIVE_TX_SINK_FAILED_MESSAGE =
   '회의방 송출 장치(TalkSync Virtual Microphone) 연결 실패 — 상대방에게 번역 음성이 전달되지 않습니다';
 
-/** Gemini Live Translate API 출력 PCM 샘플레이트 (고정값) */
-const OUTPUT_SAMPLE_RATE = 24000;
+/** Gemini Live Translate API 기본 출력 PCM 샘플레이트 */
+const DEFAULT_OUTPUT_SAMPLE_RATE = 24000;
+const INITIAL_JITTER_BUFFER_SEC = 0.08;
+const MAX_AUDIO_BACKLOG_SEC = 9.0;
+
+function stopScheduledSources(
+  sources: Set<AudioBufferSourceNode>,
+  timelineRef: { current: number },
+  ctx: AudioContext | null
+): void {
+  for (const src of sources) {
+    try {
+      src.stop();
+      src.disconnect();
+    } catch {
+      /* already ended */
+    }
+  }
+  sources.clear();
+  timelineRef.current = ctx && ctx.state !== 'closed' ? ctx.currentTime : 0;
+}
+
+function selectAdaptivePlaybackRate(backlogSec: number): number {
+  if (backlogSec <= 1.2) return 1.0;
+  if (backlogSec <= 2.5) return 1.06;
+  if (backlogSec <= 4.5) return 1.12;
+  return 1.18;
+}
+
+function scheduleBufferOnContext(
+  ctx: AudioContext,
+  float32: Float32Array,
+  sampleRate: number,
+  timelineRef: { current: number },
+  sources: Set<AudioBufferSourceNode>
+): number {
+  if (ctx.state === 'suspended') {
+    void ctx.resume().catch(() => {});
+  }
+
+  let startAt: number;
+  if (timelineRef.current <= ctx.currentTime + 0.005) {
+    startAt = ctx.currentTime + INITIAL_JITTER_BUFFER_SEC;
+  } else {
+    const queuedSec = timelineRef.current - ctx.currentTime;
+    if (queuedSec > MAX_AUDIO_BACKLOG_SEC) {
+      stopScheduledSources(sources, timelineRef, ctx);
+      startAt = ctx.currentTime + INITIAL_JITTER_BUFFER_SEC;
+    } else {
+      startAt = timelineRef.current;
+    }
+  }
+
+  const backlogSec = Math.max(0, startAt - ctx.currentTime);
+  const rate = selectAdaptivePlaybackRate(backlogSec);
+
+  const audioBuffer = ctx.createBuffer(1, float32.length, sampleRate);
+  audioBuffer.copyToChannel(float32 as Float32Array<ArrayBuffer>, 0);
+
+  const source = ctx.createBufferSource();
+  source.buffer = audioBuffer;
+  source.playbackRate.value = rate;
+  source.connect(ctx.destination);
+
+  sources.add(source);
+  source.onended = () => {
+    sources.delete(source);
+  };
+
+  source.start(startAt);
+  timelineRef.current = startAt + audioBuffer.duration / rate;
+  return Math.max(0, timelineRef.current - ctx.currentTime) * 1000;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 타입 정의
@@ -150,9 +221,11 @@ export function useGeminiLive() {
   // 다음 청크를 재생할 AudioContext 타임라인 포인터 (초 단위)
   // 이전 청크 종료 시각에 새 청크를 이어 붙여 갭 없는 연속 재생 보장
   const nextPlayTimeRef = useRef<number>(0);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   // TalkSync Tx AudioContext + 재생 타임라인
   const vbCtxRef = useRef<AudioContextWithSink | null>(null);
   const nextVbPlayTimeRef = useRef<number>(0);
+  const activeVbSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
 
   /**
    * AEC 게이트 Ref ─ attachVAD({ muteUntilRef }) 에 그대로 주입
@@ -209,7 +282,7 @@ export function useGeminiLive() {
   // 브라우저 AutoPlay 정책: 사용자 제스처(버튼 클릭) 이후에만 생성 가능
   const getCtx = useCallback(async (outputDeviceId?: string): Promise<AudioContextWithSink> => {
     if (!ctxRef.current || ctxRef.current.state === 'closed') {
-      ctxRef.current = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE }) as AudioContextWithSink;
+      ctxRef.current = new AudioContext({ latencyHint: 'interactive' }) as AudioContextWithSink;
     }
     if (ctxRef.current.state === 'suspended') await ctxRef.current.resume();
 
@@ -268,45 +341,45 @@ export function useGeminiLive() {
     return ctxRef.current;
   }, []);
 
+  const stopAllScheduledAudio = useCallback(() => {
+    stopScheduledSources(activeSourcesRef.current, nextPlayTimeRef, ctxRef.current);
+    stopScheduledSources(activeVbSourcesRef.current, nextVbPlayTimeRef, vbCtxRef.current);
+    muteUntilRef.current = 0;
+  }, []);
+
   // ── PCM 청크 스케줄 재생 ─────────────────────────────────────
-  // AudioContext 타임라인에 순서대로 예약 → 네트워크 지터와 무관하게 끊김 없이 재생
+  // 네이티브 샘플레이트 AudioContext + 80ms 지터 버퍼 + 연속 발화 시 완만한 배속 따라잡기
   // 재생 잔여 시간 기반으로 muteUntilRef 갱신 → AEC 게이트 자동 연장
-  const scheduleAudioChunk = useCallback((base64: string) => {
+  const scheduleAudioChunk = useCallback((base64: string, sampleRate = DEFAULT_OUTPUT_SAMPLE_RATE) => {
     const float32 = base64PcmToFloat32(base64);
     if (float32.length === 0) return;
 
     // ── WAV 누적 (출력 스트림 레코딩) ─────────────────────────
-    // wavExportEnabled 상태와 무관하게 어큐뮬레이터가 살아있으면 항상 누적
     wavAccRef.current?.push(float32);
 
     // ── 이어폰 AudioContext ──────────────────────────────────
-    // muteLocalOutput: true 인 세션(내 마이크 전용)은 이어폰 출력 차단
     const ctx = ctxRef.current;
     if (ctx && ctx.state !== 'closed' && !configRef.current?.muteLocalOutput && earphoneSinkReadyRef.current) {
-      const audioBuffer = ctx.createBuffer(1, float32.length, OUTPUT_SAMPLE_RATE);
-      audioBuffer.copyToChannel(float32 as Float32Array<ArrayBuffer>, 0);
-      const source = ctx.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(ctx.destination);
-      const startAt = Math.max(ctx.currentTime + 0.02, nextPlayTimeRef.current);
-      source.start(startAt);
-      nextPlayTimeRef.current = startAt + audioBuffer.duration;
-      // AEC 게이트 갱신 — 이어폰 출력이 있을 때만 (메아리 방지용)
-      const remainingMs = Math.max(0, nextPlayTimeRef.current - ctx.currentTime) * 1000;
+      const remainingMs = scheduleBufferOnContext(
+        ctx,
+        float32,
+        sampleRate,
+        nextPlayTimeRef,
+        activeSourcesRef.current
+      );
       muteUntilRef.current = Date.now() + remainingMs + 300;
     }
 
     // ── TalkSync Tx AudioContext (이어폰과 동시 송출) ─────────
     const vbCtx = vbCtxRef.current;
     if (vbCtx && vbCtx.state !== 'closed') {
-      const audioBuffer = vbCtx.createBuffer(1, float32.length, OUTPUT_SAMPLE_RATE);
-      audioBuffer.copyToChannel(float32 as Float32Array<ArrayBuffer>, 0);
-      const source = vbCtx.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(vbCtx.destination);
-      const startAt = Math.max(vbCtx.currentTime + 0.02, nextVbPlayTimeRef.current);
-      source.start(startAt);
-      nextVbPlayTimeRef.current = startAt + audioBuffer.duration;
+      scheduleBufferOnContext(
+        vbCtx,
+        float32,
+        sampleRate,
+        nextVbPlayTimeRef,
+        activeVbSourcesRef.current
+      );
     }
   }, []);
 
@@ -351,17 +424,16 @@ export function useGeminiLive() {
       // ── 2) 응답 중단 (새 입력으로 덮어씌워짐) ─────────────
       if (dispatch.interrupted) {
         console.log('[GeminiLive] interrupted — 재생 타임라인 리셋');
-        if (ctxRef.current) nextPlayTimeRef.current = ctxRef.current.currentTime;
-        if (vbCtxRef.current) nextVbPlayTimeRef.current = vbCtxRef.current.currentTime;
-        muteUntilRef.current = 0;
+        stopAllScheduledAudio();
         wavAccRef.current?.reset();
         return;
       }
 
       // ── 3) 오디오 출력 파트 재생 (초저지연 모드) ───────────
       if (!customTtsModeRef.current && dispatch.audioChunks.length > 0) {
+        const chunkSampleRate = dispatch.audioSampleRate ?? DEFAULT_OUTPUT_SAMPLE_RATE;
         for (const chunk of dispatch.audioChunks) {
-          scheduleAudioChunk(chunk);
+          scheduleAudioChunk(chunk, chunkSampleRate);
         }
       }
 
@@ -396,7 +468,7 @@ export function useGeminiLive() {
         console.log('[GeminiLive] turnComplete');
       }
     },
-    [scheduleAudioChunk]
+    [scheduleAudioChunk, stopAllScheduledAudio]
   );
 
   // ── WebSocket 연결 & Setup 메시지 전송 ──────────────────────
@@ -431,7 +503,7 @@ export function useGeminiLive() {
       // TalkSync Tx AudioContext 초기화
       if (config.virtualMicDeviceId && config.virtualMicDeviceId !== 'default') {
         if (!vbCtxRef.current || vbCtxRef.current.state === 'closed') {
-          vbCtxRef.current = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE }) as AudioContextWithSink;
+          vbCtxRef.current = new AudioContext({ latencyHint: 'interactive' }) as AudioContextWithSink;
         }
         const vbCtx = vbCtxRef.current;
         if (vbCtx.state === 'suspended') await vbCtx.resume();
@@ -676,6 +748,17 @@ export function useGeminiLive() {
     );
   }, []);
 
+  const sendAudioStreamEnd = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        realtimeInput: {
+          audioStreamEnd: true,
+        },
+      })
+    );
+  }, []);
   // ── 텍스트 턴 전송 (비-Live-Translate 모델 전용) ─────────────
   const sendTextTurn = useCallback((text: string) => {
     const activeModel = configRef.current?.model ?? GEMINI_LIVE_TRANSLATE_MODEL;
@@ -705,7 +788,7 @@ export function useGeminiLive() {
   ) => {
     wavExportEnabledRef.current = true;
     wavAccRef.current = new WavAccumulator(
-      { sampleRate: OUTPUT_SAMPLE_RATE, numChannels: 1, bitsPerSample: 16 },
+      { sampleRate: DEFAULT_OUTPUT_SAMPLE_RATE, numChannels: 1, bitsPerSample: 16 },
       opts?.outputPrefix ?? 'TalkSync_통역'
     );
     if (opts?.inputPrefix !== null) {
@@ -766,6 +849,7 @@ export function useGeminiLive() {
     const ws = wsRef.current;
     wsRef.current = null;
     ws?.close(1000, 'user disconnect');
+    stopAllScheduledAudio();
     if (vbCtxRef.current) {
       vbCtxRef.current.close().catch(() => {});
       vbCtxRef.current = null;
@@ -773,9 +857,6 @@ export function useGeminiLive() {
     if (ctxRef.current && ctxRef.current.state === 'running') {
       ctxRef.current.suspend().catch(() => {});
     }
-    nextPlayTimeRef.current = 0;
-    nextVbPlayTimeRef.current = 0;
-    muteUntilRef.current = 0;
     reconnectCountRef.current = 0;
     setTxError(null);
     if (wavExportEnabledRef.current) {
@@ -783,7 +864,7 @@ export function useGeminiLive() {
       wavInputAccRef.current?.flush({ minSamples: 1600 }).catch(() => {});
     }
     setState('disconnected');
-  }, []);
+  }, [stopAllScheduledAudio]);
 
   // ── 자막 콜백 등록/해제 ──────────────────────────────────────
   const setSubtitleCallback = useCallback((cb: ((text: string) => void) | null) => {
@@ -812,10 +893,16 @@ export function useGeminiLive() {
     if (configRef.current) {
       configRef.current = { ...configRef.current, muteLocalOutput: !enabled };
     }
+    if (!enabled) {
+      stopScheduledSources(activeSourcesRef.current, nextPlayTimeRef, ctxRef.current);
+      muteUntilRef.current = 0;
+    }
   }, []);
 
   // ── 언마운트 정리 ────────────────────────────────────────────
   useEffect(() => {
+    const headphoneSources = activeSourcesRef.current;
+    const vbSources = activeVbSourcesRef.current;
     return () => {
       intentionalDisconnectRef.current = true;
       handoverPendingRef.current = false;
@@ -824,6 +911,22 @@ export function useGeminiLive() {
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (handoverTimerRef.current) clearTimeout(handoverTimerRef.current);
       if (keepaliveTimerRef.current) clearInterval(keepaliveTimerRef.current);
+      for (const src of headphoneSources) {
+        try {
+          src.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      for (const src of vbSources) {
+        try {
+          src.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      headphoneSources.clear();
+      vbSources.clear();
       wsRef.current?.close(1000, 'unmount');
       ctxRef.current?.close();
       vbCtxRef.current?.close();
@@ -838,6 +941,7 @@ export function useGeminiLive() {
     connect,
     disconnect,
     sendAudioChunk,
+    sendAudioStreamEnd,
     sendTextTurn,
     enableCustomTTS,
     disableCustomTTS,
