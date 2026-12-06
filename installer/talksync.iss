@@ -5,7 +5,7 @@
   #define MyAppName "TalkSync"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.4"
+  #define MyAppVersion "0.2.5"
 #endif
 #ifndef MyAppPublisher
   #define MyAppPublisher "IRU Inc."

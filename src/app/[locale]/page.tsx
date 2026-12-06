@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getDictionary, hasLocale, type Locale } from './dictionaries';
 import { LanguageSwitcher } from '@/components/landing/LanguageSwitcher';
+import { DesktopLaunchButton } from '@/components/landing/DesktopLaunchButton';
 import { LocalizedTrustSection } from '@/components/landing/TrustSection';
 
 import { BUSINESS_INFO } from '@/lib/businessInfo';
@@ -28,8 +29,9 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
             <Link className="text-zinc-700 hover:text-zinc-950 transition-colors" href="/studio">{d.nav.studio}</Link>
             <Link className="text-zinc-700 hover:text-zinc-950 transition-colors" href="/billing">{d.nav.pricing}</Link>
           </div>
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-3 sm:gap-6">
             <LanguageSwitcher current={loc} />
+            <DesktopLaunchButton />
             <a href={DOWNLOAD_URL} className="bg-primary text-on-primary px-6 py-2 text-sm font-medium hover:opacity-90 active:scale-[0.99] transition-all">
               {d.nav.download}
             </a>

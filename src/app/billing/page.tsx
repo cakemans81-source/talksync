@@ -16,6 +16,7 @@ import {
   extractUserAuthProfile,
   type UserAuthProfile,
 } from '@/lib/authSafeguards';
+import { launchDesktopAppWithHandoff } from '@/lib/desktopAuthHandoff';
 import { getSupabaseClient } from '@/lib/supabase';
 import {
   fetchMyBillingHistory,
@@ -276,12 +277,13 @@ export default function BillingPage() {
           </div>
           <div className="flex items-center gap-3 text-xs">
             {fromDesktop ? (
-              <a
-                href="talksync://billing/complete"
+              <button
+                type="button"
+                onClick={() => void launchDesktopAppWithHandoff({ extraParams: { from: 'billing' } })}
                 className="px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100 transition"
               >
                 데스크톱 앱으로 돌아가기
-              </a>
+              </button>
             ) : (
               <Link
                 href="/studio"

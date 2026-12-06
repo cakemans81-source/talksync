@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
 import { useAudioRouter } from '@/hooks/useAudioRouter';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import { useManagedLiveSession, type ManagedChannelId } from '@/hooks/useManagedLiveSession';
@@ -13,6 +12,11 @@ import { WINDOWS_INSTALLER_URL } from '@/lib/release';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { decryptApiKey, cacheApiKeyInSession, getCachedApiKey, clearCachedApiKey, saveKeyLocally, loadKeyLocally } from '@/lib/crypto';
 import { getSupabaseClient, getCurrentUser, loadEncryptedKey } from '@/lib/supabase';
+import {
+  consumePendingElectronDeepLinkOnce,
+  launchDesktopAppWithHandoff,
+  processElectronAuthDeepLink,
+} from '@/lib/desktopAuthHandoff';
 import { fetchOrInitWallet } from '@/lib/walletClient';
 import { loadUserSettings, saveUserSettings } from '@/lib/userSettings';
 import { BrowserTabTranslatePanel } from '@/components/audio/BrowserTabTranslatePanel';
@@ -47,6 +51,7 @@ import { ManualDeviceSelectors } from '@/components/studio/ManualDeviceSelectors
 import { MeetingSummaryModal } from '@/components/studio/MeetingSummaryModal';
 import { openExternal } from '@/components/studio/openExternal';
 import { StudioHeader } from '@/components/studio/StudioHeader';
+import { StudioLoginModal } from '@/components/studio/StudioLoginModal';
 import {
   StudioSettingsModal,
   type StudioSettingsTab,
@@ -63,7 +68,6 @@ import { useVirtualCableCheck } from '@/components/studio/useVirtualCableCheck';
 // 메인 Studio 페이지
 // ─────────────────────────────────────────────
 export default function StudioPage() {
-  const router = useRouter();
   const pipeline = useAudioRouter();
   // useAudioRouter / useGeminiLive는 매 렌더 새 객체를 반환하므로 deps에는 안정적인 useCallback 멤버만 사용
   // (pipeline.isMicActive / isSysActive는 getter — 호출 시점에 직접 읽음)
@@ -76,6 +80,8 @@ export default function StudioPage() {
   const [userId, setUserId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [showApiModal, setShowApiModal] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginModalError, setLoginModalError] = useState<string | null>(null);
   const [virtualCableReady, setVirtualCableReady] = useVirtualCableCheck(); // null = 검사 전
   // Electron 여부 — 마운트 후 감지 (SSR hydration mismatch 방지)
   const [isElectron, setIsElectron] = useState<boolean | null>(null);
@@ -166,22 +172,25 @@ export default function StudioPage() {
   const { liveCustomTTS, liveCustomTTSCallbackRef } = customTTS;
 
   const openApiKeyModal = useCallback(() => {
-    setShowApiModal(true);
-
-    if (userId) return;
+    if (userId) {
+      setShowApiModal(true);
+      return;
+    }
 
     void getCurrentUser()
       .then((user) => {
         if (user) {
           setUserId(user.id);
+          setShowApiModal(true);
           return;
         }
-        router.replace('/login');
+        setShowLoginModal(true);
       })
       .catch(() => {
-        setLiveToast('로그인 상태를 확인할 수 없습니다. 다시 로그인한 뒤 API 키를 설정해 주세요.');
+        setShowLoginModal(true);
+        setLiveToast('로그인 상태를 확인할 수 없습니다. 먼저 로그인해 주세요.');
       });
-  }, [router, userId]);
+  }, [userId]);
 
   // ── 자막 추가/갱신 (Rx / Tx / Browser Tab / Target App 공용) ──────────
   const upsertTranscript = useCallback(
@@ -338,58 +347,132 @@ export default function StudioPage() {
     }
   }, [liveSubtitles]);
 
-  // ── 인증 체크 + API 키 로드 ─────────────────
+  // ── 인증 체크 + 딥링크 핸드오프 + API 키/설정 로드 ─────────────────
+  const hydrateAuthenticatedUser = useCallback(async (uid: string) => {
+    // 유저별 설정(전문 분야 프리셋 · 고유명사 단어장) 로드
+    const savedSettings = loadUserSettings(uid);
+    if (savedSettings.domainPreset) setDomainPreset(savedSettings.domainPreset);
+    if (savedSettings.customGlossary) {
+      setCustomGlossary(sanitizeGlossaryEntries(savedSettings.customGlossary));
+    }
+
+    const walletRes = await fetchOrInitWallet();
+    const managedAvailable = walletRes.status === 'ready' && walletRes.wallet.managedEnabled;
+
+    // 1순위: 세션 캐시 (동일 세션 내 빠른 접근 — 로그아웃 시 clearCachedApiKey로 제거됨)
+    const cached = getCachedApiKey();
+    if (cached) { setApiKey(cached); return; }
+
+    // 2순위: localStorage 영구 저장 (앱 재시작 후에도 자동 복원)
+    const local = loadKeyLocally();
+    if (local && local.userId === uid) {
+      try {
+        const decrypted = await decryptApiKey(local.encrypted, local.userId);
+        setApiKey(decrypted);
+        cacheApiKeyInSession(decrypted);
+        return;
+      } catch { /* 손상된 경우 무시하고 Supabase 시도 */ }
+    }
+
+    // 3순위: Supabase에서 복호화
+    const encrypted = await loadEncryptedKey(uid);
+    if (encrypted) {
+      try {
+        const decrypted = await decryptApiKey(encrypted, uid);
+        setApiKey(decrypted);
+        cacheApiKeyInSession(decrypted);
+        saveKeyLocally(encrypted, uid); // 다음 재시작을 위해 로컬 저장
+      } catch {
+        if (!managedAvailable) setShowApiModal(true);
+      }
+    } else if (!managedAvailable) {
+      setShowApiModal(true); // Managed 미구성 환경 최초 로그인 → BYOK API 키 입력 요청
+    }
+  }, []);
+
   useEffect(() => {
+    let active = true;
+    const supabase = getSupabaseClient();
+
+    const handleDeepLinkAuth = async (url: string, notifyToast = false) => {
+      if (!url.startsWith('talksync://auth/')) return;
+      const res = await processElectronAuthDeepLink(url);
+      if (!active) return;
+
+      if (res.signedIn) {
+        setShowLoginModal(false);
+        setLoginModalError(null);
+        const signedUser = await getCurrentUser();
+        if (active && signedUser) {
+          setUserId(signedUser.id);
+          await hydrateAuthenticatedUser(signedUser.id);
+          if (notifyToast) {
+            setLiveToast('✓ 로그인되었습니다!');
+          }
+        }
+        return;
+      }
+
+      if (res.fallbackProvider) {
+        setShowLoginModal(true);
+        setLoginModalError('보안 확인을 위해 아래 버튼을 눌러 다시 한 번 로그인해 주세요.');
+        return;
+      }
+
+      if (res.error) {
+        setShowLoginModal(true);
+        setLoginModalError(res.error);
+      }
+    };
+
+    let unsubDeepLink: (() => void) | undefined;
+    if (window.electronAPI?.isElectron && window.electronAPI.onOAuthCallback) {
+      unsubDeepLink = window.electronAPI.onOAuthCallback((url) => {
+        void handleDeepLinkAuth(url, true);
+      });
+    }
+
+    const {
+      data: { subscription: authSub },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'SIGNED_IN' && session?.user) {
+        setUserId(session.user.id);
+        setShowLoginModal(false);
+        setLoginModalError(null);
+        void hydrateAuthenticatedUser(session.user.id);
+      } else if (event === 'SIGNED_OUT') {
+        setUserId('');
+      }
+    });
+
     async function init() {
+      if (window.electronAPI?.isElectron) {
+        const pending = await consumePendingElectronDeepLinkOnce();
+        if (pending && pending.startsWith('talksync://auth/')) {
+          await handleDeepLinkAuth(pending, false);
+        }
+      }
+
       const user = await getCurrentUser();
+      if (!active) return;
       if (!user) {
-        router.replace('/login');
+        setShowLoginModal(true);
         return;
       }
       setUserId(user.id);
-
-      // 유저별 설정(전문 분야 프리셋 · 고유명사 단어장) 로드
-      const savedSettings = loadUserSettings(user.id);
-      if (savedSettings.domainPreset) setDomainPreset(savedSettings.domainPreset);
-      if (savedSettings.customGlossary) {
-        setCustomGlossary(sanitizeGlossaryEntries(savedSettings.customGlossary));
-      }
-
-      const walletRes = await fetchOrInitWallet();
-      const managedAvailable = walletRes.status === 'ready' && walletRes.wallet.managedEnabled;
-
-      // 1순위: 세션 캐시 (동일 세션 내 빠른 접근 — 로그아웃 시 clearCachedApiKey로 제거됨)
-      const cached = getCachedApiKey();
-      if (cached) { setApiKey(cached); return; }
-
-      // 2순위: localStorage 영구 저장 (앱 재시작 후에도 자동 복원)
-      const local = loadKeyLocally();
-      if (local && local.userId === user.id) {
-        try {
-          const decrypted = await decryptApiKey(local.encrypted, local.userId);
-          setApiKey(decrypted);
-          cacheApiKeyInSession(decrypted);
-          return;
-        } catch { /* 손상된 경우 무시하고 Supabase 시도 */ }
-      }
-
-      // 3순위: Supabase에서 복호화
-      const encrypted = await loadEncryptedKey(user.id);
-      if (encrypted) {
-        try {
-          const decrypted = await decryptApiKey(encrypted, user.id);
-          setApiKey(decrypted);
-          cacheApiKeyInSession(decrypted);
-          saveKeyLocally(encrypted, user.id); // 다음 재시작을 위해 로컬 저장
-        } catch {
-          if (!managedAvailable) setShowApiModal(true);
-        }
-      } else if (!managedAvailable) {
-        setShowApiModal(true); // Managed 미구성 환경 최초 로그인 → BYOK API 키 입력 요청
-      }
+      setShowLoginModal(false);
+      await hydrateAuthenticatedUser(user.id);
     }
-    init();
-  }, [router]);
+
+    void init();
+
+    return () => {
+      active = false;
+      unsubDeepLink?.();
+      authSub.unsubscribe();
+    };
+  }, [hydrateAuthenticatedUser]);
 
   // ── 자동 오디오 설정 결과 → device state 반영 ──────────
   // ready(TalkSync 전용)뿐 아니라 manual-review(VB-Cable 등)·no-cable에서도
@@ -422,9 +505,11 @@ export default function StudioPage() {
     // (localStorage 암호화 사본은 userId 검증 후에만 복호화되므로 유지)
     clearCachedApiKey();
     setApiKey('');
+    setUserId('');
+    setShowSettingsModal(false);
     const supabase = getSupabaseClient();
     await supabase.auth.signOut();
-    router.replace('/login');
+    setShowLoginModal(true);
   }
 
   // ── Gemini Live Translate: TTS 출력 모드 전환 ─────────────────────────
@@ -583,6 +668,10 @@ export default function StudioPage() {
     }
 
     if (!apiKey) {
+      if (!userId) {
+        setShowLoginModal(true);
+        return null;
+      }
       openApiKeyModal();
       return null;
     }
@@ -913,7 +1002,7 @@ export default function StudioPage() {
 
   const isManagedMode = managed.authMode === 'managed' && managed.isManagedReady;
   const authReady = isManagedMode ? managed.canStartManaged : Boolean(apiKey);
-  const authMissingLabel = isManagedMode ? '시간 충전 필요' : 'API 키 필요';
+  const authMissingLabel = !userId && !apiKey ? '로그인 필요' : isManagedMode ? '시간 충전 필요' : 'API 키 필요';
   const showSubtitleFeed = anySessionActive || liveSubtitles.length > 0;
   const feedPhase: LivePhase = liveActive
     ? livePhase
@@ -1032,6 +1121,17 @@ export default function StudioPage() {
           <span className="shrink-0 w-5 h-5 rounded-full bg-red-500 flex items-center justify-center text-[10px] font-bold">!</span>
           <span className="leading-relaxed">{liveToast}</span>
         </div>
+      )}
+
+      {/* 인앱 로그인 모달 (미로그인 실행 또는 로그아웃 시 표시) */}
+      {showLoginModal && (
+        <StudioLoginModal
+          initialError={loginModalError}
+          onClose={() => {
+            setShowLoginModal(false);
+            setLoginModalError(null);
+          }}
+        />
       )}
 
       {/* API 키 모달 */}
@@ -1190,6 +1290,7 @@ export default function StudioPage() {
           domainPreset={domainPreset}
           glossaryCount={customGlossary.length}
           apiKey={apiKey}
+          isAuthenticated={Boolean(userId)}
           authMode={managed.authMode}
           isManagedReady={managed.isManagedReady}
           balanceSeconds={managed.displayBalanceSeconds}
@@ -1204,6 +1305,7 @@ export default function StudioPage() {
           onToggleTranscriptOverlay={() => void window.electronAPI?.toggleTranscriptOverlay?.()}
           onUnlockOverlay={() => void window.electronAPI?.setOverlayClickThrough(false)}
           onOpenBilling={managed.openBillingPage}
+          onOpenLogin={() => setShowLoginModal(true)}
           onOpenApiKey={openApiKeyModal}
           onOpenSettings={() => {
             setSettingsTab('general');
@@ -1277,12 +1379,23 @@ export default function StudioPage() {
             <span>
               🌐 <strong>웹 스튜디오</strong> (브라우저 탭·마이크 통역 지원) · PC용 WeChat·Teams 무드라이버 분리 캡처와 투명 자막 오버레이는 데스크톱 앱에서 제공됩니다.
             </span>
-            <a
-              href={WINDOWS_INSTALLER_URL}
-              className="shrink-0 font-semibold text-indigo-700 hover:underline"
-            >
-              Windows 앱 다운로드 ↗
-            </a>
+            <div className="flex items-center gap-2 shrink-0">
+              {userId && (
+                <button
+                  type="button"
+                  onClick={() => void launchDesktopAppWithHandoff({ onNotice: setLiveToast })}
+                  className="font-semibold px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition"
+                >
+                  데스크톱 앱으로 열기 (로그인 유지)
+                </button>
+              )}
+              <a
+                href={WINDOWS_INSTALLER_URL}
+                className="font-semibold text-indigo-700 hover:underline px-1.5 py-1"
+              >
+                Windows 앱 다운로드 ↗
+              </a>
+            </div>
           </div>
         )}
 

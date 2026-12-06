@@ -2,7 +2,7 @@ export const GITHUB_LATEST_RELEASE_API =
   'https://api.github.com/repos/cakemans81-source/talksync/releases/latest';
 
 export const DEFAULT_WINDOWS_INSTALLER_URL =
-  'https://github.com/cakemans81-source/talksync/releases/download/v0.2.4/TalkSync-Setup-v0.2.4.exe';
+  'https://github.com/cakemans81-source/talksync/releases/download/v0.2.5/TalkSync-Setup-v0.2.5.exe';
 
 export type AppUpdateCheckResult = {
   hasUpdate: boolean;

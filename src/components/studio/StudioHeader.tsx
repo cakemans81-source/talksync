@@ -17,6 +17,7 @@ export function StudioHeader({
   domainPreset = 'general',
   glossaryCount = 0,
   apiKey,
+  isAuthenticated = true,
   authMode = 'byok',
   isManagedReady = false,
   balanceSeconds = 0,
@@ -31,6 +32,7 @@ export function StudioHeader({
   onToggleTranscriptOverlay,
   onUnlockOverlay,
   onOpenBilling,
+  onOpenLogin,
   onOpenApiKey,
   onOpenSettings,
 }: {
@@ -41,6 +43,7 @@ export function StudioHeader({
   domainPreset?: DomainPresetId;
   glossaryCount?: number;
   apiKey: string;
+  isAuthenticated?: boolean;
   authMode?: 'managed' | 'byok';
   isManagedReady?: boolean;
   balanceSeconds?: number;
@@ -59,6 +62,7 @@ export function StudioHeader({
   onUnlockOverlay?: () => void;
   onOpenBilling?: () => void;
   onToggleAuthMode?: () => void;
+  onOpenLogin?: () => void;
   onOpenApiKey: () => void;
   onOpenSettings?: () => void;
   onLogout?: () => void;
@@ -155,7 +159,15 @@ export function StudioHeader({
 
       {/* 우측: 잔여시간/키 + 자막창 + 설정 */}
       <div className="flex items-center gap-2">
-        {isManagedReady && authMode === 'managed' ? (
+        {!isAuthenticated && !apiKey && onOpenLogin ? (
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            className="flex items-center gap-1.5 text-xs px-3.5 py-1.5 rounded-xl border border-indigo-200 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition shadow-xs"
+          >
+            <span>👤 로그인 · 무료 시작</span>
+          </button>
+        ) : isManagedReady && authMode === 'managed' ? (
           <button
             type="button"
             onClick={onOpenBilling}

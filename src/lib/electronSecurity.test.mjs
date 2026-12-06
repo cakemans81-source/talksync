@@ -76,6 +76,7 @@ try {
 
   // 3. Deep link guards
   assert('accepts talksync://auth/callback', isValidTalkSyncDeepLink('talksync://auth/callback?code=abc') === true);
+  assert('accepts talksync://auth/handoff', isValidTalkSyncDeepLink('talksync://auth/handoff?ticket=abc123') === true);
   assert('accepts talksync://billing/complete', isValidTalkSyncDeepLink('talksync://billing/complete') === true);
   assert('rejects talksync://exec/cmd', isValidTalkSyncDeepLink('talksync://exec/cmd') === false);
   assert('rejects https deep link check', isValidTalkSyncDeepLink('https://talksync-nu.vercel.app/auth/callback') === false);

@@ -15,6 +15,7 @@ import {
   type WalletSnapshot,
 } from '@/lib/walletClient';
 import { extractUserAuthProfile, type UserAuthProfile } from '@/lib/authSafeguards';
+import { consumePendingElectronDeepLinkOnce } from '@/lib/desktopAuthHandoff';
 import { getSupabaseClient } from '@/lib/supabase';
 
 export type AuthMode = 'managed' | 'byok';
@@ -167,22 +168,24 @@ export function useManagedLiveSession({
     };
   }, [refreshWallet]);
 
-  // Electron 결제 완료 딥링크 수신 (talksync://billing/complete) — warm + cold start 모두 처리
+  // Electron 결제 완료 / 빌링 복귀 딥링크 수신 — warm + cold start 모두 처리
   useEffect(() => {
     const api = window.electronAPI;
     if (!api?.isElectron) return;
 
-    if (api.consumePendingDeepLink) {
-      void api.consumePendingDeepLink().then((pending) => {
-        if (pending && pending.startsWith('talksync://billing/complete')) {
-          void refreshWallet({ notifyOnIncrease: true });
-        }
-      });
-    }
+    const isBillingReturnUrl = (rawUrl: string) =>
+      rawUrl.startsWith('talksync://billing/complete') ||
+      (rawUrl.startsWith('talksync://auth/handoff') && rawUrl.includes('from=billing'));
+
+    void consumePendingElectronDeepLinkOnce().then((pending) => {
+      if (pending && isBillingReturnUrl(pending)) {
+        void refreshWallet({ notifyOnIncrease: true });
+      }
+    });
 
     if (!api.onOAuthCallback) return;
     const unsub = api.onOAuthCallback((url) => {
-      if (url.startsWith('talksync://billing/complete')) {
+      if (isBillingReturnUrl(url)) {
         void refreshWallet({ notifyOnIncrease: true });
       }
     });

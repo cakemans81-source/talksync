@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { formatOAuthCallbackError } from '@/lib/authSafeguards';
+import {
+  consumePendingElectronDeepLinkOnce,
+  processElectronAuthDeepLink,
+} from '@/lib/desktopAuthHandoff';
 import { getSupabaseClient } from '@/lib/supabase';
 
 export default function LoginPage() {
@@ -11,82 +14,29 @@ export default function LoginPage() {
   const [loadingProvider, setLoadingProvider] = useState<'kakao' | 'google' | null>(null);
   const [error, setError] = useState('');
   const cleanupRef = useRef<(() => void) | null>(null);
+  const triggerOAuthRef = useRef<((provider: 'kakao' | 'google') => Promise<void>) | null>(null);
 
   const processElectronAuthCallback = useCallback(async (callbackUrl: string): Promise<boolean> => {
     if (!callbackUrl.startsWith('talksync://auth/')) return false;
     cleanupRef.current?.();
     cleanupRef.current = null;
-    try {
-      const supabase = getSupabaseClient();
-      const url = new URL(callbackUrl);
-      const code = url.searchParams.get('code');
-      const hash = new URLSearchParams(url.hash.replace('#', ''));
-      const accessToken = hash.get('access_token');
-      const refreshToken = hash.get('refresh_token');
-
-      const oauthErrMsg = formatOAuthCallbackError(
-        url.searchParams.get('error_code') || url.searchParams.get('error') || hash.get('error_code') || hash.get('error'),
-        url.searchParams.get('error_description') || hash.get('error_description')
-      );
-      if (oauthErrMsg) {
-        setError(oauthErrMsg);
-        setLoadingProvider(null);
-        return false;
-      }
-
-      if (code) {
-        const { error: exchangeErr } = await supabase.auth.exchangeCodeForSession(code);
-        if (exchangeErr) {
-          setError(formatOAuthCallbackError(exchangeErr.code, exchangeErr.message) || '로그인 콜백 처리에 실패했습니다.');
-          setLoadingProvider(null);
-          return false;
-        }
-      } else if (accessToken && refreshToken) {
-        const { error: sessionErr } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (sessionErr) {
-          setError(formatOAuthCallbackError(sessionErr.code, sessionErr.message) || '로그인 세션 설정에 실패했습니다.');
-          setLoadingProvider(null);
-          return false;
-        }
-      }
+    const res = await processElectronAuthDeepLink(callbackUrl);
+    if (res.signedIn) {
       router.replace('/studio');
       return true;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '로그인 콜백 처리에 실패했습니다.');
-      setLoadingProvider(null);
+    }
+    if (res.fallbackProvider) {
+      await triggerOAuthRef.current?.(res.fallbackProvider);
       return false;
     }
+    if (res.error) {
+      setError(res.error);
+    }
+    setLoadingProvider(null);
+    return false;
   }, [router]);
 
-  useEffect(() => {
-    const queryTimer = window.setTimeout(() => {
-      const authError = new URLSearchParams(window.location.search).get('auth_error');
-      if (authError?.trim()) {
-        setError(authError.trim());
-      }
-    }, 0);
-
-    const api = window.electronAPI;
-    if (api?.isElectron && api.consumePendingDeepLink) {
-      void api.consumePendingDeepLink().then((pending) => {
-        if (pending && pending.startsWith('talksync://auth/')) {
-          setLoadingProvider('kakao');
-          void processElectronAuthCallback(pending);
-        }
-      });
-    }
-
-    return () => {
-      window.clearTimeout(queryTimer);
-      cleanupRef.current?.();
-      cleanupRef.current = null;
-    };
-  }, [processElectronAuthCallback]);
-
-  async function handleOAuthLogin(provider: 'kakao' | 'google') {
+  const handleOAuthLogin = useCallback(async (provider: 'kakao' | 'google') => {
     setLoadingProvider(provider);
     setError('');
     cleanupRef.current?.();
@@ -134,7 +84,36 @@ export default function LoginPage() {
       setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
       setLoadingProvider(null);
     }
-  }
+  }, [processElectronAuthCallback]);
+
+  useEffect(() => {
+    triggerOAuthRef.current = handleOAuthLogin;
+  }, [handleOAuthLogin]);
+
+  useEffect(() => {
+    const queryTimer = window.setTimeout(() => {
+      const authError = new URLSearchParams(window.location.search).get('auth_error');
+      if (authError?.trim()) {
+        setError(authError.trim());
+      }
+    }, 0);
+
+    const api = window.electronAPI;
+    if (api?.isElectron) {
+      void consumePendingElectronDeepLinkOnce().then((pending) => {
+        if (pending && pending.startsWith('talksync://auth/')) {
+          setLoadingProvider('google');
+          void processElectronAuthCallback(pending);
+        }
+      });
+    }
+
+    return () => {
+      window.clearTimeout(queryTimer);
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+    };
+  }, [processElectronAuthCallback]);
 
   const isBusy = loadingProvider !== null;
 

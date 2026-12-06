@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { formatRemainingTime } from '@/lib/billing';
+import { launchDesktopAppWithHandoff } from '@/lib/desktopAuthHandoff';
 import { confirmTossPayment } from '@/lib/walletClient';
 
 type ConfirmState =
@@ -102,12 +103,20 @@ export default function BillingSuccessPage() {
             </div>
             <div className="flex flex-col gap-2.5 pt-2">
               {state.fromDesktop && (
-                <a
-                  href={`talksync://billing/complete?credited=${state.creditedSeconds}`}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void launchDesktopAppWithHandoff({
+                      extraParams: {
+                        from: 'billing',
+                        credited: String(state.creditedSeconds),
+                      },
+                    })
+                  }
                   className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition"
                 >
                   TalkSync 데스크톱 앱으로 돌아가기
-                </a>
+                </button>
               )}
               <Link
                 href="/studio"
