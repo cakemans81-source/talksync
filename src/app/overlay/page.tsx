@@ -1,21 +1,28 @@
 'use client';
 
 import { useEffect, useState, type CSSProperties } from 'react';
+import { extractRollingSubtitleTail } from '@/lib/overlaySubtitleFormat';
 import type { OverlaySubtitlePayload, OverlayWindowState } from '@/types/electron';
 
-type FontScale = 'sm' | 'md' | 'lg';
-type OpacityPreset = '60' | '80' | '95';
+type FontScale = 'sm' | 'md' | 'lg' | 'xl';
+type OpacityPreset = '55' | '75' | '90';
 
-const FONT_CLASS: Record<FontScale, { source: string; translated: string }> = {
-  sm: { source: 'text-[11px]', translated: 'text-sm' },
-  md: { source: 'text-xs', translated: 'text-base' },
-  lg: { source: 'text-sm', translated: 'text-lg' },
+const FONT_CLASS: Record<FontScale, { label: string; sizeClass: string; maxChars: number }> = {
+  sm: { label: 'S', sizeClass: 'text-[18px]', maxChars: 175 },
+  md: { label: 'M', sizeClass: 'text-[22px]', maxChars: 160 },
+  lg: { label: 'L', sizeClass: 'text-[27px]', maxChars: 140 },
+  xl: { label: 'XL', sizeClass: 'text-[32px]', maxChars: 115 },
 };
 
 const BG_CLASS: Record<OpacityPreset, string> = {
-  '60': 'bg-zinc-950/60',
-  '80': 'bg-zinc-950/80',
-  '95': 'bg-zinc-950/95',
+  '55': 'bg-zinc-950/55',
+  '75': 'bg-zinc-950/75',
+  '90': 'bg-zinc-950/90',
+};
+
+const SUBTITLE_FONT_STYLE: CSSProperties = {
+  fontFamily:
+    "'Pretendard Variable', 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Noto Sans Thai', 'Segoe UI', sans-serif",
 };
 
 function dragRegionStyle(draggable: boolean): CSSProperties {
@@ -31,9 +38,10 @@ export default function OverlayPage() {
   const [winState, setWinState] = useState<OverlayWindowState>({
     open: true,
     clickThrough: false,
+    transcriptOpen: false,
   });
   const [fontScale, setFontScale] = useState<FontScale>('md');
-  const [opacity, setOpacity] = useState<OpacityPreset>('80');
+  const [opacity, setOpacity] = useState<OpacityPreset>('75');
 
   useEffect(() => {
     document.documentElement.classList.add('overlay-transparent');
@@ -58,15 +66,22 @@ export default function OverlayPage() {
     };
   }, []);
 
-  const visibleSubtitles = payload.subtitles.slice(-2);
-  const fonts = FONT_CLASS[fontScale];
+  const latestItem = payload.subtitles[payload.subtitles.length - 1] ?? null;
+  const fontMeta = FONT_CLASS[fontScale];
+  const displayText = latestItem
+    ? extractRollingSubtitleTail(latestItem.text || latestItem.sourceText || '', fontMeta.maxChars)
+    : '';
+  const isFinal = latestItem ? latestItem.isFinal !== false : true;
+  const isTx = latestItem?.speaker === 'tx';
 
   const cycleFontScale = () => {
-    setFontScale((prev) => (prev === 'sm' ? 'md' : prev === 'md' ? 'lg' : 'sm'));
+    setFontScale((prev) =>
+      prev === 'sm' ? 'md' : prev === 'md' ? 'lg' : prev === 'lg' ? 'xl' : 'sm'
+    );
   };
 
   const cycleOpacity = () => {
-    setOpacity((prev) => (prev === '60' ? '80' : prev === '80' ? '95' : '60'));
+    setOpacity((prev) => (prev === '55' ? '75' : prev === '75' ? '90' : '55'));
   };
 
   const handleToggleClickThrough = () => {
@@ -77,14 +92,18 @@ export default function OverlayPage() {
     void api.setOverlayClickThrough(next);
   };
 
+  const handleToggleTranscript = () => {
+    void window.electronAPI?.toggleTranscriptOverlay?.();
+  };
+
   return (
     <>
       <style>{'html, body { background: transparent !important; overflow: hidden; }'}</style>
       <div className="h-screen w-screen p-2 flex flex-col justify-end select-none">
         <div
-          className={`w-full rounded-2xl border border-white/15 ${BG_CLASS[opacity]} backdrop-blur-md text-white shadow-2xl px-4 py-2.5 flex flex-col gap-2`}
+          className={`w-full rounded-2xl border border-white/15 ${BG_CLASS[opacity]} backdrop-blur-md text-white shadow-2xl px-5 pt-2 pb-3 flex flex-col gap-1.5`}
         >
-          {/* 상단 컨트롤 바 */}
+          {/* 상단 슬림 컨트롤 바 */}
           <div
             className="flex items-center justify-between gap-2 text-[11px] text-zinc-300"
             style={dragRegionStyle(!winState.clickThrough)}
@@ -95,15 +114,26 @@ export default function OverlayPage() {
                   payload.active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
                 }`}
               />
-              <span className="font-semibold text-white/90 truncate">TalkSync 오버레이</span>
+              <span className="font-medium text-white/85 truncate">TalkSync 자막</span>
               {payload.targetLabel && (
                 <span className="px-1.5 py-0.5 rounded-md bg-white/10 text-[10px] text-zinc-200 shrink-0">
                   {payload.targetLabel}
                 </span>
               )}
+              {latestItem && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${
+                    isTx
+                      ? 'bg-indigo-500/35 text-indigo-200'
+                      : 'bg-emerald-500/30 text-emerald-200'
+                  }`}
+                >
+                  {isTx ? '송출' : '수신'}
+                </span>
+              )}
               {winState.clickThrough && (
                 <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-200 text-[10px] shrink-0">
-                  클릭 투과 잠금 (Ctrl+Shift+L)
+                  투과 잠금 (Ctrl+Shift+L)
                 </span>
               )}
             </div>
@@ -116,11 +146,23 @@ export default function OverlayPage() {
             >
               <button
                 type="button"
+                onClick={handleToggleTranscript}
+                title="우측 원문·번역 기록 창 열기/숨기기"
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-medium transition-colors ${
+                  winState.transcriptOpen
+                    ? 'bg-indigo-500/80 hover:bg-indigo-500 text-white'
+                    : 'bg-white/10 hover:bg-white/20 text-zinc-100'
+                }`}
+              >
+                📄 {winState.transcriptOpen ? '원문창 숨기기' : '원문창 보기'}
+              </button>
+              <button
+                type="button"
                 onClick={cycleFontScale}
-                title="글자 크기 변경"
+                title="자막 글자 크기 변경 (S / M / L / XL)"
                 className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-zinc-100 transition-colors"
               >
-                {fontScale.toUpperCase()}
+                {fontMeta.label}
               </button>
               <button
                 type="button"
@@ -140,12 +182,12 @@ export default function OverlayPage() {
                     : 'bg-white/10 hover:bg-white/20 text-zinc-100'
                 }`}
               >
-                {winState.clickThrough ? '🔓 투과 해제' : '🔒 클릭 투과'}
+                {winState.clickThrough ? '🔓 해제' : '🔒 투과'}
               </button>
               <button
                 type="button"
                 onClick={() => void window.electronAPI?.toggleOverlay()}
-                title="오버레이 닫기 (Ctrl+Shift+O)"
+                title="자막창 닫기 (Ctrl+Shift+O)"
                 className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-red-500/70 text-[10px] text-zinc-100 transition-colors"
               >
                 ✕
@@ -153,46 +195,27 @@ export default function OverlayPage() {
             </div>
           </div>
 
-          {/* 자막 본문 */}
-          <div className="space-y-1.5 min-h-[56px] flex flex-col justify-center">
-            {visibleSubtitles.length === 0 ? (
-              <p className="text-xs text-zinc-400 text-center py-2">
+          {/* 방송형 2~3줄 자막 본문 (최신 2~3줄만 깔끔하게 하단 정렬) */}
+          <div className="w-full min-h-[68px] flex flex-col justify-end px-2 py-0.5">
+            {!latestItem ? (
+              <p className="text-sm text-zinc-400 text-center py-2">
                 {payload.active
-                  ? '말소리가 감지되면 실시간 자막이 여기에 표시됩니다...'
+                  ? '말소리가 감지되면 2~3줄 자막이 여기에 깔끔하게 표시됩니다...'
                   : '통역을 시작하면 실시간 자막이 여기에 표시됩니다.'}
               </p>
             ) : (
-              visibleSubtitles.map((item) => {
-                const isFinal = item.isFinal !== false;
-                const isTx = item.speaker === 'tx';
-                return (
-                  <div key={item.id} className="leading-snug">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${
-                          isTx
-                            ? 'bg-indigo-500/40 text-indigo-200'
-                            : 'bg-emerald-500/30 text-emerald-200'
-                        }`}
-                      >
-                        {isTx ? '송출' : '수신'}
-                      </span>
-                      {item.sourceText && (
-                        <p className={`${fonts.source} text-zinc-300/90 truncate`}>
-                          {item.sourceText}
-                        </p>
-                      )}
-                    </div>
-                    <p
-                      className={`${fonts.translated} font-semibold ${
-                        isFinal ? 'text-white' : 'text-emerald-300'
-                      }`}
-                    >
-                      {item.text || '번역 중...'}
-                    </p>
-                  </div>
-                );
-              })
+              <div
+                className="w-full overflow-hidden flex flex-col justify-end"
+                style={{ maxHeight: '4.44em', ...SUBTITLE_FONT_STYLE }}
+              >
+                <p
+                  className={`${fontMeta.sizeClass} font-semibold text-center leading-[1.48] tracking-[-0.01em] break-words [text-shadow:0_2px_10px_rgba(0,0,0,0.92),0_1px_3px_rgba(0,0,0,0.95)] ${
+                    isFinal ? 'text-white' : 'text-zinc-100'
+                  }`}
+                >
+                  {displayText || '번역 중...'}
+                </p>
+              </div>
             )}
           </div>
         </div>

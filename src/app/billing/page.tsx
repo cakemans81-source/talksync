@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { loadTossPayments } from '@tosspayments/tosspayments-sdk';
 import { BusinessFooter } from '@/components/common/BusinessFooter';
@@ -46,7 +46,30 @@ export default function BillingPage() {
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [history, setHistory] = useState<BillingHistoryResult>({ payments: [], ledger: [] });
+  const lastFocusRefreshRef = useRef(0);
+
+  const reloadWalletAndHistory = useCallback(async (withSpinner = false) => {
+    if (withSpinner) setRefreshing(true);
+    try {
+      const [res, historyRes] = await Promise.all([
+        fetchOrInitWallet(),
+        fetchMyBillingHistory(10),
+      ]);
+      setHistory(historyRes);
+      if (res.status === 'ready') {
+        setWallet(res.wallet);
+        setWalletUnconfigured(false);
+      } else if (res.status === 'unconfigured') {
+        setWalletUnconfigured(true);
+      } else if (res.status === 'error') {
+        setError(res.reason);
+      }
+    } finally {
+      if (withSpinner) setRefreshing(false);
+    }
+  }, []);
 
   const tossClientKey = (
     wallet?.tossClientKey?.trim() ||
@@ -79,6 +102,7 @@ export default function BillingPage() {
         setHistory(historyRes);
         if (res.status === 'ready') {
           setWallet(res.wallet);
+          setWalletUnconfigured(false);
         } else if (res.status === 'unconfigured') {
           setWalletUnconfigured(true);
         } else if (res.status === 'error') {
@@ -93,6 +117,24 @@ export default function BillingPage() {
 
     void load();
   }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 3000) return;
+      lastFocusRefreshRef.current = now;
+      void reloadWalletAndHistory(false);
+    };
+
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
+    return () => {
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
+    };
+  }, [userId, reloadWalletAndHistory]);
 
   async function handleOAuthFromBilling(provider: 'kakao' | 'google') {
     if (typeof window !== 'undefined' && !window.location.protocol.startsWith('http') && window.electronAPI?.openExternal) {
@@ -260,12 +302,23 @@ export default function BillingPage() {
                 <p className="text-xs text-zinc-500">
                   충전 계정: <span className="font-medium text-zinc-800">{userEmail ?? userId}</span>
                 </p>
-                <p className="text-sm font-medium text-zinc-600 mt-1">
-                  현재 보유 잔여 시간:{' '}
-                  <strong className="text-xl font-bold text-indigo-600 ml-1">
-                    {wallet ? formatRemainingTime(wallet.balanceSeconds) : '0분'}
-                  </strong>
-                </p>
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <p className="text-sm font-medium text-zinc-600">
+                    현재 보유 잔여 시간:{' '}
+                    <strong className="text-xl font-bold text-indigo-600 ml-1">
+                      {wallet ? formatRemainingTime(wallet.balanceSeconds) : '0분'}
+                    </strong>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void reloadWalletAndHistory(true)}
+                    disabled={refreshing}
+                    title="잔여 시간 및 내역 새로고침"
+                    className="px-2 py-1 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-[11px] font-medium text-zinc-600 transition disabled:opacity-50"
+                  >
+                    {refreshing ? '동기화 중...' : '↻ 새로고침'}
+                  </button>
+                </div>
               </div>
               <div className="text-xs text-zinc-500 bg-zinc-50 border border-zinc-200 px-3.5 py-2 rounded-xl">
                 유효기간: 결제일로부터 1년 · 기존 잔여 시간과 합산

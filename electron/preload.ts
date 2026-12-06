@@ -13,6 +13,8 @@ type OverlaySubtitleItem = {
   id: string;
   text: string;
   sourceText?: string;
+  speaker?: 'rx' | 'tx';
+  speakerLabel?: string;
   isFinal?: boolean;
   timestamp: number;
 };
@@ -58,13 +60,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // 항상 위 투명 자막 오버레이 창
-  toggleOverlay: (): Promise<{ open: boolean; clickThrough: boolean }> =>
+  toggleOverlay: (): Promise<{ open: boolean; clickThrough: boolean; transcriptOpen?: boolean }> =>
     ipcRenderer.invoke('overlay:toggle'),
 
-  getOverlayState: (): Promise<{ open: boolean; clickThrough: boolean }> =>
+  toggleTranscriptOverlay: (): Promise<{ open: boolean; clickThrough: boolean; transcriptOpen?: boolean }> =>
+    ipcRenderer.invoke('overlay:toggle-transcript'),
+
+  getOverlayState: (): Promise<{ open: boolean; clickThrough: boolean; transcriptOpen?: boolean }> =>
     ipcRenderer.invoke('overlay:get-state'),
 
-  setOverlayClickThrough: (enabled: boolean): Promise<{ open: boolean; clickThrough: boolean }> =>
+  setOverlayClickThrough: (enabled: boolean): Promise<{ open: boolean; clickThrough: boolean; transcriptOpen?: boolean }> =>
     ipcRenderer.invoke('overlay:set-click-through', enabled),
 
   setOverlayHoverControls: (hovering: boolean): void => {
@@ -81,8 +86,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('overlay:subtitles', handler);
   },
 
-  onOverlayStateChange: (callback: (state: { open: boolean; clickThrough: boolean }) => void): (() => void) => {
-    const handler = (_: IpcRendererEvent, state: { open: boolean; clickThrough: boolean }) => callback(state);
+  onOverlayStateChange: (callback: (state: { open: boolean; clickThrough: boolean; transcriptOpen?: boolean }) => void): (() => void) => {
+    const handler = (_: IpcRendererEvent, state: { open: boolean; clickThrough: boolean; transcriptOpen?: boolean }) => callback(state);
     ipcRenderer.on('overlay:state', handler);
     return () => ipcRenderer.removeListener('overlay:state', handler);
   },

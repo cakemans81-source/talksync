@@ -13,6 +13,7 @@ import {
   settleLiveSessionHold,
   type WalletSnapshot,
 } from '@/lib/walletClient';
+import { getSupabaseClient } from '@/lib/supabase';
 
 export type AuthMode = 'managed' | 'byok';
 export type WalletLoadStatus = 'loading' | 'ready' | 'unconfigured' | 'error';
@@ -60,6 +61,7 @@ export function useManagedLiveSession({
   const renewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const settlingRef = useRef(false);
+  const lastFocusRefreshRef = useRef(0);
 
   useEffect(() => {
     onToastRef.current = onToast;
@@ -106,9 +108,36 @@ export function useManagedLiveSession({
     return null;
   }, []);
 
-  // 초기 지갑 조회
+  // 초기 지갑 조회 + 로그인/세션 변경 및 창 포커스 시 자동 동기화
   useEffect(() => {
     void refreshWallet();
+
+    const supabase = getSupabaseClient();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        void refreshWallet();
+      }
+    });
+
+    const handleFocusSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (activeRef.current) return;
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 3000) return;
+      lastFocusRefreshRef.current = now;
+      void refreshWallet({ notifyOnIncrease: true });
+    };
+
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
+
+    return () => {
+      subscription.unsubscribe();
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
+    };
   }, [refreshWallet]);
 
   // Electron 결제 완료 딥링크 수신 (talksync://billing/complete) — warm + cold start 모두 처리

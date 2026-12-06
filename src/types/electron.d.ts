@@ -22,6 +22,7 @@ export type OverlaySubtitlePayload = {
 export type OverlayWindowState = {
   open: boolean;
   clickThrough: boolean;
+  transcriptOpen?: boolean;
 };
 
 export type AppUpdateCheckResult = {
@@ -47,6 +48,7 @@ interface ElectronAPI {
   onAppAudioChunk: (callback: (chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) => () => void;
   onAppAudioEnded: (callback: (info: { pid: number; reason?: string }) => void) => () => void;
   toggleOverlay: () => Promise<OverlayWindowState>;
+  toggleTranscriptOverlay: () => Promise<OverlayWindowState>;
   getOverlayState: () => Promise<OverlayWindowState>;
   setOverlayClickThrough: (enabled: boolean) => Promise<OverlayWindowState>;
   setOverlayHoverControls: (hovering: boolean) => void;

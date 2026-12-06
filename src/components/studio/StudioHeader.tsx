@@ -24,9 +24,11 @@ export function StudioHeader({
   isElectron = false,
   overlayOpen = false,
   overlayClickThrough = false,
+  overlayTranscriptOpen = false,
   onMicLangChange,
   onSysLangChange,
   onToggleOverlay,
+  onToggleTranscriptOverlay,
   onUnlockOverlay,
   onOpenBilling,
   onOpenApiKey,
@@ -47,11 +49,13 @@ export function StudioHeader({
   isElectron?: boolean;
   overlayOpen?: boolean;
   overlayClickThrough?: boolean;
+  overlayTranscriptOpen?: boolean;
   onMicLangChange: (code: string) => void;
   onSysLangChange: (code: string) => void;
   onDomainPresetChange?: (preset: DomainPresetId) => void;
   onOpenGlossary?: () => void;
   onToggleOverlay?: () => void;
+  onToggleTranscriptOverlay?: () => void;
   onUnlockOverlay?: () => void;
   onOpenBilling?: () => void;
   onToggleAuthMode?: () => void;
@@ -191,6 +195,20 @@ export function StudioHeader({
             >
               🪟 {overlayOpen ? '자막창 ON' : '자막창'}
             </button>
+            {overlayOpen && onToggleTranscriptOverlay && (
+              <button
+                type="button"
+                onClick={onToggleTranscriptOverlay}
+                title="우측 원문·번역 기록 창 열기/숨기기"
+                className={`text-xs px-2.5 py-1.5 rounded-xl border font-medium transition ${
+                  overlayTranscriptOpen
+                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                    : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
+                }`}
+              >
+                📄 {overlayTranscriptOpen ? '원문창 ON' : '원문창'}
+              </button>
+            )}
             {overlayOpen && overlayClickThrough && onUnlockOverlay && (
               <button
                 type="button"

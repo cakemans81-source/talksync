@@ -26,7 +26,7 @@ import {
 
 const PROTOCOL = 'talksync';
 const MAX_WAV_BYTES = 200 * 1024 * 1024;
-const MAX_OVERLAY_ITEMS = 8;
+const MAX_OVERLAY_ITEMS = 30;
 
 // app:// 커스텀 프로토콜 — file:// 대신 사용하여 서브 페이지에서도 에셋 경로가 항상 out/ 루트 기준으로 해석됨
 // (app.whenReady() 호출 전에 등록해야 함)
@@ -62,6 +62,7 @@ if (process.defaultApp && process.argv.length >= 2) {
 type BrowserWindowType = InstanceType<typeof BrowserWindow>;
 let mainWindow: BrowserWindowType | null = null;
 let overlayWindow: BrowserWindowType | null = null;
+let transcriptOverlayWindow: BrowserWindowType | null = null;
 let overlayClickThrough = false;
 let pendingDeepLink: string | null = extractDeepLinkFromArgv(process.argv);
 let cachedUpdateResult: AppUpdateCheckResult | null = null;
@@ -199,9 +200,10 @@ function deliverOrQueueDeepLink(rawUrl: string): void {
   pendingDeepLink = rawUrl;
 }
 
-function getOverlayState(): { open: boolean; clickThrough: boolean } {
+function getOverlayState(): { open: boolean; clickThrough: boolean; transcriptOpen: boolean } {
   const open = Boolean(overlayWindow && !overlayWindow.isDestroyed());
-  return { open, clickThrough: open ? overlayClickThrough : false };
+  const transcriptOpen = Boolean(transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed());
+  return { open, clickThrough: open ? overlayClickThrough : false, transcriptOpen };
 }
 
 function broadcastOverlayState(): void {
@@ -212,13 +214,20 @@ function broadcastOverlayState(): void {
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.webContents.send('overlay:state', state);
   }
+  if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
+    transcriptOverlayWindow.webContents.send('overlay:state', state);
+  }
 }
 
-function setOverlayClickThrough(enabled: boolean): { open: boolean; clickThrough: boolean } {
+function setOverlayClickThrough(enabled: boolean): { open: boolean; clickThrough: boolean; transcriptOpen: boolean } {
   overlayClickThrough = enabled;
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.setIgnoreMouseEvents(enabled, enabled ? { forward: true } : undefined);
     overlayWindow.setFocusable(!enabled);
+  }
+  if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
+    transcriptOverlayWindow.setIgnoreMouseEvents(enabled, enabled ? { forward: true } : undefined);
+    transcriptOverlayWindow.setFocusable(!enabled);
   }
   broadcastOverlayState();
   return getOverlayState();
@@ -238,8 +247,8 @@ function sanitizeOverlayPayload(raw: unknown): OverlaySubtitlePayload {
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
-    const text = typeof rec.text === 'string' ? rec.text.slice(0, 1000) : '';
-    const sourceText = typeof rec.sourceText === 'string' ? rec.sourceText.slice(0, 1000) : undefined;
+    const text = typeof rec.text === 'string' ? rec.text.slice(-3000) : '';
+    const sourceText = typeof rec.sourceText === 'string' ? rec.sourceText.slice(-3000) : undefined;
     const id = typeof rec.id === 'string' ? rec.id.slice(0, 128) : String(cleanSubtitles.length);
     const speaker = rec.speaker === 'tx' ? 'tx' : rec.speaker === 'rx' ? 'rx' : undefined;
     const speakerLabel = typeof rec.speakerLabel === 'string' ? rec.speakerLabel.slice(0, 64) : undefined;
@@ -267,8 +276,8 @@ function createOrShowOverlayWindow(): void {
   }
 
   const workArea = screen.getPrimaryDisplay().workArea;
-  const width = 760;
-  const height = 190;
+  const width = 840;
+  const height = 185;
   const x = Math.round(workArea.x + (workArea.width - width) / 2);
   const y = Math.round(workArea.y + workArea.height - height - 28);
 
@@ -278,8 +287,8 @@ function createOrShowOverlayWindow(): void {
     y,
     width,
     height,
-    minWidth: 420,
-    minHeight: 110,
+    minWidth: 460,
+    minHeight: 125,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -320,18 +329,98 @@ function createOrShowOverlayWindow(): void {
   overlayWindow.on('closed', () => {
     overlayWindow = null;
     overlayClickThrough = false;
+    if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
+      transcriptOverlayWindow.close();
+    }
     broadcastOverlayState();
   });
 
   broadcastOverlayState();
 }
 
-function toggleOverlayWindow(): { open: boolean; clickThrough: boolean } {
+function createOrShowTranscriptOverlayWindow(): void {
+  if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
+    transcriptOverlayWindow.showInactive();
+    return;
+  }
+
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const width = 400;
+  const height = Math.min(540, Math.max(360, workArea.height - 140));
+  const x = Math.round(workArea.x + workArea.width - width - 24);
+  const y = Math.round(workArea.y + Math.max(36, (workArea.height - height) / 2));
+
+  transcriptOverlayWindow = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    minWidth: 320,
+    minHeight: 260,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: true,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      devTools: isDev,
+      spellcheck: false,
+    },
+  });
+
+  attachWindowSecurityGuards(transcriptOverlayWindow);
+  transcriptOverlayWindow.setAlwaysOnTop(true, 'screen-saver');
+  if (typeof transcriptOverlayWindow.setVisibleOnAllWorkspaces === 'function') {
+    transcriptOverlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+
+  if (isDev) {
+    void transcriptOverlayWindow.loadURL('http://localhost:3000/overlay/transcript');
+  } else {
+    void transcriptOverlayWindow.loadURL('app://localhost/overlay/transcript/index.html');
+  }
+
+  transcriptOverlayWindow.webContents.on('did-finish-load', () => {
+    if (!transcriptOverlayWindow || transcriptOverlayWindow.isDestroyed()) return;
+    if (overlayClickThrough) {
+      transcriptOverlayWindow.setIgnoreMouseEvents(true, { forward: true });
+      transcriptOverlayWindow.setFocusable(false);
+    }
+    transcriptOverlayWindow.webContents.send('overlay:subtitles', latestOverlayPayload);
+    broadcastOverlayState();
+  });
+
+  transcriptOverlayWindow.on('closed', () => {
+    transcriptOverlayWindow = null;
+    broadcastOverlayState();
+  });
+
+  broadcastOverlayState();
+}
+
+function toggleOverlayWindow(): { open: boolean; clickThrough: boolean; transcriptOpen: boolean } {
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.close();
-    return { open: false, clickThrough: false };
+    return { open: false, clickThrough: false, transcriptOpen: false };
   }
   createOrShowOverlayWindow();
+  return getOverlayState();
+}
+
+function toggleTranscriptOverlayWindow(): { open: boolean; clickThrough: boolean; transcriptOpen: boolean } {
+  if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
+    transcriptOverlayWindow.close();
+    return getOverlayState();
+  }
+  createOrShowTranscriptOverlayWindow();
   return getOverlayState();
 }
 
@@ -383,6 +472,9 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     appAudioManager.stop();
+    if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
+      transcriptOverlayWindow.close();
+    }
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       overlayWindow.close();
     }
@@ -545,8 +637,13 @@ ipcMain.handle('overlay:toggle', async (event) => {
   return toggleOverlayWindow();
 });
 
+ipcMain.handle('overlay:toggle-transcript', async (event) => {
+  if (!assertTrustedSender(event)) return getOverlayState();
+  return toggleTranscriptOverlayWindow();
+});
+
 ipcMain.handle('overlay:get-state', async (event) => {
-  if (!assertTrustedSender(event)) return { open: false, clickThrough: false };
+  if (!assertTrustedSender(event)) return { open: false, clickThrough: false, transcriptOpen: false };
   return getOverlayState();
 });
 
@@ -557,8 +654,10 @@ ipcMain.handle('overlay:set-click-through', async (event, enabled: boolean) => {
 
 ipcMain.on('overlay:hover-controls', (event, hovering: boolean) => {
   if (!assertTrustedSender(event)) return;
-  if (overlayWindow && !overlayWindow.isDestroyed() && overlayClickThrough) {
-    overlayWindow.setIgnoreMouseEvents(!hovering, { forward: true });
+  if (!overlayClickThrough) return;
+  const senderWin = BrowserWindow.fromWebContents(event.sender);
+  if (senderWin && !senderWin.isDestroyed()) {
+    senderWin.setIgnoreMouseEvents(!hovering, { forward: true });
   }
 });
 
@@ -567,6 +666,9 @@ ipcMain.on('overlay:push-subtitles', (event, payload: OverlaySubtitlePayload) =>
   latestOverlayPayload = sanitizeOverlayPayload(payload);
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.webContents.send('overlay:subtitles', latestOverlayPayload);
+  }
+  if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
+    transcriptOverlayWindow.webContents.send('overlay:subtitles', latestOverlayPayload);
   }
 });
 

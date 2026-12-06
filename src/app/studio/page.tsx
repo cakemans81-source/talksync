@@ -79,9 +79,10 @@ export default function StudioPage() {
   const [virtualCableReady, setVirtualCableReady] = useVirtualCableCheck(); // null = 검사 전
   // Electron 여부 — 마운트 후 감지 (SSR hydration mismatch 방지)
   const [isElectron, setIsElectron] = useState<boolean | null>(null);
-  const [overlayState, setOverlayState] = useState<{ open: boolean; clickThrough: boolean }>({
+  const [overlayState, setOverlayState] = useState<{ open: boolean; clickThrough: boolean; transcriptOpen?: boolean }>({
     open: false,
     clickThrough: false,
+    transcriptOpen: false,
   });
 
   const [micLang, setMicLang] = useState('ko-KR');
@@ -1164,9 +1165,11 @@ export default function StudioPage() {
           isElectron={Boolean(isElectron)}
           overlayOpen={overlayState.open}
           overlayClickThrough={overlayState.clickThrough}
+          overlayTranscriptOpen={Boolean(overlayState.transcriptOpen)}
           onMicLangChange={setMicLang}
           onSysLangChange={setSysLang}
           onToggleOverlay={() => void window.electronAPI?.toggleOverlay()}
+          onToggleTranscriptOverlay={() => void window.electronAPI?.toggleTranscriptOverlay?.()}
           onUnlockOverlay={() => void window.electronAPI?.setOverlayClickThrough(false)}
           onOpenBilling={managed.openBillingPage}
           onOpenApiKey={openApiKeyModal}

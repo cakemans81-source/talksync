@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   adjustUserWalletMinutes,
@@ -36,6 +36,12 @@ export default function AdminPage() {
 
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const lastFocusRefreshRef = useRef(0);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   // 탭 1: API · 결제 키 금고 입력 상태
   const [geminiInput, setGeminiInput] = useState('');
@@ -103,7 +109,23 @@ export default function AdminPage() {
     const t = window.setTimeout(() => {
       void loadOverview();
     }, 0);
-    return () => window.clearTimeout(t);
+
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'hidden' || busyRef.current) return;
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 5000) return;
+      lastFocusRefreshRef.current = now;
+      void loadOverview();
+    };
+
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
+
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
+    };
   }, [loadOverview]);
 
   async function handleOAuthLogin(provider: 'kakao' | 'google') {
