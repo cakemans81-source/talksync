@@ -1,6 +1,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { app, BrowserWindow, ipcMain, desktopCapturer, shell, protocol, net, screen, globalShortcut, Menu } = require('electron') as typeof import('electron');
 import path from 'path';
+import crypto from 'crypto';
 import { pathToFileURL } from 'url';
 import fs from 'fs';
 import inspector from 'inspector';
@@ -835,18 +836,21 @@ ipcMain.handle(
           : DEFAULT_WINDOWS_INSTALLER_URL;
 
     updateInProgress = true;
-    const updaterDir = path.join(app.getPath('temp'), 'talksync-updater');
-    const tempPath = path.join(updaterDir, `TalkSync-Setup-${Date.now()}.exe`);
+    let updaterDir: string | null = null;
+    let tempPath = '';
 
     const failUpdate = async (reason: string): Promise<{ ok: boolean; reason: string }> => {
-      await fs.promises.unlink(tempPath).catch(() => {});
+      if (updaterDir) {
+        await fs.promises.rm(updaterDir, { recursive: true, force: true }).catch(() => {});
+      }
       updateInProgress = false;
       sendUpdateProgress({ stage: 'error', message: reason });
       return { ok: false, reason };
     };
 
     try {
-      await fs.promises.mkdir(updaterDir, { recursive: true });
+      updaterDir = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'talksync-upd-'));
+      tempPath = path.join(updaterDir, `TalkSync-Setup-${crypto.randomUUID()}.exe`);
       sendUpdateProgress({ stage: 'downloading', percent: 0 });
 
       const res = await net.fetch(candidateUrl, {

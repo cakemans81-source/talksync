@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
 import {
   encryptSecret,
   getSecretStatus,
@@ -108,23 +108,24 @@ async function probeGeminiAuthTokens(
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return handleCorsPreflight(req);
   }
+  const reply = (body: unknown, status = 200) => jsonResponse(body, status, req);
   if (req.method !== 'POST') {
-    return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
+    return reply({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
   }
 
   try {
     const authHeader = req.headers.get('Authorization') ?? '';
     const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
     if (!jwt) {
-      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401);
+      return reply({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse({ ok: false, code: 'SERVER_MISCONFIGURED', error: '서버 환경변수가 누락되었습니다.' }, 500);
+      return reply({ ok: false, code: 'SERVER_MISCONFIGURED', error: '서버 환경변수가 누락되었습니다.' }, 500);
     }
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
@@ -133,7 +134,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(jwt);
     if (userErr || !userData.user) {
-      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' }, 401);
+      return reply({ ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' }, 401);
     }
 
     const currentUser = userData.user;
@@ -150,7 +151,7 @@ Deno.serve(async (req: Request) => {
         .from('admin_users')
         .select('user_id', { count: 'exact', head: true });
 
-      return jsonResponse(
+      return reply(
         {
           ok: false,
           code: 'NOT_ADMIN',
@@ -162,6 +163,8 @@ Deno.serve(async (req: Request) => {
         403
       );
     }
+
+    const isSuperAdmin = String(adminRow.role) === 'super_admin';
 
     const body = (await req.json().catch(() => ({}))) as {
       action?: AdminAction;
@@ -230,7 +233,7 @@ Deno.serve(async (req: Request) => {
 
       const cfg = (cfgRes.data ?? {}) as Record<string, unknown>;
 
-      return jsonResponse({
+      return reply({
         ok: true,
         admin: {
           userId: currentUser.id,
@@ -282,8 +285,18 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // ── 2. save_secrets ────────────────────────────────────────────
+    // ── 2. save_secrets (super_admin 전용) ─────────────────────────
     if (action === 'save_secrets') {
+      if (!isSuperAdmin) {
+        return reply(
+          {
+            ok: false,
+            code: 'SUPER_ADMIN_REQUIRED',
+            error: '서버 API 시크릿 변경은 최고 관리자(super_admin)만 수행할 수 있습니다.',
+          },
+          403
+        );
+      }
       const geminiRaw = typeof body.geminiApiKey === 'string' ? body.geminiApiKey.trim() : '';
       const tossSecretRaw = typeof body.tossSecretKey === 'string' ? body.tossSecretKey.trim() : '';
       const hasTossClientKey = typeof body.tossClientKey === 'string';
@@ -294,11 +307,11 @@ Deno.serve(async (req: Request) => {
       if (geminiRaw) {
         const formatErr = validateGeminiKeyFormat(geminiRaw);
         if (formatErr) {
-          return jsonResponse({ ok: false, code: 'INVALID_GEMINI_KEY', error: formatErr }, 400);
+          return reply({ ok: false, code: 'INVALID_GEMINI_KEY', error: formatErr }, 400);
         }
         const probe = await probeGeminiAuthTokens(geminiRaw);
         if (!probe.ok) {
-          return jsonResponse({ ok: false, code: 'GEMINI_PROBE_FAILED', error: probe.message }, 400);
+          return reply({ ok: false, code: 'GEMINI_PROBE_FAILED', error: probe.message }, 400);
         }
         const encrypted = await encryptSecret(serviceRoleKey, 'GEMINI_API_KEY', geminiRaw);
         const { error } = await supabaseAdmin.from('admin_secrets').upsert(
@@ -313,7 +326,7 @@ Deno.serve(async (req: Request) => {
           { onConflict: 'key_name' }
         );
         if (error) {
-          return jsonResponse({ ok: false, error: `Gemini 키 저장 실패: ${error.message}` }, 500);
+          return reply({ ok: false, error: `Gemini 키 저장 실패: ${error.message}` }, 500);
         }
         updatedItems.push('GEMINI_API_KEY');
       }
@@ -321,7 +334,7 @@ Deno.serve(async (req: Request) => {
       if (tossSecretRaw) {
         const formatErr = validateTossSecretKeyFormat(tossSecretRaw);
         if (formatErr) {
-          return jsonResponse({ ok: false, code: 'INVALID_TOSS_SECRET_KEY', error: formatErr }, 400);
+          return reply({ ok: false, code: 'INVALID_TOSS_SECRET_KEY', error: formatErr }, 400);
         }
         const encrypted = await encryptSecret(serviceRoleKey, 'TOSS_SECRET_KEY', tossSecretRaw);
         const { error } = await supabaseAdmin.from('admin_secrets').upsert(
@@ -336,7 +349,7 @@ Deno.serve(async (req: Request) => {
           { onConflict: 'key_name' }
         );
         if (error) {
-          return jsonResponse({ ok: false, error: `Toss 시크릿 키 저장 실패: ${error.message}` }, 500);
+          return reply({ ok: false, error: `Toss 시크릿 키 저장 실패: ${error.message}` }, 500);
         }
         updatedItems.push('TOSS_SECRET_KEY');
       }
@@ -344,7 +357,7 @@ Deno.serve(async (req: Request) => {
       if (hasTossClientKey) {
         const formatErr = validateTossClientKeyFormat(tossClientRaw);
         if (formatErr) {
-          return jsonResponse({ ok: false, code: 'INVALID_TOSS_CLIENT_KEY', error: formatErr }, 400);
+          return reply({ ok: false, code: 'INVALID_TOSS_CLIENT_KEY', error: formatErr }, 400);
         }
         const { error } = await supabaseAdmin
           .from('service_config')
@@ -354,16 +367,16 @@ Deno.serve(async (req: Request) => {
           })
           .eq('id', 1);
         if (error) {
-          return jsonResponse({ ok: false, error: `Toss 클라이언트 키 저장 실패: ${error.message}` }, 500);
+          return reply({ ok: false, error: `Toss 클라이언트 키 저장 실패: ${error.message}` }, 500);
         }
         updatedItems.push('TOSS_CLIENT_KEY');
       }
 
       if (updatedItems.length === 0) {
-        return jsonResponse({ ok: false, error: '저장할 키 변경사항이 없습니다.' }, 400);
+        return reply({ ok: false, error: '저장할 키 변경사항이 없습니다.' }, 400);
       }
 
-      return jsonResponse({
+      return reply({
         ok: true,
         updatedItems,
       });
@@ -373,16 +386,16 @@ Deno.serve(async (req: Request) => {
     if (action === 'test_gemini_key') {
       const activeKey = await resolveServerSecret(supabaseAdmin, serviceRoleKey, 'GEMINI_API_KEY');
       if (!activeKey) {
-        return jsonResponse(
+        return reply(
           { ok: false, code: 'GEMINI_KEY_MISSING', error: '저장된 GEMINI_API_KEY가 없습니다.' },
           400
         );
       }
       const probe = await probeGeminiAuthTokens(activeKey);
       if (!probe.ok) {
-        return jsonResponse({ ok: false, code: 'GEMINI_PROBE_FAILED', error: probe.message }, 400);
+        return reply({ ok: false, code: 'GEMINI_PROBE_FAILED', error: probe.message }, 400);
       }
-      return jsonResponse({
+      return reply({
         ok: true,
         message: 'Gemini Live Ephemeral Token 실시간 발급 테스트에 성공했습니다.',
       });
@@ -397,16 +410,16 @@ Deno.serve(async (req: Request) => {
       const managedEnabled = Boolean(body.managedEnabled);
 
       if (!liveModel || liveModel.length > 120) {
-        return jsonResponse({ ok: false, error: '유효한 Live 모델명을 입력해 주세요.' }, 400);
+        return reply({ ok: false, error: '유효한 Live 모델명을 입력해 주세요.' }, 400);
       }
       if (!Number.isFinite(trialGrantSeconds) || trialGrantSeconds < 0 || trialGrantSeconds > 36000) {
-        return jsonResponse({ ok: false, error: '무료 체험 시간은 0~36000초(600분) 사이여야 합니다.' }, 400);
+        return reply({ ok: false, error: '무료 체험 시간은 0~36000초(600분) 사이여야 합니다.' }, 400);
       }
       if (!Number.isFinite(holdSeconds) || holdSeconds < 60 || holdSeconds > 1800) {
-        return jsonResponse({ ok: false, error: '홀드 단위는 60~1800초(1~30분) 사이여야 합니다.' }, 400);
+        return reply({ ok: false, error: '홀드 단위는 60~1800초(1~30분) 사이여야 합니다.' }, 400);
       }
       if (!Number.isFinite(graceMs) || graceMs < 0 || graceMs > 60000) {
-        return jsonResponse({ ok: false, error: '무과금 유예 시간은 0~60000ms(60초) 사이여야 합니다.' }, 400);
+        return reply({ ok: false, error: '무과금 유예 시간은 0~60000ms(60초) 사이여야 합니다.' }, 400);
       }
 
       const { error } = await supabaseAdmin
@@ -422,9 +435,9 @@ Deno.serve(async (req: Request) => {
         .eq('id', 1);
 
       if (error) {
-        return jsonResponse({ ok: false, error: error.message }, 500);
+        return reply({ ok: false, error: error.message }, 500);
       }
-      return jsonResponse({ ok: true });
+      return reply({ ok: true });
     }
 
     // ── 5. adjust_wallet ───────────────────────────────────────────
@@ -434,10 +447,10 @@ Deno.serve(async (req: Request) => {
       const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : '';
 
       if (!targetUserId) {
-        return jsonResponse({ ok: false, error: '대상 회원 ID가 필요합니다.' }, 400);
+        return reply({ ok: false, error: '대상 회원 ID가 필요합니다.' }, 400);
       }
       if (!Number.isFinite(deltaMinutes) || deltaMinutes === 0 || Math.abs(deltaMinutes) > 10000) {
-        return jsonResponse({ ok: false, error: '조정 분(minute)은 0이 아닌 -10000~10000 사이 정수여야 합니다.' }, 400);
+        return reply({ ok: false, error: '조정 분(minute)은 0이 아닌 -10000~10000 사이 정수여야 합니다.' }, 400);
       }
 
       const { data, error } = await supabaseAdmin.rpc('admin_adjust_wallet_seconds', {
@@ -448,22 +461,32 @@ Deno.serve(async (req: Request) => {
       });
 
       if (error) {
-        return jsonResponse({ ok: false, error: error.message }, 500);
+        return reply({ ok: false, error: error.message }, 500);
       }
-      return jsonResponse({ ok: true, result: data });
+      return reply({ ok: true, result: data });
     }
 
-    // ── 6. set_admin_role ──────────────────────────────────────────
+    // ── 6. set_admin_role (super_admin 전용) ───────────────────────
     if (action === 'set_admin_role') {
+      if (!isSuperAdmin) {
+        return reply(
+          {
+            ok: false,
+            code: 'SUPER_ADMIN_REQUIRED',
+            error: '관리자 권한 부여 및 해제는 최고 관리자(super_admin)만 수행할 수 있습니다.',
+          },
+          403
+        );
+      }
       const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
       const targetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim() : '';
       const makeAdmin = Boolean(body.makeAdmin);
 
       if (!targetUserId) {
-        return jsonResponse({ ok: false, error: '대상 회원 ID가 필요합니다.' }, 400);
+        return reply({ ok: false, error: '대상 회원 ID가 필요합니다.' }, 400);
       }
       if (!makeAdmin && targetUserId === currentUser.id) {
-        return jsonResponse({ ok: false, error: '현재 로그인한 본인 계정의 관리자 권한은 해제할 수 없습니다.' }, 400);
+        return reply({ ok: false, error: '현재 로그인한 본인 계정의 관리자 권한은 해제할 수 없습니다.' }, 400);
       }
 
       if (makeAdmin) {
@@ -476,24 +499,41 @@ Deno.serve(async (req: Request) => {
           { onConflict: 'user_id' }
         );
         if (error) {
-          return jsonResponse({ ok: false, error: error.message }, 500);
+          return reply({ ok: false, error: error.message }, 500);
         }
       } else {
+        const { data: targetAdmin } = await supabaseAdmin
+          .from('admin_users')
+          .select('role')
+          .eq('user_id', targetUserId)
+          .maybeSingle();
+
+        if (targetAdmin?.role === 'super_admin') {
+          return reply(
+            {
+              ok: false,
+              code: 'CANNOT_REVOKE_SUPER_ADMIN',
+              error: '최고 관리자(super_admin) 권한은 콘솔에서 해제할 수 없습니다.',
+            },
+            403
+          );
+        }
+
         const { error } = await supabaseAdmin
           .from('admin_users')
           .delete()
           .eq('user_id', targetUserId);
         if (error) {
-          return jsonResponse({ ok: false, error: error.message }, 500);
+          return reply({ ok: false, error: error.message }, 500);
         }
       }
 
-      return jsonResponse({ ok: true });
+      return reply({ ok: true });
     }
 
-    return jsonResponse({ ok: false, error: `지원하지 않는 action: ${action}` }, 400);
+    return reply({ ok: false, error: `지원하지 않는 action: ${action}` }, 400);
   } catch (err) {
     console.error('[admin-console] unexpected error:', err);
-    return jsonResponse({ ok: false, code: 'INTERNAL_ERROR', error: '관리자 요청 처리 중 오류가 발생했습니다.' }, 500);
+    return reply({ ok: false, code: 'INTERNAL_ERROR', error: '관리자 요청 처리 중 오류가 발생했습니다.' }, 500);
   }
 });

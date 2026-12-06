@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
 import { resolveServerSecret } from '../_shared/secrets.ts';
 
 type TossWebhookBody = {
@@ -13,17 +13,18 @@ type TossWebhookBody = {
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return handleCorsPreflight(req);
   }
+  const reply = (body: unknown, status = 200) => jsonResponse(body, status, req);
   if (req.method !== 'POST') {
-    return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
+    return reply({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
   }
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse({ ok: false, error: 'SERVER_MISCONFIGURED' }, 500);
+      return reply({ ok: false, error: 'SERVER_MISCONFIGURED' }, 500);
     }
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
@@ -32,13 +33,13 @@ Deno.serve(async (req: Request) => {
 
     const tossSecretKey = await resolveServerSecret(supabaseAdmin, serviceRoleKey, 'TOSS_SECRET_KEY');
     if (!tossSecretKey) {
-      return jsonResponse({ ok: false, error: 'TOSS_KEY_MISSING' }, 500);
+      return reply({ ok: false, error: 'TOSS_KEY_MISSING' }, 500);
     }
 
     const body = (await req.json().catch(() => ({}))) as TossWebhookBody;
     const paymentKey = body.data?.paymentKey?.trim();
     if (!paymentKey) {
-      return jsonResponse({ ok: true, ignored: true });
+      return reply({ ok: true, ignored: true });
     }
 
     // 위변조 방지를 위해 반드시 토스페이먼츠 조회 API로 원장 상태 직접 검증
@@ -54,7 +55,7 @@ Deno.serve(async (req: Request) => {
 
     if (!verifyRes.ok) {
       console.error('[toss-webhook] verify payment failed:', verifyRes.status);
-      return jsonResponse({ ok: false, error: 'VERIFY_FAILED' }, 502);
+      return reply({ ok: false, error: 'VERIFY_FAILED' }, 502);
     }
 
     const verifiedPayment = (await verifyRes.json()) as Record<string, unknown>;
@@ -67,14 +68,14 @@ Deno.serve(async (req: Request) => {
       });
       if (error) {
         console.error('[toss-webhook] cancel_toss_payment error:', error.message);
-        return jsonResponse({ ok: false, error: 'CANCEL_LEDGER_FAILED' }, 500);
+        return reply({ ok: false, error: 'CANCEL_LEDGER_FAILED' }, 500);
       }
-      return jsonResponse({ ok: true, handled: 'CANCELED', result: data });
+      return reply({ ok: true, handled: 'CANCELED', result: data });
     }
 
-    return jsonResponse({ ok: true, status });
+    return reply({ ok: true, status });
   } catch (err) {
     console.error('[toss-webhook] unexpected error:', err);
-    return jsonResponse({ ok: false, error: 'INTERNAL_ERROR' }, 500);
+    return reply({ ok: false, error: 'INTERNAL_ERROR' }, 500);
   }
 });

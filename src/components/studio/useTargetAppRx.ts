@@ -92,9 +92,10 @@ export function useTargetAppRx({
           sendAudioStreamEnd();
         }
       });
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setRxState('translating');
-      setRxError(null);
+      queueMicrotask(() => {
+        setRxState('translating');
+        setRxError(null);
+      });
     }
 
     if (geminiLive.state === 'error') {
@@ -103,16 +104,20 @@ export function useTargetAppRx({
       wasReadyRef.current = false;
       setChunkHandler(null);
       disconnectLive();
-      setRxState('error');
-      setRxError(msg);
+      queueMicrotask(() => {
+        setRxState('error');
+        setRxError(msg);
+      });
     }
 
     if (geminiLive.state === 'disconnected' && wasReadyRef.current) {
       startedRef.current = false;
       wasReadyRef.current = false;
       setChunkHandler(null);
-      setRxState('stopped');
-      setRxError('Gemini Live Translate 연결이 종료되었습니다.');
+      queueMicrotask(() => {
+        setRxState('stopped');
+        setRxError('Gemini Live Translate 연결이 종료되었습니다.');
+      });
     }
   }, [geminiLive.state, geminiLive.error, disconnectLive, sendAudioChunk, sendAudioStreamEnd, setChunkHandler]);
 

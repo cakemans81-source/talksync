@@ -364,9 +364,12 @@ export function useAudioRouter() {
   const getSysStream = useCallback(() => routerRef.current?.getSysStream() ?? null, []);
 
   useEffect(() => {
-    refreshDevices();
+    const timerId = window.setTimeout(() => {
+      void refreshDevices();
+    }, 0);
     navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
     return () => {
+      window.clearTimeout(timerId);
       navigator.mediaDevices.removeEventListener('devicechange', refreshDevices);
       routerRef.current?.destroy();
       routerRef.current = null;

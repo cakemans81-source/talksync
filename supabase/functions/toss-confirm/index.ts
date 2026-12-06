@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
 import { SERVER_TIME_PASS_PLANS } from '../_shared/plans.ts';
 import { resolveServerSecret } from '../_shared/secrets.ts';
 
@@ -12,23 +12,24 @@ type ConfirmRequestBody = {
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return handleCorsPreflight(req);
   }
+  const reply = (body: unknown, status = 200) => jsonResponse(body, status, req);
   if (req.method !== 'POST') {
-    return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
+    return reply({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
   }
 
   try {
     const authHeader = req.headers.get('Authorization') ?? '';
     const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
     if (!jwt) {
-      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401);
+      return reply({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse({ ok: false, code: 'SERVER_MISCONFIGURED', error: 'Supabase 서버 환경변수가 누락되었습니다.' }, 500);
+      return reply({ ok: false, code: 'SERVER_MISCONFIGURED', error: 'Supabase 서버 환경변수가 누락되었습니다.' }, 500);
     }
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
@@ -37,12 +38,12 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(jwt);
     if (userErr || !userData.user) {
-      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' }, 401);
+      return reply({ ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' }, 401);
     }
 
     const tossSecretKey = await resolveServerSecret(supabaseAdmin, serviceRoleKey, 'TOSS_SECRET_KEY');
     if (!tossSecretKey) {
-      return jsonResponse({ ok: false, code: 'TOSS_KEY_MISSING', error: '결제 서버 TOSS_SECRET_KEY 시크릿이 설정되지 않았습니다.' }, 500);
+      return reply({ ok: false, code: 'TOSS_KEY_MISSING', error: '결제 서버 TOSS_SECRET_KEY 시크릿이 설정되지 않았습니다.' }, 500);
     }
 
     const body = (await req.json().catch(() => ({}))) as ConfirmRequestBody;
@@ -56,13 +57,13 @@ Deno.serve(async (req: Request) => {
     const plan = SERVER_TIME_PASS_PLANS[planId];
 
     if (!paymentKey || !orderId || !plan || !Number.isFinite(amount)) {
-      return jsonResponse({ ok: false, code: 'INVALID_REQUEST', error: '결제 승인 요청 파라미터가 올바르지 않습니다.' }, 400);
+      return reply({ ok: false, code: 'INVALID_REQUEST', error: '결제 승인 요청 파라미터가 올바르지 않습니다.' }, 400);
     }
     if (!orderId.startsWith(`TS_${plan.id}_`)) {
-      return jsonResponse({ ok: false, code: 'ORDER_PLAN_MISMATCH', error: '주문번호와 상품 정보가 일치하지 않습니다.' }, 400);
+      return reply({ ok: false, code: 'ORDER_PLAN_MISMATCH', error: '주문번호와 상품 정보가 일치하지 않습니다.' }, 400);
     }
     if (amount !== plan.priceKrw) {
-      return jsonResponse({ ok: false, code: 'AMOUNT_MISMATCH', error: '결제 금액이 상품 정가와 일치하지 않습니다.' }, 400);
+      return reply({ ok: false, code: 'AMOUNT_MISMATCH', error: '결제 금액이 상품 정가와 일치하지 않습니다.' }, 400);
     }
 
     // 토스페이먼츠 v1 결제 승인 API 호출
@@ -85,11 +86,11 @@ Deno.serve(async (req: Request) => {
     if (!confirmRes.ok) {
       const code = typeof tossPayload.code === 'string' ? tossPayload.code : 'TOSS_CONFIRM_FAILED';
       const message = typeof tossPayload.message === 'string' ? tossPayload.message : '결제 승인에 실패했습니다.';
-      return jsonResponse({ ok: false, code, error: message }, confirmRes.status >= 400 && confirmRes.status < 500 ? 400 : 502);
+      return reply({ ok: false, code, error: message }, confirmRes.status >= 400 && confirmRes.status < 500 ? 400 : 502);
     }
 
     if (tossPayload.status !== 'DONE' || tossPayload.totalAmount !== plan.priceKrw) {
-      return jsonResponse(
+      return reply(
         { ok: false, code: 'INVALID_TOSS_STATUS', error: '결제가 최종 완료(DONE) 상태가 아닙니다.' },
         400
       );
@@ -109,10 +110,10 @@ Deno.serve(async (req: Request) => {
 
     if (creditErr) {
       console.error('[toss-confirm] credit_toss_payment error:', creditErr.message);
-      return jsonResponse({ ok: false, code: 'LEDGER_CREDIT_FAILED', error: '결제는 완료되었으나 이용권 적립 중 오류가 발생했습니다. 고객센터로 문의해 주세요.' }, 500);
+      return reply({ ok: false, code: 'LEDGER_CREDIT_FAILED', error: '결제는 완료되었으나 이용권 적립 중 오류가 발생했습니다. 고객센터로 문의해 주세요.' }, 500);
     }
 
-    return jsonResponse({
+    return reply({
       ok: true,
       orderName: plan.name,
       planId: plan.id,
@@ -120,6 +121,6 @@ Deno.serve(async (req: Request) => {
     });
   } catch (err) {
     console.error('[toss-confirm] unexpected error:', err);
-    return jsonResponse({ ok: false, code: 'INTERNAL_ERROR', error: '결제 승인 처리 중 오류가 발생했습니다.' }, 500);
+    return reply({ ok: false, code: 'INTERNAL_ERROR', error: '결제 승인 처리 중 오류가 발생했습니다.' }, 500);
   }
 });

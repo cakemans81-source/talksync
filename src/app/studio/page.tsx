@@ -295,7 +295,7 @@ export default function StudioPage() {
   useEffect(() => {
     const api = window.electronAPI;
     const detected = Boolean(api?.isElectron);
-    setIsElectron(detected);
+    queueMicrotask(() => setIsElectron(detected));
     if (!detected || !api) return;
 
     void api.getOverlayState?.().then((s) => setOverlayState(s)).catch(() => {});
@@ -532,7 +532,10 @@ export default function StudioPage() {
   // ── Gemini Live Translate: speaking 상태 폴링 (RAF) ───────────────
   // muteUntilRef는 렌더를 트리거하지 않으므로 RAF로 직접 polling — 값이 바뀔 때만 setState
   useEffect(() => {
-    if (!liveActive) { setIsSpeakingLive(false); return; }
+    if (!liveActive) {
+      queueMicrotask(() => setIsSpeakingLive(false));
+      return;
+    }
     const muteUntilRef = geminiLive.muteUntilRef;
     let rafId: number;
     let last: boolean | null = null;
@@ -586,22 +589,29 @@ export default function StudioPage() {
             handleLiveStop();
           });
       } else {
-        setLiveToast('시스템 오디오 캡처가 비활성 상태입니다. 위 앱별 통역 패널을 권장합니다.');
+        queueMicrotask(() => {
+          setLiveToast('시스템 오디오 캡처가 비활성 상태입니다. 위 앱별 통역 패널을 권장합니다.');
+        });
       }
     }
 
     if (geminiLive.state === 'error') {
-      setLiveToast(geminiLive.error ?? GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE);
-      handleLiveStop();
+      const errMsg = geminiLive.error ?? GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE;
+      queueMicrotask(() => {
+        setLiveToast(errMsg);
+        handleLiveStop();
+      });
     }
 
     if (geminiLive.state === 'disconnected' && liveWasReadyRef.current) {
-      setLiveToast('Gemini Live Translate 연결이 끊겼습니다. 다시 시작해 주세요.');
       liveWasReadyRef.current = false;
       liveStartedRef.current = false;
-      setLiveActive(false);
       stopLiveSysVADRef.current?.();
       stopLiveSysVADRef.current = null;
+      queueMicrotask(() => {
+        setLiveToast('Gemini Live Translate 연결이 끊겼습니다. 다시 시작해 주세요.');
+        setLiveActive(false);
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geminiLive.state]);
@@ -1208,6 +1218,7 @@ export default function StudioPage() {
       {/* 스튜디오 설정 모달 (프리셋 · 단어장 · 오디오 장치 · 고급 모드 · 세팅 가이드) */}
       {showSettingsModal && (
         <StudioSettingsModal
+          key={settingsTab}
           initialTab={settingsTab}
           anySessionActive={anySessionActive}
           domainPreset={domainPreset}

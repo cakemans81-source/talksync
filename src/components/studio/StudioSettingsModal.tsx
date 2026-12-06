@@ -66,10 +66,6 @@ export function StudioSettingsModal({
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };

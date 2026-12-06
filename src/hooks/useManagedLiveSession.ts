@@ -254,78 +254,82 @@ export function useManagedLiveSession({
   }, [clearTimers]);
 
   const scheduleRenewal = useCallback((ctx: ActiveSessionContext) => {
-    if (renewTimerRef.current) {
-      clearTimeout(renewTimerRef.current);
-      renewTimerRef.current = null;
-    }
-
-    const delayMs = Math.max(10_000, ctx.heldSeconds * 1000);
-    renewTimerRef.current = setTimeout(async () => {
-      if (activeRef.current !== ctx) return;
-
-      // 1. 기존 홀드 정산
-      const settled = await settleLiveSessionHold(ctx.holdId, false);
-      if (activeRef.current !== ctx) return;
-
-      if (settled.ok) {
-        setWallet((prev) =>
-          prev
-            ? {
-                ...prev,
-                balanceSeconds: settled.balanceSeconds,
-                totalUsedSeconds: prev.totalUsedSeconds + settled.chargedSeconds,
-              }
-            : prev
-        );
+    const scheduleNext = (targetCtx: ActiveSessionContext) => {
+      if (renewTimerRef.current) {
+        clearTimeout(renewTimerRef.current);
+        renewTimerRef.current = null;
       }
 
-      // 2. 2시간 상한 체크
-      const totalElapsedSec = Math.floor((Date.now() - ctx.sessionStartedAtMs) / 1000);
-      if (totalElapsedSec >= MAX_SESSION_SECONDS) {
-        forceStopAllChannels(ctx, '연속 통역 최대 시간(2시간)에 도달하여 안전하게 종료되었습니다.');
-        return;
-      }
+      const delayMs = Math.max(10_000, targetCtx.heldSeconds * 1000);
+      renewTimerRef.current = setTimeout(async () => {
+        if (activeRef.current !== targetCtx) return;
 
-      // 3. 등록된 활성 채널(1개 또는 Rx+Tx 2개) 수만큼 새 토큰 일괄 발급 & 무중단 회전
-      const tokenCount = Math.max(1, ctx.channels.size);
-      const next = await mintLiveSessionToken({
-        sessionGroupId: ctx.sessionGroupId,
-        tokenCount,
-      });
+        // 1. 기존 홀드 정산
+        const settled = await settleLiveSessionHold(targetCtx.holdId, false);
+        if (activeRef.current !== targetCtx) return;
 
-      if (activeRef.current !== ctx) {
-        if (next.ok) {
-          void settleLiveSessionHold(next.holdId, true);
+        if (settled.ok) {
+          setWallet((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  balanceSeconds: settled.balanceSeconds,
+                  totalUsedSeconds: prev.totalUsedSeconds + settled.chargedSeconds,
+                }
+              : prev
+          );
         }
-        return;
-      }
 
-      if (!next.ok) {
-        if (next.code === 'INSUFFICIENT_BALANCE') {
-          setWallet((prev) => (prev ? { ...prev, balanceSeconds: 0 } : prev));
-          forceStopAllChannels(ctx, '보유하신 통역 이용 시간을 모두 사용했습니다. 충전 후 이어서 이용해 주세요.');
-        } else {
-          forceStopAllChannels(ctx, `통역 세션 갱신 실패: ${next.error}`);
+        // 2. 2시간 상한 체크
+        const totalElapsedSec = Math.floor((Date.now() - targetCtx.sessionStartedAtMs) / 1000);
+        if (totalElapsedSec >= MAX_SESSION_SECONDS) {
+          forceStopAllChannels(targetCtx, '연속 통역 최대 시간(2시간)에 도달하여 안전하게 종료되었습니다.');
+          return;
         }
-        return;
-      }
 
-      ctx.holdId = next.holdId;
-      ctx.heldSeconds = next.heldSeconds;
+        // 3. 등록된 활성 채널(1개 또는 Rx+Tx 2개) 수만큼 새 토큰 일괄 발급 & 무중단 회전
+        const tokenCount = Math.max(1, targetCtx.channels.size);
+        const next = await mintLiveSessionToken({
+          sessionGroupId: targetCtx.sessionGroupId,
+          tokenCount,
+        });
 
-      const tokens = next.ephemeralTokens && next.ephemeralTokens.length > 0
-        ? next.ephemeralTokens
-        : [next.ephemeralToken];
+        if (activeRef.current !== targetCtx) {
+          if (next.ok) {
+            void settleLiveSessionHold(next.holdId, true);
+          }
+          return;
+        }
 
-      let tokenIndex = 0;
-      for (const handler of ctx.channels.values()) {
-        const assigned = tokens[Math.min(tokenIndex, tokens.length - 1)];
-        handler.onRotateToken(assigned);
-        tokenIndex += 1;
-      }
+        if (!next.ok) {
+          if (next.code === 'INSUFFICIENT_BALANCE') {
+            setWallet((prev) => (prev ? { ...prev, balanceSeconds: 0 } : prev));
+            forceStopAllChannels(targetCtx, '보유하신 통역 이용 시간을 모두 사용했습니다. 충전 후 이어서 이용해 주세요.');
+          } else {
+            forceStopAllChannels(targetCtx, `통역 세션 갱신 실패: ${next.error}`);
+          }
+          return;
+        }
 
-      scheduleRenewal(ctx);
-    }, delayMs);
+        targetCtx.holdId = next.holdId;
+        targetCtx.heldSeconds = next.heldSeconds;
+
+        const tokens = next.ephemeralTokens && next.ephemeralTokens.length > 0
+          ? next.ephemeralTokens
+          : [next.ephemeralToken];
+
+        let tokenIndex = 0;
+        for (const handler of targetCtx.channels.values()) {
+          const assigned = tokens[Math.min(tokenIndex, tokens.length - 1)];
+          handler.onRotateToken(assigned);
+          tokenIndex += 1;
+        }
+
+        scheduleNext(targetCtx);
+      }, delayMs);
+    };
+
+    scheduleNext(ctx);
   }, [forceStopAllChannels]);
 
   const attachToExistingHold = useCallback(

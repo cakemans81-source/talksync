@@ -1,8 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
 import { resolveServerSecret } from '../_shared/secrets.ts';
 
 const DEFAULT_LIVE_MODEL = 'gemini-3.5-live-translate-preview';
+const MAX_TOKENS_PER_HOLD = 4;
 
 function normalizeLiveModel(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
@@ -19,6 +20,15 @@ type HoldRpcResult = {
   remainingBalanceSeconds: number;
   expireSeconds: number;
   expiresAt: string;
+  liveModel: string;
+};
+
+type ClaimTokensResult = {
+  holdId: string;
+  heldSeconds: number;
+  expiresAt: string;
+  mintedTokensCount: number;
+  remainingBalanceSeconds: number;
   liveModel: string;
 };
 
@@ -64,23 +74,27 @@ async function mintSingleGoogleEphemeralToken(
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return handleCorsPreflight(req);
   }
   if (req.method !== 'POST') {
-    return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
+    return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405, req);
   }
 
   try {
     const authHeader = req.headers.get('Authorization') ?? '';
     const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
     if (!jwt) {
-      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401);
+      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401, req);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse({ ok: false, code: 'SERVER_MISCONFIGURED', error: 'Supabase 서버 환경변수가 누락되었습니다.' }, 500);
+      return jsonResponse(
+        { ok: false, code: 'SERVER_MISCONFIGURED', error: 'Supabase 서버 환경변수가 누락되었습니다.' },
+        500,
+        req
+      );
     }
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
@@ -89,12 +103,20 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(jwt);
     if (userErr || !userData.user) {
-      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' }, 401);
+      return jsonResponse(
+        { ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' },
+        401,
+        req
+      );
     }
 
     const geminiApiKey = await resolveServerSecret(supabaseAdmin, serviceRoleKey, 'GEMINI_API_KEY');
     if (!geminiApiKey) {
-      return jsonResponse({ ok: false, code: 'GEMINI_KEY_MISSING', error: '서버 GEMINI_API_KEY 시크릿이 설정되지 않았습니다.' }, 500);
+      return jsonResponse(
+        { ok: false, code: 'GEMINI_KEY_MISSING', error: '서버 GEMINI_API_KEY 시크릿이 설정되지 않았습니다.' },
+        500,
+        req
+      );
     }
 
     const body = (await req.json().catch(() => ({}))) as {
@@ -112,24 +134,32 @@ Deno.serve(async (req: Request) => {
         : '';
     const tokenCount = Math.min(2, Math.max(1, Math.floor(Number(body.tokenCount) || 1)));
 
-    // 0. 기존 활성 홀드 공유 시도 (Rx + Tx 듀얼 채널 사용 시 시간 중복 차감 방지)
+    // 0. 기존 활성 홀드 공유 시도 (Rx + Tx 듀얼 채널 사용 시 시간 중복 차감 방지 + 홀드당 토큰 상한 강제)
     if (existingHoldId) {
-      const { data: existingHold } = await supabaseAdmin
-        .from('live_session_holds')
-        .select('id, held_seconds, expires_at, status')
-        .eq('id', existingHoldId)
-        .eq('user_id', userData.user.id)
-        .maybeSingle();
+      const { data: claimData, error: claimErr } = await supabaseAdmin.rpc('claim_live_hold_tokens', {
+        p_user_id: userData.user.id,
+        p_hold_id: existingHoldId,
+        p_token_count: tokenCount,
+        p_max_tokens: MAX_TOKENS_PER_HOLD,
+      });
 
-      const nowMs = Date.now();
-      const expiresAtMs = existingHold?.expires_at ? Date.parse(existingHold.expires_at) : 0;
-
-      if (existingHold && existingHold.status === 'held' && expiresAtMs - nowMs >= 20_000) {
-        const [{ data: cfg }, { data: walletRow }] = await Promise.all([
-          supabaseAdmin.from('service_config').select('live_model').eq('id', 1).maybeSingle(),
-          supabaseAdmin.from('wallets').select('balance_seconds').eq('user_id', userData.user.id).maybeSingle(),
-        ]);
-
+      if (claimErr) {
+        if (claimErr.message?.includes('HOLD_TOKEN_LIMIT_EXCEEDED')) {
+          return jsonResponse(
+            {
+              ok: false,
+              code: 'TOKEN_LIMIT_EXCEEDED',
+              error: '현재 세션에서 발급 가능한 토큰 한도를 초과했습니다. 새 통역 세션을 시작해 주세요.',
+            },
+            429,
+            req
+          );
+        }
+        // HOLD_NOT_ACTIVE 인 경우에만 아래 신규 홀드 경로로 폴백
+      } else if (claimData) {
+        const claimed = claimData as ClaimTokensResult;
+        const nowMs = Date.now();
+        const expiresAtMs = Date.parse(claimed.expiresAt);
         const expireTime = new Date(expiresAtMs).toISOString();
         const newSessionExpireTime = new Date(
           Math.min(expiresAtMs - 5_000, nowMs + 90_000)
@@ -142,28 +172,32 @@ Deno.serve(async (req: Request) => {
         );
         const failed = mintedResults.find((r) => !r.ok);
         if (failed && !failed.ok) {
-          return jsonResponse({ ok: false, code: 'TOKEN_MINT_FAILED', error: failed.message }, 502);
+          return jsonResponse({ ok: false, code: 'TOKEN_MINT_FAILED', error: failed.message }, 502, req);
         }
 
         const tokens = mintedResults
           .filter((r): r is { ok: true; token: string } => r.ok)
           .map((r) => r.token);
 
-        return jsonResponse({
-          ok: true,
-          ephemeralToken: tokens[0],
-          ephemeralTokens: tokens,
-          holdId: existingHold.id,
-          heldSeconds: existingHold.held_seconds,
-          remainingBalanceSeconds: Number(walletRow?.balance_seconds ?? 0),
-          liveModel: normalizeLiveModel(cfg?.live_model),
-          expiresAt: existingHold.expires_at,
-          reusedHold: true,
-        });
+        return jsonResponse(
+          {
+            ok: true,
+            ephemeralToken: tokens[0],
+            ephemeralTokens: tokens,
+            holdId: claimed.holdId,
+            heldSeconds: claimed.heldSeconds,
+            remainingBalanceSeconds: claimed.remainingBalanceSeconds,
+            liveModel: normalizeLiveModel(claimed.liveModel),
+            expiresAt: claimed.expiresAt,
+            reusedHold: true,
+          },
+          200,
+          req
+        );
       }
     }
 
-    // 1. 지갑에서 5분(또는 잔여 분 단위) 홀드 신규 선점
+    // 1. 지갑에서 5분(또는 잔여 초 단위) 홀드 신규 선점
     const { data: holdData, error: holdErr } = await supabaseAdmin.rpc('acquire_live_hold', {
       p_user_id: userData.user.id,
       p_session_group_id: sessionGroupId,
@@ -173,16 +207,43 @@ Deno.serve(async (req: Request) => {
       if (holdErr.message?.includes('INSUFFICIENT_BALANCE')) {
         return jsonResponse(
           { ok: false, code: 'INSUFFICIENT_BALANCE', error: '보유한 통역 이용 시간이 부족합니다.' },
-          402
+          402,
+          req
         );
       }
       console.error('[mint-live-token] acquire_live_hold error:', holdErr.message);
-      return jsonResponse({ ok: false, code: 'HOLD_FAILED', error: '이용권 홀드 처리에 실패했습니다.' }, 500);
+      return jsonResponse({ ok: false, code: 'HOLD_FAILED', error: '이용권 홀드 처리에 실패했습니다.' }, 500, req);
     }
 
     const hold = holdData as HoldRpcResult;
 
-    // 2. Gemini Ephemeral Token 발급 (1개 또는 2개; 실패 시 즉시 전액 환불)
+    // 1-B. 신규/레이스 실드 홀드에 대해서도 토큰 발급 슬롯(최대 4개) 원자적 확보
+    const { data: claimData, error: claimErr } = await supabaseAdmin.rpc('claim_live_hold_tokens', {
+      p_user_id: userData.user.id,
+      p_hold_id: hold.holdId,
+      p_token_count: tokenCount,
+      p_max_tokens: MAX_TOKENS_PER_HOLD,
+    });
+
+    if (claimErr) {
+      if (claimErr.message?.includes('HOLD_TOKEN_LIMIT_EXCEEDED')) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'TOKEN_LIMIT_EXCEEDED',
+            error: '짧은 시간 내 토큰 발급 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.',
+          },
+          429,
+          req
+        );
+      }
+      console.error('[mint-live-token] claim_live_hold_tokens error:', claimErr.message);
+      return jsonResponse({ ok: false, code: 'HOLD_CLAIM_FAILED', error: '토큰 할당 처리에 실패했습니다.' }, 500, req);
+    }
+
+    const claimed = claimData as ClaimTokensResult;
+
+    // 2. Gemini Ephemeral Token 발급 (1개 또는 2개; 실패 시 서버 권한으로 즉시 전액 환불)
     const nowMs = Date.now();
     const expireTime = new Date(nowMs + hold.expireSeconds * 1000).toISOString();
     const newSessionExpireTime = new Date(nowMs + 90 * 1000).toISOString();
@@ -194,15 +255,19 @@ Deno.serve(async (req: Request) => {
     );
     const failed = mintedResults.find((r) => !r.ok);
     if (failed && !failed.ok) {
-      await supabaseAdmin.rpc('settle_live_hold', {
-        p_user_id: userData.user.id,
-        p_hold_id: hold.holdId,
-        p_force_full_refund: true,
-      });
+      if (claimed.mintedTokensCount <= tokenCount) {
+        await supabaseAdmin.rpc('settle_live_hold', {
+          p_user_id: userData.user.id,
+          p_hold_id: hold.holdId,
+          p_force_full_refund: true,
+          p_server_override: true,
+        });
+      }
 
       return jsonResponse(
         { ok: false, code: 'TOKEN_MINT_FAILED', error: failed.message },
-        502
+        502,
+        req
       );
     }
 
@@ -210,19 +275,23 @@ Deno.serve(async (req: Request) => {
       .filter((r): r is { ok: true; token: string } => r.ok)
       .map((r) => r.token);
 
-    return jsonResponse({
-      ok: true,
-      ephemeralToken: tokens[0],
-      ephemeralTokens: tokens,
-      holdId: hold.holdId,
-      heldSeconds: hold.heldSeconds,
-      remainingBalanceSeconds: hold.remainingBalanceSeconds,
-      liveModel: normalizeLiveModel(hold.liveModel),
-      expiresAt: hold.expiresAt,
-      reusedHold: false,
-    });
+    return jsonResponse(
+      {
+        ok: true,
+        ephemeralToken: tokens[0],
+        ephemeralTokens: tokens,
+        holdId: hold.holdId,
+        heldSeconds: hold.heldSeconds,
+        remainingBalanceSeconds: hold.remainingBalanceSeconds,
+        liveModel: normalizeLiveModel(hold.liveModel),
+        expiresAt: hold.expiresAt,
+        reusedHold: false,
+      },
+      200,
+      req
+    );
   } catch (err) {
     console.error('[mint-live-token] unexpected error:', err);
-    return jsonResponse({ ok: false, code: 'INTERNAL_ERROR', error: '요청 처리 중 오류가 발생했습니다.' }, 500);
+    return jsonResponse({ ok: false, code: 'INTERNAL_ERROR', error: '요청 처리 중 오류가 발생했습니다.' }, 500, req);
   }
 });
