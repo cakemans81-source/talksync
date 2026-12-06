@@ -61,6 +61,11 @@ export function useManagedLiveSession({
   const renewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tickerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const settlingRef = useRef(false);
+  const pendingAcquireRef = useRef<Promise<
+    | { ok: true; ctx: ActiveSessionContext; ephemeralToken: string; liveModel: string }
+    | { ok: false; fallbackToByok?: boolean }
+  > | null>(null);
+  const cancelledDuringAcquireRef = useRef(false);
   const lastFocusRefreshRef = useRef(0);
 
   useEffect(() => {
@@ -174,6 +179,7 @@ export function useManagedLiveSession({
   }, [isElectron]);
 
   const endManagedSession = useCallback(async (forceFullRefund = false) => {
+    cancelledDuringAcquireRef.current = true;
     clearTimers();
     const ctx = activeRef.current;
     activeRef.current = null;
@@ -287,47 +293,72 @@ export function useManagedLiveSession({
     }, delayMs);
   }, [forceStopAllChannels]);
 
+  const attachToExistingHold = useCallback(
+    async (
+      existingCtx: ActiveSessionContext,
+      channelId: ManagedChannelId,
+      handlers: ChannelHandler
+    ): Promise<ManagedStartResult | null> => {
+      const shared = await mintLiveSessionToken({
+        sessionGroupId: existingCtx.sessionGroupId,
+        existingHoldId: existingCtx.holdId,
+        tokenCount: 1,
+      });
+
+      if (!shared.ok) {
+        if (shared.code === 'GEMINI_KEY_MISSING') {
+          setAuthMode('byok');
+          return { ephemeralToken: '', liveModel: '', holdId: '', fallbackToByok: true };
+        }
+        if (shared.code === 'INSUFFICIENT_BALANCE') {
+          onToastRef.current('보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.');
+          openBillingPage();
+        } else {
+          onToastRef.current(shared.error);
+        }
+        return null;
+      }
+
+      if (activeRef.current !== existingCtx) {
+        if (!shared.reusedHold) {
+          void settleLiveSessionHold(shared.holdId, true);
+        }
+        return null;
+      }
+
+      if (!shared.reusedHold) {
+        existingCtx.holdId = shared.holdId;
+        existingCtx.heldSeconds = shared.heldSeconds;
+        scheduleRenewal(existingCtx);
+      }
+      existingCtx.channels.set(channelId, handlers);
+
+      return {
+        ephemeralToken: shared.ephemeralToken,
+        liveModel: shared.liveModel,
+        holdId: existingCtx.holdId,
+      };
+    },
+    [openBillingPage, scheduleRenewal]
+  );
+
   const acquireChannelSession = useCallback(
     async (
       channelId: ManagedChannelId,
       handlers: ChannelHandler
     ): Promise<ManagedStartResult | null> => {
-      const existingCtx = activeRef.current;
+      // 이미 다른 채널(예: Rx)이 실행 중이면 동일 홀드에 편승 → 중복 홀드·2배 과금 방지
+      if (activeRef.current) {
+        return attachToExistingHold(activeRef.current, channelId, handlers);
+      }
 
-      // 이미 다른 채널(예: Rx)이 실행 중이면 동일 홀드에 편승 → 2배 과금 없이 두 번째 토큰만 발급
-      if (existingCtx) {
-        const shared = await mintLiveSessionToken({
-          sessionGroupId: existingCtx.sessionGroupId,
-          existingHoldId: existingCtx.holdId,
-          tokenCount: 1,
-        });
-
-        if (!shared.ok) {
-          if (shared.code === 'GEMINI_KEY_MISSING') {
-            setAuthMode('byok');
-            return { ephemeralToken: '', liveModel: '', holdId: '', fallbackToByok: true };
-          }
-          if (shared.code === 'INSUFFICIENT_BALANCE') {
-            onToastRef.current('보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.');
-            openBillingPage();
-          } else {
-            onToastRef.current(shared.error);
-          }
+      // 다른 채널이 초기 홀드를 발급 중인 경우 완료까지 대기 후 동일 홀드에 편승
+      if (pendingAcquireRef.current) {
+        const pending = await pendingAcquireRef.current;
+        if (!pending.ok || activeRef.current !== pending.ctx) {
           return null;
         }
-
-        if (!shared.reusedHold) {
-          existingCtx.holdId = shared.holdId;
-          existingCtx.heldSeconds = shared.heldSeconds;
-          scheduleRenewal(existingCtx);
-        }
-        existingCtx.channels.set(channelId, handlers);
-
-        return {
-          ephemeralToken: shared.ephemeralToken,
-          liveModel: shared.liveModel,
-          holdId: existingCtx.holdId,
-        };
+        return attachToExistingHold(pending.ctx, channelId, handlers);
       }
 
       const currentBalance = wallet?.balanceSeconds ?? 0;
@@ -337,98 +368,138 @@ export function useManagedLiveSession({
         return null;
       }
 
-      const sessionGroupId =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `ts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      cancelledDuringAcquireRef.current = false;
+      const acquirePromise = (async (): Promise<
+        | { ok: true; ctx: ActiveSessionContext; ephemeralToken: string; liveModel: string }
+        | { ok: false; fallbackToByok?: boolean }
+      > => {
+        const sessionGroupId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `ts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-      const minted = await mintLiveSessionToken({ sessionGroupId, tokenCount: 1 });
-      if (!minted.ok) {
-        if (minted.code === 'GEMINI_KEY_MISSING') {
-          setAuthMode('byok');
-          return { ephemeralToken: '', liveModel: '', holdId: '', fallbackToByok: true };
+        const minted = await mintLiveSessionToken({ sessionGroupId, tokenCount: 1 });
+        if (!minted.ok) {
+          if (minted.code === 'GEMINI_KEY_MISSING') {
+            setAuthMode('byok');
+            return { ok: false, fallbackToByok: true };
+          }
+          if (minted.code === 'INSUFFICIENT_BALANCE') {
+            setWallet((prev) => (prev ? { ...prev, balanceSeconds: 0 } : prev));
+            onToastRef.current('보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.');
+            openBillingPage();
+          } else {
+            onToastRef.current(minted.error);
+          }
+          return { ok: false };
         }
-        if (minted.code === 'INSUFFICIENT_BALANCE') {
-          setWallet((prev) => (prev ? { ...prev, balanceSeconds: 0 } : prev));
-          onToastRef.current('보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.');
-          openBillingPage();
-        } else {
-          onToastRef.current(minted.error);
+
+        if (cancelledDuringAcquireRef.current) {
+          void settleLiveSessionHold(minted.holdId, true);
+          return { ok: false };
         }
-        return null;
+
+        const baseBalanceSeconds = minted.remainingBalanceSeconds + minted.heldSeconds;
+        setWallet((prev) =>
+          prev
+            ? { ...prev, balanceSeconds: baseBalanceSeconds, liveModel: minted.liveModel }
+            : prev
+        );
+
+        const channels = new Map<ManagedChannelId, ChannelHandler>();
+        channels.set(channelId, handlers);
+
+        const ctx: ActiveSessionContext = {
+          holdId: minted.holdId,
+          heldSeconds: minted.heldSeconds,
+          sessionGroupId,
+          sessionStartedAtMs: Date.now(),
+          baseBalanceSeconds,
+          warnedHour: false,
+          warnedLow1m: false,
+          channels,
+        };
+        activeRef.current = ctx;
+        setSessionDisplayBaseSeconds(baseBalanceSeconds);
+        setSessionElapsedSeconds(0);
+        setSessionActive(true);
+
+        scheduleRenewal(ctx);
+
+        if (tickerRef.current) {
+          clearInterval(tickerRef.current);
+        }
+        tickerRef.current = setInterval(() => {
+          const current = activeRef.current;
+          if (!current) return;
+
+          const elapsed = Math.max(0, Math.floor((Date.now() - current.sessionStartedAtMs) / 1000));
+          setSessionElapsedSeconds(elapsed);
+
+          const approxRemaining = Math.max(0, current.baseBalanceSeconds - elapsed);
+          if (!current.warnedLow1m && approxRemaining > 0 && approxRemaining <= 60) {
+            current.warnedLow1m = true;
+            onToastRef.current('⏱ 잔여 통역 시간이 1분 이하입니다. 곧 세션이 종료될 수 있습니다.');
+          }
+
+          if (!current.warnedHour && elapsed >= SESSION_WARN_SECONDS) {
+            current.warnedHour = true;
+            onToastRef.current('⏱ 연속 통역 1시간이 경과했습니다. 최대 2시간 경과 시 안전하게 자동 종료됩니다.');
+          }
+
+          if (elapsed >= MAX_SESSION_SECONDS) {
+            const holdToSettle = current.holdId;
+            forceStopAllChannels(current, '연속 통역 최대 시간(2시간)에 도달하여 자동 종료되었습니다.');
+            void settleLiveSessionHold(holdToSettle, false).then((res) => {
+              if (res.ok) {
+                setWallet((prev) =>
+                  prev ? { ...prev, balanceSeconds: res.balanceSeconds } : prev
+                );
+              }
+            });
+          }
+        }, 1000);
+
+        return {
+          ok: true,
+          ctx,
+          ephemeralToken: minted.ephemeralToken,
+          liveModel: minted.liveModel,
+        };
+      })();
+
+      pendingAcquireRef.current = acquirePromise;
+      try {
+        const created = await acquirePromise;
+        if (!created.ok) {
+          return created.fallbackToByok
+            ? { ephemeralToken: '', liveModel: '', holdId: '', fallbackToByok: true }
+            : null;
+        }
+
+        return {
+          ephemeralToken: created.ephemeralToken,
+          liveModel: created.liveModel,
+          holdId: created.ctx.holdId,
+        };
+      } finally {
+        if (pendingAcquireRef.current === acquirePromise) {
+          pendingAcquireRef.current = null;
+        }
       }
-
-      const baseBalanceSeconds = minted.remainingBalanceSeconds + minted.heldSeconds;
-      setWallet((prev) =>
-        prev
-          ? { ...prev, balanceSeconds: baseBalanceSeconds, liveModel: minted.liveModel }
-          : prev
-      );
-
-      const channels = new Map<ManagedChannelId, ChannelHandler>();
-      channels.set(channelId, handlers);
-
-      const ctx: ActiveSessionContext = {
-        holdId: minted.holdId,
-        heldSeconds: minted.heldSeconds,
-        sessionGroupId,
-        sessionStartedAtMs: Date.now(),
-        baseBalanceSeconds,
-        warnedHour: false,
-        warnedLow1m: false,
-        channels,
-      };
-      activeRef.current = ctx;
-      setSessionDisplayBaseSeconds(baseBalanceSeconds);
-      setSessionElapsedSeconds(0);
-      setSessionActive(true);
-
-      scheduleRenewal(ctx);
-
-      tickerRef.current = setInterval(() => {
-        const current = activeRef.current;
-        if (!current) return;
-
-        const elapsed = Math.max(0, Math.floor((Date.now() - current.sessionStartedAtMs) / 1000));
-        setSessionElapsedSeconds(elapsed);
-
-        const approxRemaining = Math.max(0, current.baseBalanceSeconds - elapsed);
-        if (!current.warnedLow1m && approxRemaining > 0 && approxRemaining <= 60) {
-          current.warnedLow1m = true;
-          onToastRef.current('⏱ 잔여 통역 시간이 1분 이하입니다. 곧 세션이 종료될 수 있습니다.');
-        }
-
-        if (!current.warnedHour && elapsed >= SESSION_WARN_SECONDS) {
-          current.warnedHour = true;
-          onToastRef.current('⏱ 연속 통역 1시간이 경과했습니다. 최대 2시간 경과 시 안전하게 자동 종료됩니다.');
-        }
-
-        if (elapsed >= MAX_SESSION_SECONDS) {
-          const holdToSettle = current.holdId;
-          forceStopAllChannels(current, '연속 통역 최대 시간(2시간)에 도달하여 자동 종료되었습니다.');
-          void settleLiveSessionHold(holdToSettle, false).then((res) => {
-            if (res.ok) {
-              setWallet((prev) =>
-                prev ? { ...prev, balanceSeconds: res.balanceSeconds } : prev
-              );
-            }
-          });
-        }
-      }, 1000);
-
-      return {
-        ephemeralToken: minted.ephemeralToken,
-        liveModel: minted.liveModel,
-        holdId: minted.holdId,
-      };
     },
-    [forceStopAllChannels, openBillingPage, scheduleRenewal, wallet?.balanceSeconds]
+    [attachToExistingHold, forceStopAllChannels, openBillingPage, scheduleRenewal, wallet?.balanceSeconds]
   );
 
   const releaseChannelSession = useCallback(
     async (channelId: ManagedChannelId, forceFullRefund = false) => {
       const ctx = activeRef.current;
-      if (!ctx) return;
+      if (!ctx) {
+        if (pendingAcquireRef.current) {
+          cancelledDuringAcquireRef.current = true;
+        }
+        return;
+      }
       ctx.channels.delete(channelId);
       if (ctx.channels.size === 0) {
         await endManagedSession(forceFullRefund);
@@ -445,6 +516,7 @@ export function useManagedLiveSession({
   // 언마운트 시 활성 홀드 정리
   useEffect(() => {
     return () => {
+      cancelledDuringAcquireRef.current = true;
       clearTimers();
       const ctx = activeRef.current;
       activeRef.current = null;
