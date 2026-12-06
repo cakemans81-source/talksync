@@ -133,9 +133,9 @@ export default function StudioPage() {
   const micLangRef = useRef(micLang);
   const sysLangRef = useRef(sysLang);
 
-  // 프리미엄(커스텀 TTS) 모드 — TTS 설정 복원 + ElevenLabs 보이스 검증 + 합성 콜백
+  // 커스텀 TTS 모드 (Gemini TTS 전용)
   const customTTS = useLiveCustomTTS({ micLang, apiKey, setMuteUntil, playBlobToEarphone });
-  const { liveCustomTTS, liveCustomTTSCallbackRef, setElevenLabsApiKey } = customTTS;
+  const { liveCustomTTS, liveCustomTTSCallbackRef } = customTTS;
 
   const openApiKeyModal = useCallback(() => {
     setShowApiModal(true);
@@ -298,9 +298,8 @@ export default function StudioPage() {
       }
       setUserId(user.id);
 
-      // 유저별 설정(ElevenLabs 키 · 전문 분야 프리셋 · 고유명사 단어장) 로드
+      // 유저별 설정(전문 분야 프리셋 · 고유명사 단어장) 로드
       const savedSettings = loadUserSettings(user.id);
-      if (savedSettings.elevenLabsApiKey) setElevenLabsApiKey(savedSettings.elevenLabsApiKey);
       if (savedSettings.domainPreset) setDomainPreset(savedSettings.domainPreset);
       if (savedSettings.customGlossary) {
         setCustomGlossary(sanitizeGlossaryEntries(savedSettings.customGlossary));
@@ -340,7 +339,7 @@ export default function StudioPage() {
       }
     }
     init();
-  }, [router, setElevenLabsApiKey]);
+  }, [router]);
 
   // ── 자동 오디오 설정 결과 → device state 반영 ──────────
   // ready(TalkSync 전용)뿐 아니라 manual-review(VB-Cable 등)·no-cable에서도
@@ -373,7 +372,6 @@ export default function StudioPage() {
     // (localStorage 암호화 사본은 userId 검증 후에만 복호화되므로 유지)
     clearCachedApiKey();
     setApiKey('');
-    customTTS.resetElevenLabs();
     const supabase = getSupabaseClient();
     await supabase.auth.signOut();
     router.replace('/login');
@@ -907,14 +905,6 @@ export default function StudioPage() {
 
   return (
     <>
-      {/* ElevenLabs 보이스 패치 에러 토스트 */}
-      {customTTS.elVoicesError && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[150] bg-red-700 text-white px-4 py-3 rounded-2xl shadow-2xl text-sm flex items-center gap-2 max-w-sm">
-          <span className="text-base">🔑</span>
-          <span>{customTTS.elVoicesError} — 저장된 음성을 그대로 사용합니다</span>
-        </div>
-      )}
-
       {/* Gemini Live Translate 에러 / 경고 토스트 */}
       {liveToast && (
         <div className="fixed top-4 right-4 z-[150] bg-zinc-900 text-white px-4 py-3 rounded-2xl shadow-2xl text-sm flex items-center gap-2.5 max-w-xs animate-in slide-in-from-right-4">

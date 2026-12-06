@@ -4,93 +4,11 @@ import { GoogleGenAI } from '@google/genai';
 import { GEMINI_TTS_MODEL_ID } from './geminiModels';
 
 // ─────────────────────────────────────────────
-// TTS 합성 — 프리미엄 모드(커스텀 TTS)용 엔진 2종
-//   - Gemini TTS (gemini-3.8-flash-lite-tts)          → WAV
-//   - ElevenLabs (eleven_multilingual_v2, API 키 필요) → MP3
-// 모두 ArrayBuffer를 반환하고, 재생/라우팅은 호출 측이 담당한다.
+// TTS 합성 — Gemini TTS (gemini-3.8-flash-lite-tts) → WAV
+// ArrayBuffer를 반환하고, 재생/라우팅은 호출 측이 담당한다.
 // ─────────────────────────────────────────────
 
-export type TTSEngine = 'gemini' | 'elevenlabs';
-
-// ── ElevenLabs TTS ────────────────────────────
-// eleven_multilingual_v2 모델 — 다국어 자동 지원, API 키 필요
-
-// GET /v1/voices 응답 타입 (필요한 필드만)
-export type ElevenLabsVoice = {
-  voice_id: string;
-  name: string;
-  category: string; // 'premade' | 'cloned' | 'generated' | ...
-  preview_url?: string; // 미리 듣기 MP3 URL (ElevenLabs CDN)
-  labels: Partial<{
-    accent: string;
-    description: string;
-    age: string;
-    gender: string;
-    use_case: string;
-  }>;
-};
-
-// voice 메타데이터 → UI 라벨 조합 (최대 3개 태그)
-export function buildElevenLabsLabel(v: ElevenLabsVoice): string {
-  const tags = [v.labels.accent, v.labels.use_case, v.labels.description]
-    .filter(Boolean)
-    .map((s) => s!.charAt(0).toUpperCase() + s!.slice(1))
-    .join(' · ');
-  return tags ? `${v.name} — ${tags}` : v.name;
-}
-
-// GET https://api.elevenlabs.io/v1/voices
-// API 키가 틀렸거나 네트워크 오류 시 throw — 호출 측에서 catch 후 폴백
-export async function fetchElevenLabsVoices(apiKey: string): Promise<ElevenLabsVoice[]> {
-  const res = await fetch('https://api.elevenlabs.io/v1/voices', {
-    headers: { 'xi-api-key': apiKey },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`ElevenLabs 인증 실패 (${res.status}): ${body.slice(0, 80)}`);
-  }
-  const data = await res.json();
-  // voices 배열을 name 기준으로 오름차순 정렬
-  return (data.voices as ElevenLabsVoice[]).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-// 하드코딩 폴백 프리셋 — API 패치 실패 시 렌더링
-export const ELEVENLABS_VOICE_PRESETS: { id: string; label: string }[] = [
-  { id: '21m00Tcm4TlvDq8ikWAM', label: 'Rachel — American · Narration · Calm' },
-  { id: 'pNInz6obpgDQGcFmaJgB', label: 'Adam — American · Narration · Deep'   },
-  { id: 'EXAVITQu4vr4xnSDxMaL', label: 'Bella — American · Narration · Soft'  },
-  { id: 'ErXwobaYiN019PkySvjV', label: 'Antoni — American · Narration · Well-rounded' },
-  { id: 'VR6AewLTigWG4xSOukaG', label: 'Arnold — American · Narration · Crisp' },
-  { id: 'ThT5KcBeYPX3keUQqHPh', label: 'Dorothy — British · Narration · Pleasant' },
-];
-
-export async function synthesizeElevenLabsTTS(
-  text: string,
-  voiceId: string,
-  apiKey: string
-): Promise<ArrayBuffer | null> {
-  if (!text.trim()) return null;
-
-  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'xi-api-key': apiKey,
-      'Accept': 'audio/mpeg',
-    },
-    body: JSON.stringify({
-      text,
-      model_id: 'eleven_multilingual_v2',
-      voice_settings: { stability: 0.5, similarity_boost: 0.75 },
-    }),
-  });
-
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`ElevenLabs ${res.status}: ${body.slice(0, 120)}`);
-  }
-  return res.arrayBuffer();
-}
+export type TTSEngine = 'gemini';
 
 // ── Gemini TTS ────────────────────────────────
 // gemini-3.8-flash-lite-tts — @google/genai Interactions API

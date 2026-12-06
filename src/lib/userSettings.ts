@@ -2,7 +2,7 @@
 // 유저별 앱 설정 영구 저장 모듈
 //
 // 저장 구조: localStorage['talksync_user_settings']
-//   { [userId]: { elevenLabsApiKey?: string } }
+//   { [userId]: { customGlossary?, domainPreset? } }
 //
 // 단일 PC 멀티 계정 환경에서 유저별 설정을 안전하게 격리
 // 로그아웃 시 메모리(State)는 즉시 초기화, 로컬스토리지는 보존 (다음 로그인 재사용)
@@ -14,7 +14,6 @@ import type { DomainPresetId } from './domainPresets';
 const STORAGE_KEY = 'talksync_user_settings';
 
 export type UserSettings = {
-  elevenLabsApiKey?: string;
   customGlossary?: GlossaryEntry[];
   domainPreset?: DomainPresetId;
 };

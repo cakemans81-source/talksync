@@ -97,7 +97,7 @@ export function buildAppContentSecurityPolicy(isDev: boolean): string {
     "img-src 'self' app: data: blob: https://lh3.googleusercontent.com",
     "media-src 'self' app: blob: data:",
     "worker-src 'self' app: blob:",
-    `connect-src 'self' app: blob: data: https://*.supabase.co wss://*.supabase.co https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://api.elevenlabs.io${isDev ? ' http://localhost:3000 ws://localhost:3000' : ''}`,
+    `connect-src 'self' app: blob: data: https://*.supabase.co wss://*.supabase.co https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com${isDev ? ' http://localhost:3000 ws://localhost:3000' : ''}`,
     "object-src 'none'",
     "base-uri 'self'",
     "frame-ancestors 'none'",

@@ -101,8 +101,9 @@ try {
   // 5. CSP
   const prodCsp = buildAppContentSecurityPolicy(false);
   assert(
-    'production CSP omits unsafe-eval while preserving wasm-unsafe-eval and core origins',
+    'production CSP omits unsafe-eval while preserving wasm-unsafe-eval, core origins, and omitting elevenlabs',
     !prodCsp.includes("'unsafe-eval'") &&
+      !prodCsp.includes('elevenlabs.io') &&
       prodCsp.includes("'wasm-unsafe-eval'") &&
       prodCsp.includes('wss://generativelanguage.googleapis.com') &&
       prodCsp.includes("object-src 'none'")
