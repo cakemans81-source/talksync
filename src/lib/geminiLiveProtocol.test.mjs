@@ -93,8 +93,21 @@ try {
     systemInstruction: 'Keep product names untranslated.',
   });
   assert(
-    'freshSetup defaults model to Gemini 4 Live Translate',
-    freshSetup.setup.model === 'models/gemini-4-live-translate'
+    'freshSetup defaults model to Gemini 3.5 Live Translate Preview',
+    freshSetup.setup.model === 'models/gemini-3.5-live-translate-preview'
+  );
+  const normalizedLegacyModelSetup = buildLiveSetupMessage({
+    model: 'models/gemini-4-live-translate',
+    translationTargetLanguageCode: 'ko',
+  });
+  const normalizedBareLegacyModelSetup = buildLiveSetupMessage({
+    model: 'gemini-4-live-translate',
+    translationTargetLanguageCode: 'ko',
+  });
+  assert(
+    'legacy invalid gemini-4-live-translate normalizes to models/gemini-3.5-live-translate-preview',
+    normalizedLegacyModelSetup.setup.model === 'models/gemini-3.5-live-translate-preview' &&
+      normalizedBareLegacyModelSetup.setup.model === 'models/gemini-3.5-live-translate-preview'
   );
   assert(
     'freshSetup includes prebuilt speechConfig when explicit voice selected',

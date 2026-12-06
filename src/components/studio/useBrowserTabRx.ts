@@ -197,6 +197,16 @@ export function useBrowserTabRx({
     setMonitorSinkId(earphoneDeviceId);
   }, [earphoneDeviceId, setMonitorSinkId]);
 
+  const hasLiveTrack = useCallback((): boolean => {
+    const audioTrack = browserTabAudio.audioTrack;
+    return (
+      browserTabAudio.state === 'sharing' &&
+      Boolean(browserTabAudio.stream) &&
+      Boolean(audioTrack) &&
+      audioTrack!.readyState === 'live'
+    );
+  }, [browserTabAudio.audioTrack, browserTabAudio.state, browserTabAudio.stream]);
+
   async function start({
     apiKey,
     ephemeralToken,
@@ -217,23 +227,22 @@ export function useBrowserTabRx({
     earphoneDeviceId: string;
     domainPreset?: DomainPresetId;
     customGlossary?: readonly GlossaryEntry[];
-  }) {
+  }): Promise<boolean> {
     if (!apiKey && !ephemeralToken) {
       setBrowserTabRxError('Gemini API 키 또는 시간 이용권이 필요합니다.');
       onMissingApiKey();
-      return;
+      return false;
     }
 
     if (liveActive) {
       setBrowserTabRxError('양방향 Live Translate가 실행 중입니다. 먼저 중지한 뒤 Browser Tab 통역을 시작해 주세요.');
-      return;
+      return false;
     }
 
-    const audioTrack = browserTabAudio.audioTrack;
-    if (browserTabAudio.state !== 'sharing' || !browserTabAudio.stream || !audioTrack || audioTrack.readyState !== 'live') {
+    if (!hasLiveTrack()) {
       setBrowserTabRxState('error');
       setBrowserTabRxError('오디오 track이 없습니다. 먼저 브라우저/탭 오디오를 공유해 주세요.');
-      return;
+      return false;
     }
 
     stopBrowserTabStreamRef.current?.();
@@ -266,11 +275,13 @@ export function useBrowserTabRx({
         translationTargetLanguageCode: targetLanguageCode,
         ...(systemInstruction ? { systemInstruction } : {}),
       });
+      return true;
     } catch (err) {
       browserTabRxStartedRef.current = false;
       browserTabRxWasReadyRef.current = false;
       setBrowserTabRxState('error');
       setBrowserTabRxError(err instanceof Error ? `연결 실패: ${err.message}` : '연결 실패');
+      return false;
     }
   }
 
@@ -286,6 +297,7 @@ export function useBrowserTabRx({
     dubbingEnabled,
     setDubbingEnabled,
     isRunning: () => browserTabRxStartedRef.current,
+    hasLiveTrack,
     rotateEphemeralToken: browserTabGeminiLive.rotateEphemeralToken,
     start,
     stop: () => stopBrowserTabTranslate(undefined, 'stopped'),

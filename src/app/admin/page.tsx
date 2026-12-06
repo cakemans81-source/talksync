@@ -49,7 +49,7 @@ export default function AdminPage() {
   const [tossSecretInput, setTossSecretInput] = useState('');
 
   // 탭 2: 서비스 정책 입력 상태
-  const [liveModelInput, setLiveModelInput] = useState('gemini-4-live-translate');
+  const [liveModelInput, setLiveModelInput] = useState('gemini-3.5-live-translate-preview');
   const [trialMinutesInput, setTrialMinutesInput] = useState('10');
   const [holdMinutesInput, setHoldMinutesInput] = useState('5');
   const [graceSecondsInput, setGraceSecondsInput] = useState('5');
@@ -615,25 +615,25 @@ export default function AdminPage() {
                     <div className="flex items-center gap-1.5 flex-wrap pt-1">
                       <button
                         type="button"
-                        onClick={() => setLiveModelInput('gemini-4-live-translate')}
+                        onClick={() => setLiveModelInput('gemini-3.5-live-translate-preview')}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
-                          liveModelInput === 'gemini-4-live-translate'
+                          liveModelInput === 'gemini-3.5-live-translate-preview'
                             ? 'bg-indigo-600 text-white border-indigo-600'
                             : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border-zinc-200'
                         }`}
                       >
-                        gemini-4-live-translate (권장 · GA)
+                        gemini-3.5-live-translate-preview (권장 · 실시간 통역/음성복제)
                       </button>
                       <button
                         type="button"
-                        onClick={() => setLiveModelInput('gemini-3.5-live-translate-preview')}
+                        onClick={() => setLiveModelInput('gemini-3.8-live')}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${
-                          liveModelInput === 'gemini-3.5-live-translate-preview'
+                          liveModelInput === 'gemini-3.8-live'
                             ? 'bg-zinc-900 text-white border-zinc-900'
                             : 'bg-zinc-50 hover:bg-zinc-100 text-zinc-600 border-zinc-200'
                         }`}
                       >
-                        gemini-3.5-live-translate-preview (구버전)
+                        gemini-3.8-live (범용 음성 에이전트)
                       </button>
                     </div>
                   </div>

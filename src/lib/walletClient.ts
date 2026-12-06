@@ -4,6 +4,7 @@ import {
   getOrCreateTrialDeviceHash,
 } from './authSafeguards';
 import { PRODUCTION_WEB_URL } from './release';
+import { normalizeGeminiLiveTranslateModelId } from './geminiModels';
 import { getSupabaseClient } from './supabase';
 
 export type WalletSnapshot = {
@@ -152,7 +153,9 @@ export async function fetchOrInitWallet(): Promise<FetchWalletResult> {
         trialGranted: Boolean(payload.trialGranted),
         totalPurchasedSeconds: Number(payload.totalPurchasedSeconds ?? 0),
         totalUsedSeconds: Number(payload.totalUsedSeconds ?? 0),
-        liveModel: String(payload.liveModel ?? 'gemini-4-live-translate'),
+        liveModel: normalizeGeminiLiveTranslateModelId(
+          typeof payload.liveModel === 'string' ? payload.liveModel : undefined
+        ),
         holdSeconds: Number(payload.holdSeconds ?? 300),
         managedEnabled: payload.managedEnabled !== false,
         tossClientKey: typeof payload.tossClientKey === 'string' ? payload.tossClientKey : '',

@@ -1,6 +1,7 @@
 import {
   GEMINI_LIVE_TRANSLATE_CONTEXT_WINDOW_COMPRESSION,
   GEMINI_LIVE_TRANSLATE_MODEL,
+  normalizeGeminiLiveTranslateModel,
 } from './geminiModels';
 
 export const WS_ENDPOINT_API_KEY =
@@ -123,7 +124,7 @@ export function buildLiveSetupMessage(opts: LiveSetupOptions) {
 
   return {
     setup: {
-      model: opts.model ?? GEMINI_LIVE_TRANSLATE_MODEL,
+      model: opts.model ? normalizeGeminiLiveTranslateModel(opts.model) : GEMINI_LIVE_TRANSLATE_MODEL,
       generationConfig,
       contextWindowCompression: GEMINI_LIVE_TRANSLATE_CONTEXT_WINDOW_COMPRESSION,
       sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},

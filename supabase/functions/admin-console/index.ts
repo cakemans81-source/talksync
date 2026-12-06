@@ -6,6 +6,17 @@ import {
   resolveServerSecret,
 } from '../_shared/secrets.ts';
 
+const DEFAULT_LIVE_MODEL = 'gemini-3.5-live-translate-preview';
+
+function normalizeLiveModel(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const stripped = s.startsWith('models/') ? s.slice('models/'.length) : s;
+  if (!stripped || stripped === 'gemini-4-live-translate') {
+    return DEFAULT_LIVE_MODEL;
+  }
+  return stripped;
+}
+
 type AdminAction =
   | 'overview'
   | 'save_secrets'
@@ -227,7 +238,7 @@ Deno.serve(async (req: Request) => {
           role: String(adminRow.role),
         },
         config: {
-          liveModel: String(cfg.live_model ?? 'gemini-4-live-translate'),
+          liveModel: normalizeLiveModel(cfg.live_model),
           trialGrantSeconds: Number(cfg.trial_grant_seconds ?? 600),
           holdSeconds: Number(cfg.hold_seconds ?? 300),
           graceMs: Number(cfg.grace_ms ?? 5000),
@@ -379,7 +390,7 @@ Deno.serve(async (req: Request) => {
 
     // ── 4. update_config ───────────────────────────────────────────
     if (action === 'update_config') {
-      const liveModel = typeof body.liveModel === 'string' ? body.liveModel.trim() : '';
+      const liveModel = normalizeLiveModel(body.liveModel);
       const trialGrantSeconds = Math.floor(Number(body.trialGrantSeconds));
       const holdSeconds = Math.floor(Number(body.holdSeconds));
       const graceMs = Math.floor(Number(body.graceMs));

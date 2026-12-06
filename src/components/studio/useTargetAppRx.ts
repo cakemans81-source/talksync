@@ -40,6 +40,7 @@ export function useTargetAppRx({
     disconnect: disconnectLive,
     disableCustomTTS,
     sendAudioChunk,
+    sendAudioStreamEnd,
     setSubtitleCallback,
     setTranscriptCallback,
   } = geminiLive;
@@ -51,6 +52,7 @@ export function useTargetAppRx({
   const dubbingEnabledRef = useRef(true);
   const startedRef = useRef(false);
   const wasReadyRef = useRef(false);
+  const capturedPidRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSubtitleCallback(onSubtitle ?? null);
@@ -83,6 +85,13 @@ export function useTargetAppRx({
 
     if (geminiLive.state === 'ready' && !wasReadyRef.current) {
       wasReadyRef.current = true;
+      // setupComplete 수신 이후에만 WASAPI 앱 오디오(100ms 16kHz PCM16)를 전송한다.
+      setChunkHandler((chunk) => {
+        sendAudioChunk(chunk.pcmBase64, 16000);
+        if (chunk.streamEnded) {
+          sendAudioStreamEnd();
+        }
+      });
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setRxState('translating');
       setRxError(null);
@@ -105,16 +114,22 @@ export function useTargetAppRx({
       setRxState('stopped');
       setRxError('Gemini Live Translate 연결이 종료되었습니다.');
     }
-  }, [geminiLive.state, geminiLive.error, disconnectLive, setChunkHandler]);
+  }, [geminiLive.state, geminiLive.error, disconnectLive, sendAudioChunk, sendAudioStreamEnd, setChunkHandler]);
 
-  // 캡처가 외부 요인(대상 앱 종료 등)으로 멈추면 통역도 정리
+  // 캡처 상태 동기화 및 외부 요인(대상 앱 종료 등)으로 멈추면 통역도 정리
   useEffect(() => {
+    if (appAudio.state === 'capturing') {
+      capturedPidRef.current = appAudio.selectedPid ?? null;
+    } else if (appAudio.state !== 'starting') {
+      capturedPidRef.current = null;
+    }
+
     if (!startedRef.current) return;
     if (appAudio.state !== 'capturing' && appAudio.state !== 'starting') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       stop(appAudio.error ?? '앱 오디오 캡처가 종료되어 통역을 중지했습니다.', 'stopped');
     }
-  }, [appAudio.state, appAudio.error, stop]);
+  }, [appAudio.state, appAudio.selectedPid, appAudio.error, stop]);
 
   useEffect(() => {
     return () => {
@@ -135,6 +150,35 @@ export function useTargetAppRx({
     const clamped = Math.max(0, Math.min(100, sourceVolumePercent));
     setDuckVolume(shouldDuck ? clamped : 100);
   }, [rxState, dubbingEnabled, sourceVolumePercent, setDuckVolume]);
+
+  const ensureCapture = useCallback(
+    async (pid?: number): Promise<boolean> => {
+      const targetPid = pid ?? appAudio.selectedPid;
+      if (!targetPid) {
+        setRxState('error');
+        setRxError('캡처할 Windows 앱을 먼저 선택해 주세요.');
+        return false;
+      }
+
+      if (
+        (appAudio.state === 'capturing' && appAudio.selectedPid === targetPid) ||
+        capturedPidRef.current === targetPid
+      ) {
+        return true;
+      }
+
+      const captured = await startCapture(targetPid);
+      if (!captured) {
+        capturedPidRef.current = null;
+        setRxState('error');
+        return false;
+      }
+
+      capturedPidRef.current = targetPid;
+      return true;
+    },
+    [appAudio.selectedPid, appAudio.state, startCapture]
+  );
 
   async function start({
     apiKey,
@@ -160,43 +204,29 @@ export function useTargetAppRx({
     domainPreset?: DomainPresetId;
     customGlossary?: readonly GlossaryEntry[];
     pid?: number;
-  }) {
+  }): Promise<boolean> {
     if (!apiKey && !ephemeralToken) {
       setRxError('Gemini API 키 또는 시간 이용권이 필요합니다.');
       onMissingApiKey();
-      return;
+      return false;
     }
 
     if (liveActive) {
       setRxError('양방향 Live Translate가 실행 중입니다. 먼저 중지해 주세요.');
-      return;
+      return false;
     }
 
     if (browserTabActive) {
       setRxError('브라우저/탭 오디오 통역이 실행 중입니다. 먼저 중지해 주세요.');
-      return;
+      return false;
     }
 
-    const targetPid = pid ?? appAudio.selectedPid;
-    if (!targetPid) {
-      setRxState('error');
-      setRxError('캡처할 Windows 앱을 먼저 선택해 주세요.');
-      return;
+    const captureReady = await ensureCapture(pid);
+    if (!captureReady) {
+      return false;
     }
 
-    if (appAudio.state !== 'capturing' || appAudio.selectedPid !== targetPid) {
-      const captured = await startCapture(targetPid);
-      if (!captured) {
-        setRxState('error');
-        return;
-      }
-    }
-
-    // WASAPI 앱 오디오(100ms 16kHz PCM16)를 VAD 재가공 없이 직접 연속 전달
-    setChunkHandler((chunk) => {
-      sendAudioChunk(chunk.pcmBase64, 16000);
-    });
-
+    setChunkHandler(null);
     startedRef.current = true;
     wasReadyRef.current = false;
     setRxState('connecting');
@@ -225,12 +255,14 @@ export function useTargetAppRx({
         translationTargetLanguageCode: targetLanguageCode,
         ...(systemInstruction ? { systemInstruction } : {}),
       });
+      return true;
     } catch (err) {
       startedRef.current = false;
       wasReadyRef.current = false;
       setChunkHandler(null);
       setRxState('error');
       setRxError(err instanceof Error ? `연결 실패: ${err.message}` : '연결 실패');
+      return false;
     }
   }
 
@@ -246,10 +278,12 @@ export function useTargetAppRx({
     dubbingEnabled,
     setDubbingEnabled,
     isRunning: () => startedRef.current,
+    ensureCapture,
     rotateEphemeralToken: geminiLive.rotateEphemeralToken,
     start,
     stop: () => stop(undefined, 'stopped'),
     stopAll: async () => {
+      capturedPidRef.current = null;
       stop(undefined, 'stopped');
       await stopCapture();
     },

@@ -2,6 +2,17 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { resolveServerSecret } from '../_shared/secrets.ts';
 
+const DEFAULT_LIVE_MODEL = 'gemini-3.5-live-translate-preview';
+
+function normalizeLiveModel(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const stripped = s.startsWith('models/') ? s.slice('models/'.length) : s;
+  if (!stripped || stripped === 'gemini-4-live-translate') {
+    return DEFAULT_LIVE_MODEL;
+  }
+  return stripped;
+}
+
 type HoldRpcResult = {
   holdId: string;
   heldSeconds: number;
@@ -145,7 +156,7 @@ Deno.serve(async (req: Request) => {
           holdId: existingHold.id,
           heldSeconds: existingHold.held_seconds,
           remainingBalanceSeconds: Number(walletRow?.balance_seconds ?? 0),
-          liveModel: String(cfg?.live_model ?? 'gemini-4-live-translate'),
+          liveModel: normalizeLiveModel(cfg?.live_model),
           expiresAt: existingHold.expires_at,
           reusedHold: true,
         });
@@ -206,7 +217,7 @@ Deno.serve(async (req: Request) => {
       holdId: hold.holdId,
       heldSeconds: hold.heldSeconds,
       remainingBalanceSeconds: hold.remainingBalanceSeconds,
-      liveModel: hold.liveModel,
+      liveModel: normalizeLiveModel(hold.liveModel),
       expiresAt: hold.expiresAt,
       reusedHold: false,
     });

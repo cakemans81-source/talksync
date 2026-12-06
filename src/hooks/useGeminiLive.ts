@@ -253,6 +253,8 @@ export function useGeminiLive() {
   const connectSeqRef = useRef(0);
   // 진행 중인 connect() Promise — 중복 호출 시 같은 Promise를 반환 (소켓 이중 생성 방지)
   const connectPromiseRef = useRef<Promise<void> | null>(null);
+  // BidiGenerateContentSetupComplete 수신 전에는 realtimeInput 전송 금지
+  const setupReadyRef = useRef<boolean>(false);
 
   const earphoneSinkReadyRef = useRef<boolean>(true);
 
@@ -389,7 +391,8 @@ export function useGeminiLive() {
       raw: string,
       processor: ReturnType<typeof createLiveMessageProcessor>,
       ws: WebSocket,
-      isCurrent: () => boolean
+      isCurrent: () => boolean,
+      onSetupComplete?: () => void
     ) => {
       let msg: LiveServerMessage;
       try {
@@ -417,6 +420,9 @@ export function useGeminiLive() {
       // ── 1) setupComplete: 세션 준비 완료 ──────────────────
       if (dispatch.setupComplete) {
         console.log('[GeminiLive] setupComplete ✓ — 오디오 스트리밍 준비 완료');
+        setupReadyRef.current = true;
+        reconnectCountRef.current = 0; // 실제 세션 setup 완료 시점에만 재시도 카운터 초기화
+        onSetupComplete?.();
         setState('ready');
         return;
       }
@@ -478,6 +484,7 @@ export function useGeminiLive() {
       const isStale = () => connectSeqRef.current !== seq;
 
       configRef.current = config;
+      setupReadyRef.current = false;
       setState('connecting');
       setError(null);
       setTxError(null);
@@ -544,13 +551,11 @@ export function useGeminiLive() {
 
       // onerror/onclose 중복 setState 방지
       let didError = false;
-      // 이 소켓이 한 번이라도 열렸는지 — 사용자 connect()의 최초 시도가 열리기 전에 실패하면 재시도하지 않음
-      let opened = false;
+      // setupComplete 수신 여부 — WS handshake(onopen) 후 setup 거절 시 무한 재연결 방지
+      let setupCompleted = false;
 
       ws.onopen = () => {
         if (!isCurrent()) return;
-        opened = true;
-        reconnectCountRef.current = 0; // 연결 성공 → 재시도 카운터 초기화
 
         if (handoverTimerRef.current) {
           clearTimeout(handoverTimerRef.current);
@@ -577,12 +582,15 @@ export function useGeminiLive() {
 
       ws.onmessage = (ev) => {
         if (!isCurrent()) return;
+        const markSetupComplete = () => {
+          setupCompleted = true;
+        };
         // Gemini Live는 JSON string 또는 Blob으로 메시지를 전송할 수 있음
         if (typeof ev.data === 'string') {
-          handleMessage(ev.data, processor, ws, isCurrent);
+          handleMessage(ev.data, processor, ws, isCurrent, markSetupComplete);
         } else if (ev.data instanceof Blob) {
           ev.data.text().then((text) => {
-            if (isCurrent()) handleMessage(text, processor, ws, isCurrent);
+            if (isCurrent()) handleMessage(text, processor, ws, isCurrent, markSetupComplete);
           }).catch(() => {});
         }
       };
@@ -598,6 +606,7 @@ export function useGeminiLive() {
       ws.onclose = (ev) => {
         if (!isCurrent()) return;
         wsRef.current = null;
+        setupReadyRef.current = false;
         if (keepaliveTimerRef.current) {
           clearInterval(keepaliveTimerRef.current);
           keepaliveTimerRef.current = null;
@@ -629,10 +638,19 @@ export function useGeminiLive() {
           return;
         }
 
-        // 예상치 못한 연결 끊김 → 자동 재연결 (최대 3회, sessionResumption 핸들 유지)
+        // 예상치 못한 연결 끊김 → 자동 재연결 (setupComplete 이전 실패 / 치명적 정책·모델 오류 / 1회용 토큰 미복구 상태는 즉시 중단)
         const MAX_RETRIES = 3;
-        const initialAttemptFailed = !opened && reconnectCountRef.current === 0;
-        if (!initialAttemptFailed && reconnectCountRef.current < MAX_RETRIES && configRef.current) {
+        const initialSetupFailed = !setupCompleted && reconnectCountRef.current === 0;
+        const fatalCloseCode = ev.code === 1007 || ev.code === 1008;
+        const cannotReuseEphemeral =
+          Boolean(configRef.current?.ephemeralToken) && !sessionResumptionHandleRef.current;
+        if (
+          !initialSetupFailed &&
+          !fatalCloseCode &&
+          !cannotReuseEphemeral &&
+          reconnectCountRef.current < MAX_RETRIES &&
+          configRef.current
+        ) {
           const delay = Math.pow(2, reconnectCountRef.current) * 1000; // 1s, 2s, 4s
           reconnectCountRef.current += 1;
           console.log(`[GeminiLive] ${delay / 1000}초 후 자동 재연결 시도 (${reconnectCountRef.current}/${MAX_RETRIES})`);
@@ -649,12 +667,10 @@ export function useGeminiLive() {
         } else {
           reconnectCountRef.current = 0;
           sessionResumptionHandleRef.current = null;
-          if (didError) {
-            setError(GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE);
-            setState('error');
-          } else if (ev.code !== 1000) {
+          if (didError || ev.code !== 1000) {
             const reason = ev.reason ? ` (${ev.reason})` : '';
-            const msg = `${GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE} [close ${ev.code}${reason}]`;
+            const closeDetail = ev.code !== 1000 ? ` [close ${ev.code}${reason}]` : '';
+            const msg = `${GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE}${closeDetail}`;
             console.error('[GeminiLive]', msg);
             setError(msg);
             setState('error');
@@ -733,7 +749,7 @@ export function useGeminiLive() {
       wavInputAccRef.current.pushInt16Bytes(bytes);
     }
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !setupReadyRef.current) return;
 
     const rate = inputSampleRate ?? configRef.current?.inputSampleRate ?? 16000;
     ws.send(
@@ -750,7 +766,7 @@ export function useGeminiLive() {
 
   const sendAudioStreamEnd = useCallback(() => {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !setupReadyRef.current) return;
     ws.send(
       JSON.stringify({
         realtimeInput: {
@@ -831,6 +847,7 @@ export function useGeminiLive() {
   const disconnect = useCallback(() => {
     intentionalDisconnectRef.current = true;
     handoverPendingRef.current = false;
+    setupReadyRef.current = false;
     sessionResumptionHandleRef.current = null;
     connectSeqRef.current += 1;
     connectPromiseRef.current = null;

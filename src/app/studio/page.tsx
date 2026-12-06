@@ -781,6 +781,9 @@ export default function StudioPage() {
       return;
     }
 
+    const captureReady = await targetAppRx.ensureCapture();
+    if (!captureReady) return;
+
     const creds = await acquireCredentials(
       'rx',
       (nextToken) => targetAppRx.rotateEphemeralToken(nextToken),
@@ -792,7 +795,7 @@ export default function StudioPage() {
     );
     if (!creds) return;
 
-    await targetAppRx.start({
+    const ok = await targetAppRx.start({
       apiKey: creds.apiKey,
       ephemeralToken: creds.ephemeralToken,
       model: creds.model,
@@ -804,6 +807,9 @@ export default function StudioPage() {
       domainPreset,
       customGlossary,
     });
+    if (!ok) {
+      void managed.releaseChannelSession('rx', true);
+    }
   }
 
   function handleStartBrowserTab() {
@@ -821,6 +827,10 @@ export default function StudioPage() {
       setLiveToast('원클릭 양방향 치환이 실행 중입니다. 먼저 중지해 주세요.');
       return;
     }
+    if (!browserTabRx.hasLiveTrack()) {
+      setLiveToast('오디오 트랙이 없습니다. 먼저 브라우저/탭 오디오를 공유해 주세요.');
+      return;
+    }
 
     const creds = await acquireCredentials(
       'rx',
@@ -833,7 +843,7 @@ export default function StudioPage() {
     );
     if (!creds) return;
 
-    await browserTabRx.start({
+    const ok = await browserTabRx.start({
       apiKey: creds.apiKey,
       ephemeralToken: creds.ephemeralToken,
       model: creds.model,
@@ -844,6 +854,9 @@ export default function StudioPage() {
       domainPreset,
       customGlossary,
     });
+    if (!ok) {
+      void managed.releaseChannelSession('rx', true);
+    }
   }
 
   // Isolation hard-gate is source of truth; virtualCableReady remains for banner timing only
@@ -864,7 +877,25 @@ export default function StudioPage() {
 
   const wasRxActiveRef = useRef(false);
   const wasTxActiveRef = useRef(false);
-  const { releaseChannelSession } = managed;
+  const { releaseChannelSession, markSessionReady } = managed;
+
+  useEffect(() => {
+    const anyReady =
+      (liveActive && geminiLive.state === 'ready') ||
+      browserTabRx.panelLiveState === 'translating' ||
+      targetAppRx.panelLiveState === 'translating' ||
+      micTx.txState === 'transmitting';
+    if (anyReady) {
+      markSessionReady();
+    }
+  }, [
+    liveActive,
+    geminiLive.state,
+    browserTabRx.panelLiveState,
+    targetAppRx.panelLiveState,
+    micTx.txState,
+    markSessionReady,
+  ]);
 
   useEffect(() => {
     if (wasRxActiveRef.current && !isRxActive) {

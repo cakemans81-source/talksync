@@ -41,6 +41,7 @@ type ActiveSessionContext = {
   baseBalanceSeconds: number;
   warnedHour: boolean;
   warnedLow1m: boolean;
+  everReady: boolean;
   channels: Map<ManagedChannelId, ChannelHandler>;
 };
 
@@ -219,7 +220,8 @@ export function useManagedLiveSession({
     if (!ctx || settlingRef.current) return;
     settlingRef.current = true;
     try {
-      const settled = await settleLiveSessionHold(ctx.holdId, forceFullRefund);
+      const effectiveFullRefund = forceFullRefund || !ctx.everReady;
+      const settled = await settleLiveSessionHold(ctx.holdId, effectiveFullRefund);
       if (settled.ok) {
         setWallet((prev) =>
           prev
@@ -447,6 +449,7 @@ export function useManagedLiveSession({
           baseBalanceSeconds,
           warnedHour: false,
           warnedLow1m: false,
+          everReady: false,
           channels,
         };
         activeRef.current = ctx;
@@ -538,6 +541,12 @@ export function useManagedLiveSession({
     [endManagedSession]
   );
 
+  const markSessionReady = useCallback(() => {
+    if (activeRef.current) {
+      activeRef.current.everReady = true;
+    }
+  }, []);
+
   const beginManagedSession = useCallback(
     async (handlers: ChannelHandler) => acquireChannelSession('rx', handlers),
     [acquireChannelSession]
@@ -551,7 +560,7 @@ export function useManagedLiveSession({
       const ctx = activeRef.current;
       activeRef.current = null;
       if (ctx) {
-        void settleLiveSessionHold(ctx.holdId, false);
+        void settleLiveSessionHold(ctx.holdId, !ctx.everReady);
       }
     };
   }, [clearTimers]);
@@ -579,6 +588,7 @@ export function useManagedLiveSession({
     openBillingPage,
     acquireChannelSession,
     releaseChannelSession,
+    markSessionReady,
     beginManagedSession,
     endManagedSession,
   };

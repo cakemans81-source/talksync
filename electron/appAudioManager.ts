@@ -150,6 +150,9 @@ export class AppAudioCaptureManager {
     this.stopping = true;
     this.child = null;
     try {
+      if (proc.stdin.writable) {
+        proc.stdin.write('VOL 100\n');
+      }
       proc.stdin.end();
     } catch {
       // ignore

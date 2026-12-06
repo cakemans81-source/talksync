@@ -531,6 +531,7 @@ public:
                 if (it == saved_.end()) {
                     float orig = 1.0f;
                     if (FAILED(simpleVol->GetMasterVolume(&orig))) orig = 1.0f;
+                    if (orig < 0.05f) orig = 1.0f; // Recover cleanly if a previous helper crashed while ducked
                     it = saved_.emplace(key, orig).first;
                 }
 
