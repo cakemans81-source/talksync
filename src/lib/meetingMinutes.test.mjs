@@ -92,9 +92,11 @@ try {
     domainLabel: '제조·도면·견적',
   });
   assert(
-    'buildMeetingSummaryPrompt enforces 4 structured headings and non-hallucination rule',
-    prompt.includes('### 💰 단가 · 수량(MOQ) · 납기 · 스펙 합의사항') &&
-      prompt.includes('Never invent or extrapolate unstated figures') &&
+    'buildMeetingSummaryPrompt uses natural summary headings without rigid B2B template',
+    prompt.includes('### 📌 핵심 요약') &&
+      prompt.includes('### 📝 주요 내용 정리') &&
+      !prompt.includes('단가 · 수량(MOQ)') &&
+      prompt.includes('Never invent or extrapolate unstated information') &&
       prompt.includes('Me(Tx): 납기는 2주 이내로 가능할까요? => Can you deliver within 2 weeks?')
   );
 

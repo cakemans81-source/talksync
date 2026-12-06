@@ -66,7 +66,7 @@ export function MeetingSummaryModal({
       <div className="bg-white rounded-3xl border border-zinc-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-zinc-900">✨ AI 회의록 · 단가/납기 요약</h2>
+            <h2 className="text-base font-bold text-zinc-900">✨ AI 핵심 요약 정리</h2>
             <p className="text-xs text-zinc-500 mt-0.5">
               기록된 대본 {turns.length}건 기준 ({myLangLabel} ⇄ {peerLangLabel}) · 서버 미보관(`store: false`)
             </p>
@@ -89,7 +89,7 @@ export function MeetingSummaryModal({
                 disabled={loading || turns.length === 0}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-zinc-300 text-white text-xs font-semibold transition"
               >
-                {loading ? 'AI 회의록 생성 중...' : summary ? '✨ AI 요약 다시 생성' : '✨ AI 회의록 생성'}
+                {loading ? 'AI 요약 정리 중...' : summary ? '✨ AI 요약 다시 생성' : '✨ AI 요약 생성'}
               </button>
               {summary && (
                 <button
@@ -126,7 +126,7 @@ export function MeetingSummaryModal({
           {loading ? (
             <div className="py-12 flex flex-col items-center justify-center gap-3 bg-zinc-50 border border-zinc-200 rounded-2xl">
               <span className="w-7 h-7 border-2 border-zinc-300 border-t-indigo-600 rounded-full animate-spin" />
-              <p className="text-xs text-zinc-500">Gemini 3.8 Flash가 핵심 논의·단가·납기·액션아이템을 정리 중입니다...</p>
+              <p className="text-xs text-zinc-500">Gemini 3.8 Flash가 대화 핵심 내용을 깔끔하게 요약·정리 중입니다...</p>
             </div>
           ) : summary ? (
             <div className="bg-indigo-50/40 border border-indigo-200/80 rounded-2xl p-5 space-y-2">
@@ -141,7 +141,7 @@ export function MeetingSummaryModal({
             </div>
           ) : (
             <div className="py-8 text-center bg-zinc-50 border border-dashed border-zinc-200 rounded-2xl text-xs text-zinc-500">
-              상단 <strong>[✨ AI 회의록 생성]</strong> 버튼을 누르면 대화 내용에서 핵심 요약, 단가/MOQ/납기, 후속 조치를 정리해 드립니다.
+              상단 <strong>[✨ AI 요약 생성]</strong> 버튼을 누르면 대화나 영상의 핵심 내용을 보기 쉽게 요약·정리해 드립니다.
             </div>
           )}
 

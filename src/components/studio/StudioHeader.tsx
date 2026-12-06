@@ -1,3 +1,5 @@
+import type { MouseEvent } from 'react';
+import Link from 'next/link';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import LanguageSelectPopover from './LanguageSelectPopover';
 import {
@@ -79,11 +81,39 @@ export function StudioHeader({
 
   const hasCustomSetting = glossaryCount > 0 || domainPreset !== 'general';
 
+  function handleNavigateHome(e: MouseEvent<HTMLAnchorElement>) {
+    if (active && !window.confirm('진행 중인 통역이 중지됩니다. 메인 페이지로 이동할까요?')) {
+      e.preventDefault();
+    }
+  }
+
   return (
     <header className="flex items-center justify-between px-5 py-3 bg-white border-b border-zinc-100 gap-3 flex-wrap">
-      {/* 좌측: 로고 + 상태 */}
+      {/* 좌측: 로고 + 메인 이동 + 상태 */}
       <div className="flex items-center gap-2.5">
-        <span className="text-lg font-bold text-zinc-900 tracking-tight">TalkSync</span>
+        {isElectron ? (
+          <span className="text-lg font-bold text-zinc-900 tracking-tight">TalkSync</span>
+        ) : (
+          <>
+            <Link
+              href="/"
+              onClick={handleNavigateHome}
+              title="메인 페이지로 이동"
+              className="text-lg font-bold text-zinc-900 hover:text-indigo-600 tracking-tight transition-colors"
+            >
+              TalkSync
+            </Link>
+            <Link
+              href="/"
+              onClick={handleNavigateHome}
+              title="메인 페이지로 돌아가기"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 transition-colors"
+            >
+              <span aria-hidden="true">←</span>
+              <span>메인</span>
+            </Link>
+          </>
+        )}
         <div
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
             active ? 'bg-indigo-50 text-indigo-700' : 'bg-zinc-100 text-zinc-500'

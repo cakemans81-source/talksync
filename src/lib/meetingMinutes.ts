@@ -103,17 +103,19 @@ export function buildMeetingSummaryPrompt(
       dialogueBlock.slice(dialogueBlock.length - MAX_SUMMARY_PROMPT_CHARS);
   }
 
-  const domainNote = opts.domainLabel ? `Domain context: ${opts.domainLabel}.` : '';
+  const domainNote =
+    opts.domainLabel && !opts.domainLabel.startsWith('일반')
+      ? `Terminology context: ${opts.domainLabel} (use only to interpret domain terms accurately; do NOT force domain-specific sections if not discussed).`
+      : '';
 
   return [
-    `You are an accurate B2B meeting & sourcing minutes assistant. Write the entire summary in ${opts.outputLanguageLabel}.`,
+    `You are a clear, accurate conversation and content summary assistant. Write the entire summary in ${opts.outputLanguageLabel}.`,
     domainNote,
-    'Strict rule: ONLY state facts, numbers, unit prices, MOQ, materials, tolerances, dates, and action items explicitly present in the transcript below. Never invent or extrapolate unstated figures. If no pricing/MOQ/schedule terms were discussed, state "언급 없음" under that section.',
-    'Format the output cleanly using these exact 4 Markdown headings:',
-    '### 📋 핵심 논의 요약',
-    '### 💰 단가 · 수량(MOQ) · 납기 · 스펙 합의사항',
-    '### ✅ 후속 조치 (Action Items)',
-    '### ⚠️ 미결 사항 및 리스크',
+    'Strict rule: ONLY summarize facts, points, numbers, and details explicitly present in the transcript below. Never invent or extrapolate unstated information.',
+    'Organize the summary naturally based on what was actually discussed, without rigid templates or empty placeholder sections (never output "언급 없음"):',
+    '- Start with "### 📌 핵심 요약" (2–4 concise sentences summarizing the overall topic and key takeaways).',
+    '- Follow with "### 📝 주요 내용 정리" (clean bullet points grouped naturally by topic or flow; include any important figures, facts, or agreements naturally here).',
+    '- ONLY IF concrete follow-up tasks, schedules, or action items were explicitly discussed, add "### ✅ 향후 일정 · 할 일" at the end; omit this heading completely if none were mentioned.',
     '',
     'Transcript:',
     dialogueBlock || '(No speech recorded)',

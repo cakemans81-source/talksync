@@ -73,7 +73,7 @@ export function SubtitleFeed({
                 onClick={onOpenSummary}
                 className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
               >
-                ✨ AI 회의록 요약
+                ✨ AI 요약 정리
               </button>
             )}
             {onCopyTranscript && (
