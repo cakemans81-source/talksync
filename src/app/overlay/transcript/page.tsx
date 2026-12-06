@@ -1,26 +1,24 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  OverlayMoveHandle,
+  OverlayResizableShell,
+  useOverlayPointerDrag,
+} from '@/components/overlay/OverlayResizableShell';
 import type { OverlaySubtitlePayload, OverlayWindowState } from '@/types/electron';
 
-type FontScale = 'sm' | 'md' | 'lg';
+const TRANSCRIPT_FONT_SIZES = [12, 14, 16, 18, 22] as const;
+type TranscriptFontPx = (typeof TRANSCRIPT_FONT_SIZES)[number];
 type OpacityPreset = '65' | '85' | '95';
 
-const FONT_CLASS: Record<FontScale, { label: string; source: string; translated: string }> = {
-  sm: { label: 'S', source: 'text-[11px]', translated: 'text-[13px]' },
-  md: { label: 'M', source: 'text-xs', translated: 'text-sm' },
-  lg: { label: 'L', source: 'text-[13px]', translated: 'text-[15px]' },
-};
+const TRANSCRIPT_FONT_STORAGE_KEY = 'talksync_transcript_overlay_font_px_v1';
 
 const BG_CLASS: Record<OpacityPreset, string> = {
   '65': 'bg-zinc-950/65',
   '85': 'bg-zinc-950/85',
   '95': 'bg-zinc-950/95',
 };
-
-function dragRegionStyle(draggable: boolean): CSSProperties {
-  return { WebkitAppRegion: draggable ? 'drag' : 'no-drag' } as CSSProperties;
-}
 
 export default function TranscriptOverlayPage() {
   const [payload, setPayload] = useState<OverlaySubtitlePayload>({
@@ -33,16 +31,31 @@ export default function TranscriptOverlayPage() {
     clickThrough: false,
     transcriptOpen: true,
   });
-  const [fontScale, setFontScale] = useState<FontScale>('md');
+  const [fontPx, setFontPx] = useState<TranscriptFontPx>(14);
+  const [showFontPicker, setShowFontPicker] = useState(false);
   const [opacity, setOpacity] = useState<OpacityPreset>('85');
   const endRef = useRef<HTMLDivElement>(null);
+
+  const headerDragHandlers = useOverlayPointerDrag('move', Boolean(winState.clickThrough));
 
   useEffect(() => {
     document.documentElement.classList.add('overlay-transparent');
 
+    const hydrateTimer = window.setTimeout(() => {
+      try {
+        const savedPx = Number(window.localStorage.getItem(TRANSCRIPT_FONT_STORAGE_KEY));
+        if (TRANSCRIPT_FONT_SIZES.includes(savedPx as TranscriptFontPx)) {
+          setFontPx(savedPx as TranscriptFontPx);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }, 0);
+
     const api = window.electronAPI;
     if (!api) {
       return () => {
+        window.clearTimeout(hydrateTimer);
         document.documentElement.classList.remove('overlay-transparent');
       };
     }
@@ -53,6 +66,7 @@ export default function TranscriptOverlayPage() {
     const unsubState = api.onOverlayStateChange((next) => setWinState(next));
 
     return () => {
+      window.clearTimeout(hydrateTimer);
       unsubSubtitles();
       unsubState();
       api.setOverlayHoverControls(false);
@@ -64,35 +78,55 @@ export default function TranscriptOverlayPage() {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [payload.subtitles]);
 
-  const fonts = FONT_CLASS[fontScale];
+  const selectFontPx = (nextPx: TranscriptFontPx) => {
+    setFontPx(nextPx);
+    try {
+      window.localStorage.setItem(TRANSCRIPT_FONT_STORAGE_KEY, String(nextPx));
+    } catch {
+      // ignore
+    }
+  };
 
-  const cycleFontScale = () => {
-    setFontScale((prev) => (prev === 'sm' ? 'md' : prev === 'md' ? 'lg' : 'sm'));
+  const stepFontSize = (delta: -1 | 1) => {
+    const idx = TRANSCRIPT_FONT_SIZES.indexOf(fontPx);
+    const nextIdx = Math.max(
+      0,
+      Math.min(TRANSCRIPT_FONT_SIZES.length - 1, (idx === -1 ? 1 : idx) + delta)
+    );
+    selectFontPx(TRANSCRIPT_FONT_SIZES[nextIdx]);
   };
 
   const cycleOpacity = () => {
     setOpacity((prev) => (prev === '65' ? '85' : prev === '85' ? '95' : '65'));
   };
 
+  const sourceFontPx = Math.max(11, fontPx - 2);
+
   return (
     <>
       <style>{'html, body { background: transparent !important; overflow: hidden; }'}</style>
-      <div className="h-screen w-screen p-2 flex flex-col select-text">
+      <OverlayResizableShell clickThrough={Boolean(winState.clickThrough)} className="select-text">
         <div
-          className={`flex-1 min-h-0 w-full rounded-2xl border border-white/15 ${BG_CLASS[opacity]} backdrop-blur-md text-white shadow-2xl px-4 py-3 flex flex-col gap-2.5`}
+          className={`h-full w-full rounded-2xl border border-white/15 ${BG_CLASS[opacity]} backdrop-blur-md text-white shadow-2xl px-4 py-3 flex flex-col gap-2`}
         >
           {/* 상단 바 */}
-          <div
-            className="flex items-center justify-between gap-2 text-[11px] text-zinc-300 shrink-0 pb-1.5 border-b border-white/10"
-            style={dragRegionStyle(!winState.clickThrough)}
-          >
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-300 shrink-0 pb-1.5 border-b border-white/10 flex-wrap">
+            <div
+              className="flex items-center gap-1.5 min-w-0 flex-1 cursor-grab active:cursor-grabbing"
+              {...headerDragHandlers}
+            >
+              <div
+                onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
+                onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
+              >
+                <OverlayMoveHandle compact />
+              </div>
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
                   payload.active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
                 }`}
               />
-              <span className="font-semibold text-white/95 truncate">📄 원문 · 번역 기록</span>
+              <span className="font-semibold text-white/95 truncate">📄 원문 · 번역</span>
               {payload.subtitles.length > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-zinc-200 shrink-0">
                   {payload.subtitles.length}
@@ -102,18 +136,41 @@ export default function TranscriptOverlayPage() {
 
             <div
               className="flex items-center gap-1 shrink-0"
-              style={dragRegionStyle(false)}
               onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
               onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
             >
-              <button
-                type="button"
-                onClick={cycleFontScale}
-                title="글자 크기 변경"
-                className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-zinc-100 transition-colors"
-              >
-                {fonts.label}
-              </button>
+              <div className="inline-flex items-center rounded-lg bg-white/10 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => stepFontSize(-1)}
+                  disabled={fontPx === TRANSCRIPT_FONT_SIZES[0]}
+                  title="글자 작게"
+                  className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFontPicker((prev) => !prev)}
+                  title="폰트 크기 선택"
+                  className={`px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                    showFontPicker
+                      ? 'bg-indigo-500/80 text-white'
+                      : 'hover:bg-white/15 text-zinc-100'
+                  }`}
+                >
+                  {fontPx}px ▾
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepFontSize(1)}
+                  disabled={fontPx === TRANSCRIPT_FONT_SIZES[TRANSCRIPT_FONT_SIZES.length - 1]}
+                  title="글자 크게"
+                  className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
+                >
+                  +
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={cycleOpacity}
@@ -133,10 +190,35 @@ export default function TranscriptOverlayPage() {
             </div>
           </div>
 
+          {showFontPicker && (
+            <div
+              className="flex items-center justify-end gap-1 flex-wrap pb-1.5 border-b border-white/10 shrink-0"
+              onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
+              onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
+            >
+              {TRANSCRIPT_FONT_SIZES.map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => {
+                    selectFontPx(size);
+                    setShowFontPicker(false);
+                  }}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors ${
+                    fontPx === size
+                      ? 'bg-indigo-500 text-white'
+                      : 'bg-white/10 hover:bg-white/20 text-zinc-200'
+                  }`}
+                >
+                  {size}px
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* 스크롤 대본 영역 */}
           <div
-            className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1"
-            style={dragRegionStyle(false)}
+            className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1 select-text"
             onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
             onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
           >
@@ -168,11 +250,17 @@ export default function TranscriptOverlayPage() {
                       </span>
                     </div>
                     {item.sourceText && (
-                      <p className={`${fonts.source} text-zinc-300 leading-relaxed break-words`}>
+                      <p
+                        style={{ fontSize: `${sourceFontPx}px` }}
+                        className="text-zinc-300 leading-relaxed break-words"
+                      >
                         {item.sourceText}
                       </p>
                     )}
-                    <p className={`${fonts.translated} font-medium text-white leading-relaxed break-words`}>
+                    <p
+                      style={{ fontSize: `${fontPx}px` }}
+                      className="font-medium text-white leading-relaxed break-words"
+                    >
                       {item.text || '번역 중...'}
                     </p>
                   </div>
@@ -182,7 +270,7 @@ export default function TranscriptOverlayPage() {
             <div ref={endRef} />
           </div>
         </div>
-      </div>
+      </OverlayResizableShell>
     </>
   );
 }

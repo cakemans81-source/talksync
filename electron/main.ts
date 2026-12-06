@@ -60,10 +60,20 @@ if (process.defaultApp && process.argv.length >= 2) {
 }
 
 type BrowserWindowType = InstanceType<typeof BrowserWindow>;
+type OverlayDragMode = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+const ALLOWED_OVERLAY_DRAG_MODES = new Set<string>(['move', 'n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
 let mainWindow: BrowserWindowType | null = null;
 let overlayWindow: BrowserWindowType | null = null;
 let transcriptOverlayWindow: BrowserWindowType | null = null;
 let overlayClickThrough = false;
+let activeOverlayDrag: {
+  win: BrowserWindowType;
+  mode: OverlayDragMode;
+  startCursor: { x: number; y: number };
+  startBounds: { x: number; y: number; width: number; height: number };
+  minWidth: number;
+  minHeight: number;
+} | null = null;
 let pendingDeepLink: string | null = extractDeepLinkFromArgv(process.argv);
 let cachedUpdateResult: AppUpdateCheckResult | null = null;
 let updateInProgress = false;
@@ -276,7 +286,7 @@ function createOrShowOverlayWindow(): void {
   }
 
   const workArea = screen.getPrimaryDisplay().workArea;
-  const width = 840;
+  const width = 860;
   const height = 185;
   const x = Math.round(workArea.x + (workArea.width - width) / 2);
   const y = Math.round(workArea.y + workArea.height - height - 28);
@@ -287,8 +297,8 @@ function createOrShowOverlayWindow(): void {
     y,
     width,
     height,
-    minWidth: 460,
-    minHeight: 125,
+    minWidth: 360,
+    minHeight: 115,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -327,6 +337,9 @@ function createOrShowOverlayWindow(): void {
   });
 
   overlayWindow.on('closed', () => {
+    if (activeOverlayDrag?.win === overlayWindow) {
+      activeOverlayDrag = null;
+    }
     overlayWindow = null;
     overlayClickThrough = false;
     if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
@@ -399,6 +412,9 @@ function createOrShowTranscriptOverlayWindow(): void {
   });
 
   transcriptOverlayWindow.on('closed', () => {
+    if (activeOverlayDrag?.win === transcriptOverlayWindow) {
+      activeOverlayDrag = null;
+    }
     transcriptOverlayWindow = null;
     broadcastOverlayState();
   });
@@ -670,6 +686,85 @@ ipcMain.on('overlay:push-subtitles', (event, payload: OverlaySubtitlePayload) =>
   if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
     transcriptOverlayWindow.webContents.send('overlay:subtitles', latestOverlayPayload);
   }
+});
+
+ipcMain.on('overlay:drag-start', (event, rawMode: string) => {
+  if (!assertTrustedSender(event)) return;
+  if (typeof rawMode !== 'string' || !ALLOWED_OVERLAY_DRAG_MODES.has(rawMode)) return;
+  const mode = rawMode as OverlayDragMode;
+  if (overlayClickThrough && mode !== 'move') return;
+
+  const senderWin = BrowserWindow.fromWebContents(event.sender);
+  if (!senderWin || senderWin.isDestroyed()) return;
+  if (senderWin !== overlayWindow && senderWin !== transcriptOverlayWindow) return;
+
+  const minSize = senderWin.getMinimumSize();
+  activeOverlayDrag = {
+    win: senderWin,
+    mode,
+    startCursor: screen.getCursorScreenPoint(),
+    startBounds: senderWin.getBounds(),
+    minWidth: minSize[0] || 320,
+    minHeight: minSize[1] || 115,
+  };
+});
+
+ipcMain.on('overlay:drag-move', (event) => {
+  if (!assertTrustedSender(event)) return;
+  if (!activeOverlayDrag) return;
+  const { win, mode, startCursor, startBounds, minWidth, minHeight } = activeOverlayDrag;
+  if (win.isDestroyed()) {
+    activeOverlayDrag = null;
+    return;
+  }
+
+  const cur = screen.getCursorScreenPoint();
+  const dx = cur.x - startCursor.x;
+  const dy = cur.y - startCursor.y;
+
+  if (mode === 'move') {
+    win.setBounds({
+      x: Math.round(startBounds.x + dx),
+      y: Math.round(startBounds.y + dy),
+      width: startBounds.width,
+      height: startBounds.height,
+    });
+    return;
+  }
+
+  let nextX = startBounds.x;
+  let nextY = startBounds.y;
+  let nextWidth = startBounds.width;
+  let nextHeight = startBounds.height;
+
+  if (mode.includes('e')) {
+    nextWidth = Math.max(minWidth, startBounds.width + dx);
+  }
+  if (mode.includes('s')) {
+    nextHeight = Math.max(minHeight, startBounds.height + dy);
+  }
+  if (mode.includes('w')) {
+    const rightEdge = startBounds.x + startBounds.width;
+    nextWidth = Math.max(minWidth, startBounds.width - dx);
+    nextX = rightEdge - nextWidth;
+  }
+  if (mode.includes('n')) {
+    const bottomEdge = startBounds.y + startBounds.height;
+    nextHeight = Math.max(minHeight, startBounds.height - dy);
+    nextY = bottomEdge - nextHeight;
+  }
+
+  win.setBounds({
+    x: Math.round(nextX),
+    y: Math.round(nextY),
+    width: Math.round(nextWidth),
+    height: Math.round(nextHeight),
+  });
+});
+
+ipcMain.on('overlay:drag-end', (event) => {
+  if (!assertTrustedSender(event)) return;
+  activeOverlayDrag = null;
 });
 
 // ── 외부 브라우저 열기 (Google / Kakao OAuth · 결제 페이지) ───────

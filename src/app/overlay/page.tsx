@@ -1,18 +1,20 @@
 'use client';
 
 import { useEffect, useState, type CSSProperties } from 'react';
+import {
+  OverlayMoveHandle,
+  OverlayResizableShell,
+  useOverlayPointerDrag,
+} from '@/components/overlay/OverlayResizableShell';
 import { extractRollingSubtitleTail } from '@/lib/overlaySubtitleFormat';
 import type { OverlaySubtitlePayload, OverlayWindowState } from '@/types/electron';
 
-type FontScale = 'sm' | 'md' | 'lg' | 'xl';
+const FONT_SIZES = [16, 20, 24, 28, 34, 42] as const;
+type SubtitleFontPx = (typeof FONT_SIZES)[number];
 type OpacityPreset = '55' | '75' | '90';
 
-const FONT_CLASS: Record<FontScale, { label: string; sizeClass: string; maxChars: number }> = {
-  sm: { label: 'S', sizeClass: 'text-[18px]', maxChars: 175 },
-  md: { label: 'M', sizeClass: 'text-[22px]', maxChars: 160 },
-  lg: { label: 'L', sizeClass: 'text-[27px]', maxChars: 140 },
-  xl: { label: 'XL', sizeClass: 'text-[32px]', maxChars: 115 },
-};
+const FONT_STORAGE_KEY = 'talksync_overlay_font_px_v1';
+const OPACITY_STORAGE_KEY = 'talksync_overlay_opacity_v1';
 
 const BG_CLASS: Record<OpacityPreset, string> = {
   '55': 'bg-zinc-950/55',
@@ -25,10 +27,6 @@ const SUBTITLE_FONT_STYLE: CSSProperties = {
     "'Pretendard Variable', 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Noto Sans Thai', 'Segoe UI', sans-serif",
 };
 
-function dragRegionStyle(draggable: boolean): CSSProperties {
-  return { WebkitAppRegion: draggable ? 'drag' : 'no-drag' } as CSSProperties;
-}
-
 export default function OverlayPage() {
   const [payload, setPayload] = useState<OverlaySubtitlePayload>({
     subtitles: [],
@@ -40,15 +38,34 @@ export default function OverlayPage() {
     clickThrough: false,
     transcriptOpen: false,
   });
-  const [fontScale, setFontScale] = useState<FontScale>('md');
+  const [fontPx, setFontPx] = useState<SubtitleFontPx>(24);
+  const [showFontPicker, setShowFontPicker] = useState(false);
   const [opacity, setOpacity] = useState<OpacityPreset>('75');
+
+  const headerDragHandlers = useOverlayPointerDrag('move', winState.clickThrough);
 
   useEffect(() => {
     document.documentElement.classList.add('overlay-transparent');
 
+    const hydrateTimer = window.setTimeout(() => {
+      try {
+        const savedPx = Number(window.localStorage.getItem(FONT_STORAGE_KEY));
+        if (FONT_SIZES.includes(savedPx as SubtitleFontPx)) {
+          setFontPx(savedPx as SubtitleFontPx);
+        }
+        const savedOpacity = window.localStorage.getItem(OPACITY_STORAGE_KEY);
+        if (savedOpacity === '55' || savedOpacity === '75' || savedOpacity === '90') {
+          setOpacity(savedOpacity);
+        }
+      } catch {
+        // localStorage 접근 실패 시 기본값 유지
+      }
+    }, 0);
+
     const api = window.electronAPI;
     if (!api) {
       return () => {
+        window.clearTimeout(hydrateTimer);
         document.documentElement.classList.remove('overlay-transparent');
       };
     }
@@ -59,6 +76,7 @@ export default function OverlayPage() {
     const unsubState = api.onOverlayStateChange((next) => setWinState(next));
 
     return () => {
+      window.clearTimeout(hydrateTimer);
       unsubSubtitles();
       unsubState();
       api.setOverlayHoverControls(false);
@@ -67,21 +85,37 @@ export default function OverlayPage() {
   }, []);
 
   const latestItem = payload.subtitles[payload.subtitles.length - 1] ?? null;
-  const fontMeta = FONT_CLASS[fontScale];
   const displayText = latestItem
-    ? extractRollingSubtitleTail(latestItem.text || latestItem.sourceText || '', fontMeta.maxChars)
+    ? extractRollingSubtitleTail(latestItem.text || latestItem.sourceText || '', 360)
     : '';
   const isFinal = latestItem ? latestItem.isFinal !== false : true;
   const isTx = latestItem?.speaker === 'tx';
 
-  const cycleFontScale = () => {
-    setFontScale((prev) =>
-      prev === 'sm' ? 'md' : prev === 'md' ? 'lg' : prev === 'lg' ? 'xl' : 'sm'
-    );
+  const selectFontPx = (nextPx: SubtitleFontPx) => {
+    setFontPx(nextPx);
+    try {
+      window.localStorage.setItem(FONT_STORAGE_KEY, String(nextPx));
+    } catch {
+      // ignore
+    }
+  };
+
+  const stepFontSize = (delta: -1 | 1) => {
+    const idx = FONT_SIZES.indexOf(fontPx);
+    const nextIdx = Math.max(0, Math.min(FONT_SIZES.length - 1, (idx === -1 ? 2 : idx) + delta));
+    selectFontPx(FONT_SIZES[nextIdx]);
   };
 
   const cycleOpacity = () => {
-    setOpacity((prev) => (prev === '55' ? '75' : prev === '75' ? '90' : '55'));
+    setOpacity((prev) => {
+      const next: OpacityPreset = prev === '55' ? '75' : prev === '75' ? '90' : '55';
+      try {
+        window.localStorage.setItem(OPACITY_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   };
 
   const handleToggleClickThrough = () => {
@@ -99,18 +133,24 @@ export default function OverlayPage() {
   return (
     <>
       <style>{'html, body { background: transparent !important; overflow: hidden; }'}</style>
-      <div className="h-screen w-screen p-2 flex flex-col justify-end select-none">
+      <OverlayResizableShell clickThrough={winState.clickThrough}>
         <div
-          className={`w-full rounded-2xl border border-white/15 ${BG_CLASS[opacity]} backdrop-blur-md text-white shadow-2xl px-5 pt-2 pb-3 flex flex-col gap-1.5`}
+          className={`h-full w-full rounded-2xl border border-white/15 ${BG_CLASS[opacity]} backdrop-blur-md text-white shadow-2xl px-4 pt-2 pb-3 flex flex-col gap-1.5`}
         >
-          {/* 상단 슬림 컨트롤 바 */}
-          <div
-            className="flex items-center justify-between gap-2 text-[11px] text-zinc-300"
-            style={dragRegionStyle(!winState.clickThrough)}
-          >
-            <div className="flex items-center gap-2 min-w-0">
+          {/* 상단 컨트롤 바: 좌측 이동 그립 아이콘 + 상태 + 우측 폰트/원문창/투명도/투과 컨트롤 */}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-300 shrink-0 flex-wrap">
+            <div
+              className="flex items-center gap-1.5 min-w-0 flex-1 cursor-grab active:cursor-grabbing"
+              {...headerDragHandlers}
+            >
+              <div
+                onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
+                onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
+              >
+                <OverlayMoveHandle />
+              </div>
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
+                className={`w-2 h-2 rounded-full shrink-0 ml-0.5 ${
                   payload.active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
                 }`}
               />
@@ -140,7 +180,6 @@ export default function OverlayPage() {
 
             <div
               className="flex items-center gap-1 shrink-0"
-              style={dragRegionStyle(false)}
               onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
               onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
             >
@@ -156,14 +195,41 @@ export default function OverlayPage() {
               >
                 📄 {winState.transcriptOpen ? '원문창 숨기기' : '원문창 보기'}
               </button>
-              <button
-                type="button"
-                onClick={cycleFontScale}
-                title="자막 글자 크기 변경 (S / M / L / XL)"
-                className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-zinc-100 transition-colors"
-              >
-                {fontMeta.label}
-              </button>
+
+              {/* 명시적 폰트 크기 선택 (- / 가 24px ▾ / +) */}
+              <div className="inline-flex items-center rounded-lg bg-white/10 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => stepFontSize(-1)}
+                  disabled={fontPx === FONT_SIZES[0]}
+                  title="글자 작게"
+                  className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFontPicker((prev) => !prev)}
+                  title="폰트 크기 직접 선택"
+                  className={`px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                    showFontPicker
+                      ? 'bg-indigo-500/80 text-white'
+                      : 'hover:bg-white/15 text-zinc-100'
+                  }`}
+                >
+                  가 {fontPx}px ▾
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepFontSize(1)}
+                  disabled={fontPx === FONT_SIZES[FONT_SIZES.length - 1]}
+                  title="글자 크게"
+                  className="px-1.5 py-0.5 hover:bg-white/15 disabled:opacity-40 text-[10px] font-bold text-zinc-100 transition-colors"
+                >
+                  +
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={cycleOpacity}
@@ -195,31 +261,55 @@ export default function OverlayPage() {
             </div>
           </div>
 
-          {/* 방송형 2~3줄 자막 본문 (최신 2~3줄만 깔끔하게 하단 정렬) */}
-          <div className="w-full min-h-[68px] flex flex-col justify-end px-2 py-0.5">
+          {/* 폰트 크기 선택 바 (클립 없이 창 내부 인라인 표시) */}
+          {showFontPicker && (
+            <div
+              className="flex items-center justify-end gap-1 flex-wrap py-0.5 border-b border-white/10 pb-1.5 shrink-0"
+              onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
+              onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
+            >
+              <span className="text-[10px] text-zinc-300 mr-1">자막 글자 크기:</span>
+              {FONT_SIZES.map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  onClick={() => {
+                    selectFontPx(size);
+                    setShowFontPicker(false);
+                  }}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors ${
+                    fontPx === size
+                      ? 'bg-indigo-500 text-white shadow-xs'
+                      : 'bg-white/10 hover:bg-white/20 text-zinc-200'
+                  }`}
+                >
+                  {size}px
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 창 크기에 맞춰 자동 확장/축소되는 하단 정렬 자막 본문 */}
+          <div className="flex-1 min-h-0 w-full overflow-hidden flex flex-col justify-end px-2 py-0.5">
             {!latestItem ? (
               <p className="text-sm text-zinc-400 text-center py-2">
                 {payload.active
-                  ? '말소리가 감지되면 2~3줄 자막이 여기에 깔끔하게 표시됩니다...'
-                  : '통역을 시작하면 실시간 자막이 여기에 표시됩니다.'}
+                  ? '말소리가 감지되면 자막이 여기에 깔끔하게 표시됩니다...'
+                  : '통역을 시작하면 실시간 자막이 여기에 표시됩니다. 테두리를 드래그해 크기를 조절해 보세요.'}
               </p>
             ) : (
-              <div
-                className="w-full overflow-hidden flex flex-col justify-end"
-                style={{ maxHeight: '4.44em', ...SUBTITLE_FONT_STYLE }}
+              <p
+                style={{ fontSize: `${fontPx}px`, ...SUBTITLE_FONT_STYLE }}
+                className={`font-semibold text-center leading-[1.45] tracking-[-0.01em] break-words [text-shadow:0_2px_10px_rgba(0,0,0,0.92),0_1px_3px_rgba(0,0,0,0.95)] ${
+                  isFinal ? 'text-white' : 'text-zinc-100'
+                }`}
               >
-                <p
-                  className={`${fontMeta.sizeClass} font-semibold text-center leading-[1.48] tracking-[-0.01em] break-words [text-shadow:0_2px_10px_rgba(0,0,0,0.92),0_1px_3px_rgba(0,0,0,0.95)] ${
-                    isFinal ? 'text-white' : 'text-zinc-100'
-                  }`}
-                >
-                  {displayText || '번역 중...'}
-                </p>
-              </div>
+                {displayText || '번역 중...'}
+              </p>
             )}
           </div>
         </div>
-      </div>
+      </OverlayResizableShell>
     </>
   );
 }

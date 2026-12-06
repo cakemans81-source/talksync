@@ -25,6 +25,8 @@ export type OverlayWindowState = {
   transcriptOpen?: boolean;
 };
 
+export type OverlayDragMode = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
 export type AppUpdateCheckResult = {
   hasUpdate: boolean;
   currentVersion: string;
@@ -52,6 +54,9 @@ interface ElectronAPI {
   getOverlayState: () => Promise<OverlayWindowState>;
   setOverlayClickThrough: (enabled: boolean) => Promise<OverlayWindowState>;
   setOverlayHoverControls: (hovering: boolean) => void;
+  startOverlayBoundsDrag: (mode: OverlayDragMode) => void;
+  updateOverlayBoundsDrag: () => void;
+  endOverlayBoundsDrag: () => void;
   pushOverlaySubtitles: (payload: OverlaySubtitlePayload) => void;
   onOverlaySubtitles: (callback: (payload: OverlaySubtitlePayload) => void) => () => void;
   onOverlayStateChange: (callback: (state: OverlayWindowState) => void) => () => void;

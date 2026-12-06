@@ -76,6 +76,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.send('overlay:hover-controls', hovering);
   },
 
+  startOverlayBoundsDrag: (mode: string): void => {
+    ipcRenderer.send('overlay:drag-start', mode);
+  },
+
+  updateOverlayBoundsDrag: (): void => {
+    ipcRenderer.send('overlay:drag-move');
+  },
+
+  endOverlayBoundsDrag: (): void => {
+    ipcRenderer.send('overlay:drag-end');
+  },
+
   pushOverlaySubtitles: (payload: OverlaySubtitlePayload): void => {
     ipcRenderer.send('overlay:push-subtitles', payload);
   },
