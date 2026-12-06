@@ -1,7 +1,7 @@
 {
   "name": "talksync",
-  "version": "0.1.0",
-  "description": "Real-time speech-to-speech translation for Discord & Teams",
+  "version": "0.2.2",
+  "description": "Real-time AI bidirectional voice translation & instant voice replication for WeChat, Teams, Zoom & Web",
   "author": "TalkSync",
   "private": true,
   "main": "electron-dist/main.js",
@@ -11,9 +11,10 @@
     "build:web": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node src/lib/isolationHardGate.test.mjs && node src/lib/rmsVadEngine.test.mjs && npm run test:bench",
+    "test": "node src/lib/adminValidation.test.mjs && node src/lib/billing.test.mjs && node src/lib/customGlossary.test.mjs && node src/lib/meetingMinutes.test.mjs && node src/lib/electronSecurity.test.mjs && node src/lib/versionCheck.test.mjs && node src/lib/appAudioCapture.test.mjs && node src/lib/geminiLiveProtocol.test.mjs && node src/lib/isolationHardGate.test.mjs && node src/lib/rmsVadEngine.test.mjs && npm run test:bench",
     "test:bench": "node --test tools/bench/tests/*.test.mjs",
-    "electron:compile": "tsc -p electron/tsconfig.json",
+    "native:build": "node scripts/build-audio-capture.mjs",
+    "electron:compile": "node scripts/build-electron.mjs",
     "electron:launch": "node -e \"const e={...process.env};delete e.ELECTRON_RUN_AS_NODE;require('child_process').execFileSync(require('electron'),['.'],{stdio:'inherit',env:e})\"",
     "electron:dev": "concurrently -n NEXT,ELECTRON -c cyan,yellow \"npm run dev\" \"wait-on http://localhost:3000 && npm run electron:compile && npm run electron:launch\"",
     "electron:build": "cross-env ELECTRON_BUILD=true next build && npm run electron:compile && electron-builder",
@@ -27,9 +28,10 @@
     "deploy": "git add -u && git commit -m \"deploy: $(date '+%Y-%m-%d %H:%M')\" && git push origin main"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
+    "@google/genai": "^3.7.0",
     "@ricky0123/vad-web": "^0.0.30",
     "@supabase/supabase-js": "^2.99.3",
+    "@tosspayments/tosspayments-sdk": "^2.10.0",
     "next": "16.3.8",
     "react": "19.2.4",
     "react-dom": "19.2.4"
@@ -54,8 +56,17 @@
     "npmRebuild": false,
     "appId": "com.talksync.app",
     "productName": "TalkSync",
-    "copyright": "Copyright © 2025 TalkSync",
+    "copyright": "Copyright © 2026 TalkSync",
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
     "directories": {
       "output": "dist-electron",
       "buildResources": "build"
@@ -70,6 +81,15 @@
       "!**/node_modules/**",
       "!**/src/**",
       "!**/electron/**"
+    ],
+    "extraResources": [
+      {
+        "from": "electron-bin",
+        "to": "bin",
+        "filter": [
+          "*.exe"
+        ]
+      }
     ],
     "protocols": [
       {

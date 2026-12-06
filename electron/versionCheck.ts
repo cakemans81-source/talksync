@@ -1,0 +1,97 @@
+export const GITHUB_LATEST_RELEASE_API =
+  'https://api.github.com/repos/cakemans81-source/talksync/releases/latest';
+
+export const DEFAULT_WINDOWS_INSTALLER_URL =
+  'https://github.com/cakemans81-source/talksync/releases/latest/download/TalkSync-Setup.exe';
+
+export type AppUpdateCheckResult = {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string | null;
+  downloadUrl: string;
+};
+
+const ALLOWED_DOWNLOAD_PREFIX = 'https://github.com/cakemans81-source/talksync/releases/download/';
+
+export function parseSemverTriplet(raw: string): [number, number, number] | null {
+  const cleaned = String(raw ?? '').trim().replace(/^[vV]/, '');
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(cleaned);
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) {
+    return null;
+  }
+  return [major, minor, patch];
+}
+
+export function isNewerSemver(currentVersion: string, candidateVersion: string): boolean {
+  const cur = parseSemverTriplet(currentVersion);
+  const cand = parseSemverTriplet(candidateVersion);
+  if (!cur || !cand) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (cand[i] > cur[i]) return true;
+    if (cand[i] < cur[i]) return false;
+  }
+  return false;
+}
+
+export function evaluateGitHubReleasePayload(
+  currentVersion: string,
+  payload: unknown
+): AppUpdateCheckResult {
+  const fallback: AppUpdateCheckResult = {
+    hasUpdate: false,
+    currentVersion,
+    latestVersion: null,
+    downloadUrl: DEFAULT_WINDOWS_INSTALLER_URL,
+  };
+
+  if (!payload || typeof payload !== 'object') {
+    return fallback;
+  }
+
+  const release = payload as {
+    tag_name?: unknown;
+    draft?: unknown;
+    prerelease?: unknown;
+    assets?: unknown;
+  };
+
+  if (release.draft === true || release.prerelease === true) {
+    return fallback;
+  }
+
+  const tagName = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+  const parsedLatest = parseSemverTriplet(tagName);
+  if (!parsedLatest) {
+    return fallback;
+  }
+
+  const latestVersion = parsedLatest.join('.');
+  const hasUpdate = isNewerSemver(currentVersion, latestVersion);
+
+  let downloadUrl = DEFAULT_WINDOWS_INSTALLER_URL;
+  if (Array.isArray(release.assets)) {
+    for (const asset of release.assets) {
+      if (!asset || typeof asset !== 'object') continue;
+      const url = (asset as { browser_download_url?: unknown }).browser_download_url;
+      if (
+        typeof url === 'string' &&
+        url.startsWith(ALLOWED_DOWNLOAD_PREFIX) &&
+        url.toLowerCase().endsWith('.exe')
+      ) {
+        downloadUrl = url;
+        break;
+      }
+    }
+  }
+
+  return {
+    hasUpdate,
+    currentVersion,
+    latestVersion,
+    downloadUrl,
+  };
+}

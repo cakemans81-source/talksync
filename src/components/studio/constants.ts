@@ -9,9 +9,8 @@ export const DRIVER_CHECK_TIMEOUT_MS = 2500;
 
 // TTS 엔진별 기본 음성 (저장된 음성이 없을 때 사용)
 export const DEFAULT_TTS_VOICES: Record<TTSEngine, string> = {
-  edge: 'ko-KR-SunHiNeural',
-  elevenlabs: '21m00Tcm4TlvDq8ikWAM',
   gemini: 'Aoede',
+  elevenlabs: '21m00Tcm4TlvDq8ikWAM',
 };
 
 // ── VAD 반응 속도 프리셋 (통번역 최적화 — systemAudioCapture.ts 정의)
@@ -20,4 +19,12 @@ export type VADSpeed = VADPreset;
 export const VAD_SPEED_PRESETS = VAD_TRANSLATION_PRESETS;
 
 // V2 실시간 자막 항목
-export type LiveSubtitle = { id: string; text: string; timestamp: number };
+export type LiveSubtitle = {
+  id: string;
+  text: string;
+  sourceText?: string;
+  speaker?: 'rx' | 'tx';
+  speakerLabel?: string;
+  isFinal?: boolean;
+  timestamp: number;
+};

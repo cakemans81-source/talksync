@@ -2,6 +2,27 @@
 const { contextBridge, ipcRenderer } = require('electron') as typeof import('electron');
 type IpcRendererEvent = import('electron').IpcRendererEvent;
 
+type CaptureTargetApp = {
+  pid: number;
+  name: string;
+  title: string;
+  hasActiveAudio: boolean;
+};
+
+type OverlaySubtitleItem = {
+  id: string;
+  text: string;
+  sourceText?: string;
+  isFinal?: boolean;
+  timestamp: number;
+};
+
+type OverlaySubtitlePayload = {
+  subtitles: OverlaySubtitleItem[];
+  active: boolean;
+  targetLabel: string;
+};
+
 // ── 렌더러(Next.js)에 안전하게 노출할 Electron API ──────────────
 // window.electronAPI 로 접근 가능
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -10,6 +31,58 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 시스템 오디오 소스 ID (desktopCapturer → main 프로세스)
   getSystemAudioSourceId: (): Promise<string | null> =>
     ipcRenderer.invoke('get-system-audio-source-id'),
+
+  // Windows WASAPI 앱별(PID) 오디오 캡처
+  listAudioApps: (): Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }> =>
+    ipcRenderer.invoke('app-audio:list'),
+
+  startAppAudioCapture: (pid: number): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke('app-audio:start', pid),
+
+  stopAppAudioCapture: (): Promise<void> =>
+    ipcRenderer.invoke('app-audio:stop'),
+
+  onAppAudioChunk: (callback: (chunk: { pcmBase64: string; level: number }) => void): (() => void) => {
+    const handler = (_: IpcRendererEvent, chunk: { pcmBase64: string; level: number }) => callback(chunk);
+    ipcRenderer.on('app-audio:chunk', handler);
+    return () => ipcRenderer.removeListener('app-audio:chunk', handler);
+  },
+
+  onAppAudioEnded: (callback: (info: { pid: number; reason?: string }) => void): (() => void) => {
+    const handler = (_: IpcRendererEvent, info: { pid: number; reason?: string }) => callback(info);
+    ipcRenderer.on('app-audio:ended', handler);
+    return () => ipcRenderer.removeListener('app-audio:ended', handler);
+  },
+
+  // 항상 위 투명 자막 오버레이 창
+  toggleOverlay: (): Promise<{ open: boolean; clickThrough: boolean }> =>
+    ipcRenderer.invoke('overlay:toggle'),
+
+  getOverlayState: (): Promise<{ open: boolean; clickThrough: boolean }> =>
+    ipcRenderer.invoke('overlay:get-state'),
+
+  setOverlayClickThrough: (enabled: boolean): Promise<{ open: boolean; clickThrough: boolean }> =>
+    ipcRenderer.invoke('overlay:set-click-through', enabled),
+
+  setOverlayHoverControls: (hovering: boolean): void => {
+    ipcRenderer.send('overlay:hover-controls', hovering);
+  },
+
+  pushOverlaySubtitles: (payload: OverlaySubtitlePayload): void => {
+    ipcRenderer.send('overlay:push-subtitles', payload);
+  },
+
+  onOverlaySubtitles: (callback: (payload: OverlaySubtitlePayload) => void): (() => void) => {
+    const handler = (_: IpcRendererEvent, payload: OverlaySubtitlePayload) => callback(payload);
+    ipcRenderer.on('overlay:subtitles', handler);
+    return () => ipcRenderer.removeListener('overlay:subtitles', handler);
+  },
+
+  onOverlayStateChange: (callback: (state: { open: boolean; clickThrough: boolean }) => void): (() => void) => {
+    const handler = (_: IpcRendererEvent, state: { open: boolean; clickThrough: boolean }) => callback(state);
+    ipcRenderer.on('overlay:state', handler);
+    return () => ipcRenderer.removeListener('overlay:state', handler);
+  },
 
   // Google OAuth URL을 외부 브라우저로 열기
   openExternal: (url: string): void => {
@@ -20,12 +93,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onOAuthCallback: (callback: (url: string) => void): (() => void) => {
     const handler = (_: IpcRendererEvent, url: string) => callback(url);
     ipcRenderer.on('oauth-callback', handler);
-    // 클린업 함수 반환
     return () => ipcRenderer.removeListener('oauth-callback', handler);
   },
 
+  // Cold-start 시 보류된 딥링크를 1회 소비
+  consumePendingDeepLink: (): Promise<string | null> =>
+    ipcRenderer.invoke('auth:consume-pending-deeplink'),
+
+  // 데스크톱 앱 신규 버전 확인
+  checkForAppUpdate: (): Promise<{
+    hasUpdate: boolean;
+    currentVersion: string;
+    latestVersion: string | null;
+    downloadUrl: string;
+  }> => ipcRenderer.invoke('app:check-update'),
+
   // WAV 파일 저장 (wavExporter.ts → main 프로세스 → Downloads/TalkSync/)
-  // ArrayBuffer 직접 전달 — Uint8Array/Buffer로 자동 변환됨
   saveWav: (buffer: ArrayBuffer, filename: string): Promise<{ ok: boolean; path?: string; reason?: string }> =>
     ipcRenderer.invoke('audio:save-wav', buffer, filename),
 });

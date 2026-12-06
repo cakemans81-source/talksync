@@ -13,10 +13,9 @@
 import type { MutableRefObject } from 'react';
 import { createRmsVadEngine } from './rmsVadEngine';
 
-// ── CDN 에셋 경로 (로컬 app:// 서빙 에러 우회) ───────────────────────────
-// Electron app:// 프로토콜에서 WASM Module Worker 로드 실패 → JSDelivr CDN으로 대체
-const VAD_BASE_PATH = 'https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.30/dist/';
-const ONNX_WASM_BASE_PATH = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.3/dist/';
+// ── 로컬 정적 에셋 경로 (Electron app:// 오프라인 대응) ──────────────────
+const VAD_BASE_PATH = '/vad/';
+const ONNX_WASM_BASE_PATH = '/vad/';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 타입 정의

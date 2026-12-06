@@ -14,6 +14,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { enumerateAudioDevicesSafely } from '@/lib/audioDevicePrime';
 import {
   isPhysicalInputDevice,
   isPhysicalOutputDevice,
@@ -68,12 +69,7 @@ export function useAutoAudioSetup(): AutoAudioResult {
   const scan = useCallback(async () => {
     setState('scanning');
     try {
-      try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-        s.getTracks().forEach((t) => t.stop());
-      } catch { /* 이미 허용 또는 불가 */ }
-
-      const devices = await navigator.mediaDevices.enumerateDevices();
+      const devices = await enumerateAudioDevicesSafely();
       const inputs  = devices.filter((d) => d.kind === 'audioinput');
       const outputs = devices.filter((d) => d.kind === 'audiooutput');
 
@@ -81,6 +77,25 @@ export function useAutoAudioSetup(): AutoAudioResult {
       const virtualInput = virtualSelection.virtualInput;
       const virtualOutput = virtualSelection.virtualOutput;
       const hasRouteCandidate = Boolean(virtualInput && virtualOutput);
+
+      // ── 물리 마이크 & 이어폰 바인딩 (가상 케이블 유무와 무관하게 항상 선행) ──
+      const physMic = inputs.find(isPhysicalInputDevice)
+        ?? inputs.find((d) => d.deviceId === 'default')
+        ?? inputs[0];
+
+      const physSpeaker = outputs.find(isPhysicalOutputDevice)
+        ?? outputs.find((d) => !isVirtualAudioDevice(d));
+
+      setMicId(physMic?.deviceId ?? 'default');
+      setVirtualSpeakerId(virtualInput?.deviceId ?? 'default');
+      setEarphoneId(physSpeaker?.deviceId ?? 'default');
+      setVirtualMicId(virtualOutput?.deviceId ?? 'default');
+      setLabels({
+        mic:            cleanLabel(physMic?.label ?? '', '기본 마이크'),
+        virtualSpeaker: virtualInput ? cleanLabel(virtualInput.label, 'TalkSync Rx') : '',
+        earphone:       cleanLabel(physSpeaker?.label ?? '', '시스템 기본 출력'),
+        virtualMic:     virtualOutput ? cleanLabel(virtualOutput.label, 'TalkSync Tx') : '',
+      });
 
       setBindingMode(virtualSelection.mode);
       setWarnings(virtualSelection.warnings);
@@ -91,25 +106,6 @@ export function useAutoAudioSetup(): AutoAudioResult {
         return;
       }
 
-      // ── 물리 마이크 — non-virtual audioinput ─────────────────────────
-      const physMic = inputs.find(isPhysicalInputDevice)
-        ?? inputs.find((d) => d.deviceId === 'default')
-        ?? inputs[0];
-
-      // ── 이어폰 — non-virtual audiooutput, 실제 device ID 우선 (default alias 제외) ─
-      const physSpeaker = outputs.find(isPhysicalOutputDevice)
-        ?? outputs.find((d) => !isVirtualAudioDevice(d));
-
-      setMicId(physMic?.deviceId ?? 'default');
-      setVirtualSpeakerId(virtualInput.deviceId);
-      setEarphoneId(physSpeaker?.deviceId ?? 'default');
-      setVirtualMicId(virtualOutput.deviceId);
-      setLabels({
-        mic:           cleanLabel(physMic?.label ?? '', '기본 마이크'),
-        virtualSpeaker: cleanLabel(virtualInput.label, 'TalkSync Rx'),
-        earphone:       cleanLabel(physSpeaker?.label ?? '', '시스템 기본 출력'),
-        virtualMic:     cleanLabel(virtualOutput.label, 'TalkSync Tx'),
-      });
       setState(virtualSelection.mode === 'exact-talksync' ? 'ready' : 'manual-review');
     } catch {
       setBindingMode('missing');

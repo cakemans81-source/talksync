@@ -17,6 +17,7 @@ export function useBrowserTabAudioCapture() {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [audioTrack, setAudioTrack] = useState<MediaStreamTrack | null>(null);
   const [sourceLabel, setSourceLabel] = useState('');
+  const [isSystemLoopback, setIsSystemLoopback] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState(0);
 
@@ -51,6 +52,7 @@ export function useBrowserTabAudioCapture() {
     setStream(null);
     setAudioTrack(null);
     setSourceLabel('');
+    setIsSystemLoopback(false);
     setState(nextState);
   }, [stopLevelMeter]);
 
@@ -124,6 +126,7 @@ export function useBrowserTabAudioCapture() {
         setStream(null);
         setAudioTrack(null);
         setSourceLabel('');
+        setIsSystemLoopback(false);
         setLevel(0);
         setError('오디오 track이 없습니다. 공유 창에서 오디오 공유를 켜 주세요.');
         setState('no-audio');
@@ -137,10 +140,17 @@ export function useBrowserTabAudioCapture() {
         mediaTrack.addEventListener('ended', endHandler, { once: true });
       });
 
+      const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
+      const videoSettings = captured.getVideoTracks()[0]?.getSettings() as
+        | (MediaTrackSettings & { displaySurface?: string })
+        | undefined;
+      const loopback = isElectronEnv || videoSettings?.displaySurface !== 'browser';
+
       streamRef.current = captured;
       setStream(captured);
       setAudioTrack(track);
-      setSourceLabel(track.label || '선택한 탭/창 오디오');
+      setIsSystemLoopback(loopback);
+      setSourceLabel(isElectronEnv ? 'Windows 시스템 오디오 (루프백)' : (track.label || '선택한 탭/창 오디오'));
       setError(null);
       setState('sharing');
       startLevelMeter(track);
@@ -164,6 +174,7 @@ export function useBrowserTabAudioCapture() {
     stream,
     audioTrack,
     sourceLabel,
+    isSystemLoopback,
     error,
     level,
     hasAudioTrack: Boolean(audioTrack),

@@ -1,53 +1,123 @@
 {
-  "nav": { "download": "下载 Windows 版" },
+  "nav": {
+    "studio": "网页工作台",
+    "pricing": "时长套餐",
+    "download": "下载 Windows 版"
+  },
   "hero": {
     "headline": "跨越语言，自由对话",
-    "subtitle": "Real-time AI Voice Translation",
-    "cta": "下载 Windows 版（免费）"
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "下载 Windows 客户端",
+    "webCta": "网页端立即体验（10分钟免费）"
   },
   "features": [
-    { "icon": "translate", "title": "实时翻译", "desc": "您开口说话的瞬间，即以对方语言传达，实现无缝对话。" },
-    { "icon": "public", "title": "40+ 种语言", "desc": "一个应用支持全球主要语言，助力全球沟通。" },
-    { "icon": "settings_voice", "title": "AI 语音合成", "desc": "在保留您声音音调和语调的同时生成翻译语音。" },
-    { "icon": "verified_user", "title": "安全保障", "desc": "端对端加密技术，全面保护您的所有对话内容。" }
+    {
+      "icon": "translate",
+      "title": "超低延迟双向同声传译",
+      "desc": "开口后 2 秒内即可开始实时语音翻译，WeChat、Teams、Zoom 跨国会议沟通流畅不中断。"
+    },
+    {
+      "icon": "public",
+      "title": "70+ 种语言自动识别",
+      "desc": "支持韩语、中文、英语、日语等全球 70 多种语言，自动识别双方语种实现双向实时互译。"
+    },
+    {
+      "icon": "settings_voice",
+      "title": "本人音色实时零样本复刻",
+      "desc": "无需提前录音，Gemini 4 实时还原说话人的音色、语速与语调，用您自己的声音说出流利外语。"
+    },
+    {
+      "icon": "verified_user",
+      "title": "免驱动会议配音 · 悬浮字幕",
+      "desc": "通过 Windows WASAPI 分应用音频捕获与置顶透明字幕浮窗，无需繁琐配置即可使用。"
+    }
   ],
   "process": {
     "label": "PROCESS",
     "steps": [
-      { "num": "01", "icon": "mic_none", "title": "语音输入", "desc": "用您的语言自然说话，AI 实时捕捉声音。" },
-      { "num": "02", "icon": "auto_awesome", "title": "AI 分析与翻译", "desc": "高级引擎理解上下文，提供最优翻译。" },
-      { "num": "03", "icon": "volume_up", "title": "即时输出", "desc": "翻译后的语句以对方语言生动流畅地输出。" }
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "双通道音频采集",
+        "desc": "自然用母语发言，TalkSync 实时分离采集您的麦克风与会议软件对方语音。"
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Gemini 4 实时同传",
+        "desc": "结合制造与外贸专业术语预设，在超低延迟下完成准确语境翻译。"
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "音色复刻输出 & 实时字幕",
+        "desc": "对方发言实时配音并显示字幕，您的发言以本人音色翻译输出给参会对方。"
+      }
     ]
   },
   "free": {
-    "eyebrow": "100% Free, Always",
-    "headline": "TalkSync 完全免费",
-    "desc": "从创建账户到实时翻译，无需任何付款。\n我们通过广告维持运营，所有功能均可免费使用。",
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "注册即送 10 分钟免费体验，按实际使用时长计费",
+    "desc": "无需强制月度订阅，按需充值时长即可使用。\n连接不满 5 秒自动全额退还时长，同时支持开发者自有 API 密钥（BYOK）模式。",
     "items": [
-      { "icon": "all_inclusive", "title": "无限使用", "desc": "随时随地无时间限制地使用实时翻译。" },
-      { "icon": "credit_card_off", "title": "无需绑卡", "desc": "仅需电子邮件即可开始，无需信用卡或支付信息。" },
-      { "icon": "lock_open", "title": "全功能开放", "desc": "所有语言和功能平等提供，无高级版区分。" }
-    ]
+      {
+        "icon": "redeem",
+        "title": "新用户 10 分钟免费体验",
+        "desc": "使用 Kakao 或 Google 账号登录即可自动获得 10 分钟实时 AI 语音同传时长。"
+      },
+      {
+        "icon": "schedule",
+        "title": "灵活时长包计费",
+        "desc": "2 小时（9,900 韩元）起按需购买，会话结束后按分钟结算，有效期长达 1 年。"
+      },
+      {
+        "icon": "key",
+        "title": "支持 BYOK 自带密钥",
+        "desc": "拥有个人 Google Gemini API 密钥的用户可本地加密保存密钥并直连使用。"
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "立即打开网页工作台体验 10 分钟免费同传，或查看按需时长套餐。",
+    "ctaStudio": "打开网页工作台",
+    "ctaBilling": "查看时长套餐"
   },
   "trust": {
     "eyebrow": "Trust & Security",
     "headline": "您的数据，我们不知晓。",
-    "subDesc": "TalkSync 从设计之初就将隐私作为核心原则。任何用户数据均不会记录在我们的服务器上。",
+    "subDesc": "TalkSync 从架构设计之初就将隐私安全作为核心原则。任何通话音频都不会保存在我们的服务器上。",
     "cards": [
-      { "icon": "key", "badge": "BYOK", "title": "完美密钥隔离", "desc": "您的 API 密钥仅存储在您设备的本地存储中。从架构上讲，不可能传输到 TalkSync 服务器或被收集。", "detail": "localStorage → AES-256 加密" },
-      { "icon": "security", "badge": "ENTERPRISE", "title": "企业级应用安全", "desc": "ASAR 归档打包和全面的源代码混淆可防止外部篡改。部署二进制文件中不包含原始源代码。", "detail": "asar 打包 + 代码混淆" },
-      { "icon": "noise_aware", "badge": "ZERO RETENTION", "title": "透明数据处理", "desc": "捕获的音频数据在翻译后立即从内存中释放。不存在录音、未经授权的收集或第三方转发。", "detail": "翻译后立即释放内存" }
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "严格密钥隔离",
+        "desc": "个人 BYOK 密钥仅加密保存在本地设备，时长套餐会话仅下发短期限时临时令牌。",
+        "detail": "AES-256 + 临时认证令牌"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "企业级桌面安全",
+        "desc": "采用 ASAR 归档打包与数字签名校验，防止客户端二进制被恶意篡改。",
+        "detail": "asar 打包 + EV 代码签名"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "音频零留存",
+        "desc": "采集的音频在完成翻译后立即释放内存，绝不录音存档或用于模型训练。",
+        "detail": "翻译后立即释放内存"
+      }
     ],
     "bannerLabel": "Zero-Knowledge Architecture",
     "bannerSlogan": "服务器无法知道您说了什么。",
-    "tags": ["E2E 加密", "BYOK", "No Server Logs", "ASAR 打包", "仅本地存储"]
+    "tags": ["端对端加密", "实时音色复刻", "不留存音频", "ASAR 打包", "仅本地存储"]
   },
   "interstitial": {
     "headline": "GLOBAL DISCOURSE\nARCHIVED.",
     "sub": "Beyond the Language Barrier"
   },
   "footer": {
-    "tagline": "© 2024 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
-    "links": ["Privacy Policy", "Terms of Service", "Instagram", "LinkedIn"]
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "PartStream"]
   }
 }

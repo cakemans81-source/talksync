@@ -1,0 +1,284 @@
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import fs from 'fs';
+
+export type CaptureTargetApp = {
+  pid: number;
+  name: string;
+  title: string;
+  hasActiveAudio: boolean;
+};
+
+export type AppAudioChunk = {
+  pcmBase64: string;
+  level: number;
+};
+
+export type AppAudioEndedInfo = {
+  pid: number;
+  reason?: string;
+};
+
+const FRAME_BYTES = 3200; // 1600 samples * 2 bytes (100ms @ 16kHz PCM16)
+const MAX_SILENT_FRAMES = 15; // 1.5s trailing silence after speech
+const MIN_RMS = 0.002;
+const EMPTY_PCM: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+const MAX_STDERR_BUF_CHARS = 16384;
+
+let inFlightListApps: Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }> | null = null;
+
+const PRIORITY_APP_KEYWORDS = [
+  'discord',
+  'zoom',
+  'teams',
+  'wechat',
+  'weixin',
+  'kakaotalk',
+  'line',
+  'slack',
+  'chrome',
+  'msedge',
+  'whale',
+  'firefox',
+];
+
+function isPriorityApp(app: CaptureTargetApp): boolean {
+  const haystack = `${app.name} ${app.title}`.toLowerCase();
+  return PRIORITY_APP_KEYWORDS.some((kw) => haystack.includes(kw));
+}
+
+function parseAndSortApps(rawJson: string): CaptureTargetApp[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const valid: CaptureTargetApp[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const pid = typeof obj.pid === 'number' ? obj.pid : Number(obj.pid);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+    if (!name && !title) continue;
+    valid.push({
+      pid,
+      name: name || 'unknown.exe',
+      title: title || name || `PID ${pid}`,
+      hasActiveAudio: Boolean(obj.hasActiveAudio),
+    });
+  }
+
+  return valid.sort((a, b) => {
+    if (a.hasActiveAudio !== b.hasActiveAudio) return a.hasActiveAudio ? -1 : 1;
+    const aPri = isPriorityApp(a);
+    const bPri = isPriorityApp(b);
+    if (aPri !== bPri) return aPri ? -1 : 1;
+    return (a.title || a.name).toLowerCase().localeCompare((b.title || b.name).toLowerCase());
+  });
+}
+
+function computePcm16Rms(frame: Buffer): number {
+  const samples = Math.floor(frame.length / 2);
+  if (samples === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples; i++) {
+    const int16 = frame.readInt16LE(i * 2);
+    const norm = int16 < 0 ? int16 / 32768 : int16 / 32767;
+    sum += norm * norm;
+  }
+  return Math.sqrt(sum / samples);
+}
+
+export async function listCaptureApps(
+  exePath: string,
+  excludePid: number
+): Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }> {
+  if (process.platform !== 'win32') {
+    return { ok: false, apps: [], reason: '앱별 오디오 캡처는 Windows 환경에서만 지원됩니다.' };
+  }
+  if (!fs.existsSync(exePath)) {
+    return { ok: false, apps: [], reason: 'Windows 앱 오디오 캡처 바이너리를 찾을 수 없습니다.' };
+  }
+
+  if (inFlightListApps) return inFlightListApps;
+
+  inFlightListApps = new Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }>((resolve) => {
+    execFile(
+      exePath,
+      ['--list', '--exclude-pid', String(excludePid)],
+      { encoding: 'utf8', timeout: 5000, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          resolve({ ok: false, apps: [], reason: err.message });
+          return;
+        }
+        resolve({ ok: true, apps: parseAndSortApps(stdout) });
+      }
+    );
+  }).finally(() => {
+    inFlightListApps = null;
+  });
+
+  return inFlightListApps;
+}
+
+export class AppAudioCaptureManager {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private stopping = false;
+
+  stop(): void {
+    const proc = this.child;
+    if (!proc) return;
+    this.stopping = true;
+    this.child = null;
+    try {
+      proc.stdin.end();
+    } catch {
+      // ignore
+    }
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+  }
+
+  async start(
+    exePath: string,
+    pid: number,
+    onChunk: (chunk: AppAudioChunk) => void,
+    onEnded: (info: AppAudioEndedInfo) => void
+  ): Promise<{ ok: boolean; reason?: string }> {
+    this.stop();
+
+    if (process.platform !== 'win32') {
+      return { ok: false, reason: '앱별 오디오 캡처는 Windows 환경에서만 지원됩니다.' };
+    }
+    if (!fs.existsSync(exePath)) {
+      return { ok: false, reason: 'Windows 앱 오디오 캡처 바이너리를 찾을 수 없습니다.' };
+    }
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
+      return { ok: false, reason: '유효하지 않은 프로세스 ID입니다.' };
+    }
+
+    return new Promise((resolve) => {
+      const proc = spawn(exePath, ['--pid', String(pid)], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+
+      this.child = proc;
+      this.stopping = false;
+
+      let settled = false;
+      let pendingPcm: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+      let stderrBuf = '';
+      let trailingSilent = MAX_SILENT_FRAMES;
+      let exitReason: string | undefined;
+
+      const finishStart = (res: { ok: boolean; reason?: string }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(readyTimer);
+        resolve(res);
+      };
+
+      const readyTimer = setTimeout(() => {
+        if (!settled) {
+          this.stop();
+          finishStart({ ok: false, reason: '앱 오디오 캡처 초기화 시간이 초과되었습니다.' });
+        }
+      }, 4500);
+
+      proc.stdout.on('data', (chunk: Buffer) => {
+        if (this.child !== proc || this.stopping) return;
+        pendingPcm = pendingPcm.length === 0 ? chunk : Buffer.concat([pendingPcm, chunk]);
+
+        let offset = 0;
+        while (offset + FRAME_BYTES <= pendingPcm.length) {
+          const frame = pendingPcm.subarray(offset, offset + FRAME_BYTES);
+          offset += FRAME_BYTES;
+
+          const rms = computePcm16Rms(frame);
+          let forward = false;
+          if (rms >= MIN_RMS) {
+            trailingSilent = 0;
+            forward = true;
+          } else if (trailingSilent < MAX_SILENT_FRAMES) {
+            trailingSilent += 1;
+            forward = true;
+          }
+
+          if (forward) {
+            const level = Math.round(Math.min(1, rms * 6) * 100) / 100;
+            onChunk({
+              pcmBase64: frame.toString('base64'),
+              level,
+            });
+          }
+        }
+        pendingPcm =
+          offset === 0
+            ? pendingPcm
+            : offset >= pendingPcm.length
+              ? EMPTY_PCM
+              : Buffer.from(pendingPcm.subarray(offset));
+      });
+
+      proc.stderr.on('data', (chunk: Buffer) => {
+        stderrBuf += chunk.toString('utf8');
+        if (stderrBuf.length > MAX_STDERR_BUF_CHARS) {
+          stderrBuf = stderrBuf.slice(-8192);
+        }
+        let idx = stderrBuf.indexOf('\n');
+        while (idx >= 0) {
+          const line = stderrBuf.slice(0, idx).trim();
+          stderrBuf = stderrBuf.slice(idx + 1);
+          if (line) {
+            try {
+              const ev = JSON.parse(line) as { event?: string; message?: string };
+              if (ev.event === 'ready') {
+                finishStart({ ok: true });
+              } else if (ev.event === 'error') {
+                const reason = ev.message || 'WASAPI 앱 오디오 캡처에 실패했습니다.';
+                exitReason = reason;
+                finishStart({ ok: false, reason });
+              } else if (ev.event === 'target-exited') {
+                exitReason = '선택한 앱이 종료되어 오디오 캡처를 중지했습니다.';
+              }
+            } catch {
+              // ignore non-JSON stderr line
+            }
+          }
+          idx = stderrBuf.indexOf('\n');
+        }
+      });
+
+      proc.on('error', (err) => {
+        if (this.child === proc) this.child = null;
+        const reason = err.message || '앱 오디오 캡처 프로세스 실행 실패';
+        finishStart({ ok: false, reason });
+        if (!this.stopping) {
+          onEnded({ pid, reason });
+        }
+      });
+
+      proc.on('exit', (code) => {
+        const wasStopping = this.stopping;
+        if (this.child === proc) this.child = null;
+        if (!settled) {
+          finishStart({
+            ok: false,
+            reason: exitReason || `앱 오디오 캡처가 시작 중 종료되었습니다 (code ${code ?? -1})`,
+          });
+        } else if (!wasStopping) {
+          onEnded({ pid, reason: exitReason });
+        }
+      });
+    });
+  }
+}

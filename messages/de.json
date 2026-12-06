@@ -1,53 +1,123 @@
 {
-  "nav": { "download": "Für Windows herunterladen" },
+  "nav": {
+    "studio": "Web-Studio",
+    "pricing": "Zeitpässe",
+    "download": "Für Windows laden"
+  },
   "hero": {
     "headline": "Reden ohne Sprachgrenzen",
-    "subtitle": "Real-time AI Voice Translation",
-    "cta": "Für Windows herunterladen (Kostenlos)"
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "Windows-App herunterladen",
+    "webCta": "Im Browser starten (10 Min. gratis)"
   },
   "features": [
-    { "icon": "translate", "title": "Echtzeit-Übersetzung", "desc": "In dem Moment, in dem Sie sprechen, wird es in der Sprache des anderen übermittelt." },
-    { "icon": "public", "title": "40+ Sprachen", "desc": "Unterstützung für die wichtigsten Weltsprachen in einer App für globale Kommunikation." },
-    { "icon": "settings_voice", "title": "KI-Sprachsynthese", "desc": "Generiert übersetzte Sprache unter Beibehaltung Ihres Stimmtons und Ihrer Betonung." },
-    { "icon": "verified_user", "title": "Sicherheit", "desc": "Ende-zu-Ende-Verschlüsselung hält alle Ihre Gespräche vollständig sicher." }
+    {
+      "icon": "translate",
+      "title": "Bidirektionale Live-Übersetzung",
+      "desc": "Startet in unter zwei Sekunden für unterbrechungsfreie Gespräche in WeChat, Microsoft Teams und Zoom."
+    },
+    {
+      "icon": "public",
+      "title": "70+ Sprachen automatisch erkannt",
+      "desc": "Unterstützt über 70 Weltsprachen mit automatischer Spracherkennung für flüssige Zwei-Wege-Kommunikation."
+    },
+    {
+      "icon": "settings_voice",
+      "title": "Stimmreplikation in Echtzeit",
+      "desc": "Spiegelt Tonfall, Tempo und Stimmlage ohne Vorabaufnahme direkt im Live-Stream wider."
+    },
+    {
+      "icon": "verified_user",
+      "title": "Treiberlose App-Erfassung & Untertitel",
+      "desc": "App-spezifische WASAPI-Audioerfassung unter Windows und transparentes Untertitel-Overlay sofort einsatzbereit."
+    }
   ],
   "process": {
     "label": "PROCESS",
     "steps": [
-      { "num": "01", "icon": "mic_none", "title": "Spracheingabe", "desc": "Sprechen Sie natürlich in Ihrer Sprache. KI erfasst Ihre Stimme in Echtzeit." },
-      { "num": "02", "icon": "auto_awesome", "title": "KI-Analyse & Übersetzung", "desc": "Unsere fortschrittliche Engine versteht den Kontext und liefert optimale Übersetzungen." },
-      { "num": "03", "icon": "volume_up", "title": "Sofortige Ausgabe", "desc": "Der übersetzte Satz fließt lebendig in der Sprache des anderen heraus." }
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "Spracheingabe",
+        "desc": "Sprechen Sie natürlich in Ihrer Sprache – TalkSync erfasst Mikrofon und Meeting-Audio getrennt in Echtzeit."
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Gemini 4 Live-Übersetzung",
+        "desc": "Branchen-Presets für Fertigung und Handel sichern präzise Fachterminologie bei minimaler Latenz."
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "Synchronisierte Stimme & Untertitel",
+        "desc": "Hören Sie Übersetzungen direkt im Headset und senden Sie Ihre eigene geklonte Stimme an Gesprächspartner."
+      }
     ]
   },
   "free": {
-    "eyebrow": "100% Free, Always",
-    "headline": "TalkSync ist völlig kostenlos",
-    "desc": "Von der Kontoerstellung bis zur Echtzeit-Übersetzung — keine Zahlung erforderlich.\nWir betreiben den Dienst durch Werbung, sodass alle Funktionen kostenlos bleiben.",
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "10 Minuten gratis testen, danach flexibel nach Zeit",
+    "desc": "Kein verpflichtendes Monatsabo – laden Sie nur die benötigte Gesprächszeit auf.\nVerbindungen unter 5 Sekunden werden automatisch erstattet; BYOK wird ebenfalls unterstützt.",
     "items": [
-      { "icon": "all_inclusive", "title": "Unbegrenzte Nutzung", "desc": "Nutzen Sie die Echtzeit-Übersetzung jederzeit ohne Zeitbeschränkungen." },
-      { "icon": "credit_card_off", "title": "Keine Karte erforderlich", "desc": "Starten Sie einfach mit Ihrer E-Mail — keine Kreditkarte oder Zahlungsinformationen nötig." },
-      { "icon": "lock_open", "title": "Alle Funktionen inklusive", "desc": "Gleichberechtigter Zugang zu allen Sprachen und Funktionen, keine Premium-Stufen." }
-    ]
+      {
+        "icon": "redeem",
+        "title": "10 Min. Willkommens-Test",
+        "desc": "Nach Anmeldung mit Kakao oder Google erhalten Sie sofort 10 Minuten Echtzeit-Übersetzung gratis."
+      },
+      {
+        "icon": "schedule",
+        "title": "Flexible Zeitpässe",
+        "desc": "Pakete ab 2 Stunden (9.900 KRW), minutengenaue Abrechnung nach jeder Sitzung und 1 Jahr Gültigkeit."
+      },
+      {
+        "icon": "key",
+        "title": "BYOK-Modus verfügbar",
+        "desc": "Nutzen Sie auf Wunsch Ihren eigenen Google Gemini API-Schlüssel lokal verschlüsselt im Browser oder Desktop."
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "Starten Sie direkt im Web-Studio mit 10 Gratismuten oder entdecken Sie unsere Zeitpässe.",
+    "ctaStudio": "Web-Studio öffnen",
+    "ctaBilling": "Zeitpässe ansehen"
   },
   "trust": {
     "eyebrow": "Trust & Security",
     "headline": "Ihre Daten. Wir wissen sie nicht.",
-    "subDesc": "TalkSync behandelt Datenschutz von Grund auf als Kernprinzip. Keine Benutzerdaten werden jemals auf unseren Servern gespeichert.",
+    "subDesc": "TalkSync behandelt Datenschutz von Grund auf als Kernprinzip. Keine Audiodaten werden auf unseren Servern gespeichert.",
     "cards": [
-      { "icon": "key", "badge": "BYOK", "title": "Perfekte Schlüssel-Isolation", "desc": "Ihr API-Schlüssel wird nur im lokalen Speicher Ihres Geräts gespeichert. Es ist architektonisch unmöglich, ihn an TalkSync-Server zu senden oder zu sammeln.", "detail": "localStorage → AES-256-Verschlüsselung" },
-      { "icon": "security", "badge": "ENTERPRISE", "title": "Unternehmenssichere App-Sicherheit", "desc": "ASAR-Archivierung und vollständige Quellcode-Verschleierung verhindern externe Manipulation. Der bereitgestellte Binary enthält keinen Originalquellcode.", "detail": "asar-Packing + Code-Verschleierung" },
-      { "icon": "noise_aware", "badge": "ZERO RETENTION", "title": "Transparenter Datenumgang", "desc": "Erfasste Audiodaten werden sofort nach der Übersetzung aus dem Speicher gelöscht. Keine Sprachaufzeichnung, unberechtigte Erfassung oder Weitergabe an Dritte.", "detail": "Speicher sofort nach Übersetzung freigegeben" }
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "Strikte Schlüssel-Isolation",
+        "desc": "Eigene BYOK-Schlüssel bleiben lokal verschlüsselt; Zeitpass-Sitzungen nutzen ausschließlich kurzlebige Ephemeral-Tokens.",
+        "detail": "AES-256 + Ephemeral Auth Token"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "Signierte Desktop-Sicherheit",
+        "desc": "ASAR-Archivierung und Code-Signing schützen die Windows-App zuverlässig vor Manipulation.",
+        "detail": "asar-Packing + EV-Code-Signing"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "Keine Audiospeicherung",
+        "desc": "Erfasstes Audio wird direkt nach der Übersetzung aus dem Arbeitsspeicher verworfen – kein Training, keine Mitschnitte.",
+        "detail": "Sofortige Speicherfreigabe"
+      }
     ],
     "bannerLabel": "Zero-Knowledge Architecture",
     "bannerSlogan": "Der Server kann nicht wissen, was Sie gesagt haben.",
-    "tags": ["E2E-Verschlüsselt", "BYOK", "Keine Server-Logs", "ASAR-Gepackt", "Nur lokaler Speicher"]
+    "tags": ["E2E-Verschlüsselt", "Stimmreplikation", "Keine Audio-Logs", "ASAR-Gepackt", "Nur lokaler Speicher"]
   },
   "interstitial": {
     "headline": "GLOBAL DISCOURSE\nARCHIVED.",
     "sub": "Beyond the Language Barrier"
   },
   "footer": {
-    "tagline": "© 2024 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
-    "links": ["Privacy Policy", "Terms of Service", "Instagram", "LinkedIn"]
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "PartStream"]
   }
 }

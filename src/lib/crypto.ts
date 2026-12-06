@@ -55,16 +55,30 @@ export async function decryptApiKey(encryptedBase64: string, userId: string): Pr
   return new TextDecoder().decode(decrypted);
 }
 
-// ── 세션 캐시 (페이지 리로드 시 초기화) ──────
-const SESSION_KEY = 'ts_gemini_key';
+// ── 인메모리 세션 캐시 (페이지/앱 종료 시 자동 휘발 — sessionStorage 디스크 평문 노출 차단) ──────
+const LEGACY_SESSION_KEY = 'ts_gemini_key';
+let memoryCachedApiKey: string | null = null;
+
 export function cacheApiKeyInSession(apiKey: string): void {
-  sessionStorage.setItem(SESSION_KEY, apiKey);
+  memoryCachedApiKey = apiKey;
+  try {
+    sessionStorage.removeItem(LEGACY_SESSION_KEY);
+  } catch {
+    // SSR / sandbox 무시
+  }
 }
+
 export function getCachedApiKey(): string | null {
-  return sessionStorage.getItem(SESSION_KEY);
+  return memoryCachedApiKey;
 }
+
 export function clearCachedApiKey(): void {
-  sessionStorage.removeItem(SESSION_KEY);
+  memoryCachedApiKey = null;
+  try {
+    sessionStorage.removeItem(LEGACY_SESSION_KEY);
+  } catch {
+    // SSR / sandbox 무시
+  }
 }
 
 // ── 로컬 영구 저장 (앱 재시작 후에도 유지) ───

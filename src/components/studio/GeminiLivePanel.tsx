@@ -4,6 +4,7 @@ import { GEMINI_LIVE_TRANSLATE_DISPLAY_NAME } from '@/lib/geminiModels';
 // Gemini Live Translate 상태 시각화 — 파동 애니메이션
 // ─────────────────────────────────────────────
 export const LIVE_VOICES = [
+  { name: 'auto',   label: '🎭 화자 목소리 그대로 복제 (Gemini 4)' },
   { name: 'Aoede',  label: 'Aoede — 밝은 여성' },
   { name: 'Puck',   label: 'Puck — 경쾌한 남성' },
   { name: 'Charon', label: 'Charon — 차분한 남성' },
@@ -99,7 +100,7 @@ export function GeminiLivePanel({
         <div className="flex items-center gap-1.5 shrink-0">
           <div className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
           <span className="text-xs font-semibold text-zinc-700">{GEMINI_LIVE_TRANSLATE_DISPLAY_NAME}</span>
-          <span className="text-[10px] font-medium text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded-full">Beta</span>
+          <span className="text-[10px] font-medium text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded-full">GA · v4</span>
         </div>
 
         {/* 상태 애니메이션 (활성 시만) */}

@@ -4,31 +4,42 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSupabaseClient } from '@/lib/supabase';
 
-// Google OAuth 콜백 처리 (클라이언트 컴포넌트)
-// - 웹: 브라우저 리디렉션 후 이 페이지에서 code 교환
-// - Electron: talksync:// 딥링크로 처리 → 이 페이지는 Electron에서 호출되지 않음
+function sanitizeNextPath(raw: string | null): string {
+  if (!raw) return '/studio';
+  if (raw.startsWith('/') && !raw.startsWith('//')) {
+    return raw;
+  }
+  return '/studio';
+}
+
+// OAuth 콜백 처리 (클라이언트 컴포넌트)
+// - 웹: 브라우저 리디렉션 후 이 페이지에서 code 교환 후 next 경로 또는 /studio로 이동
+// - Electron: talksync:// 딥링크로 처리
 // output: 'export' 정적 빌드와 완전 호환
 export default function AuthCallbackPage() {
   const router = useRouter();
 
   useEffect(() => {
+    let targetPath = '/studio';
+
     async function handleCallback() {
       try {
         const supabase = getSupabaseClient();
         const url = new URL(window.location.href);
         const code = url.searchParams.get('code');
+        targetPath = sanitizeNextPath(url.searchParams.get('next'));
 
         if (code) {
           await supabase.auth.exchangeCodeForSession(code);
         }
       } catch {
-        // 코드 교환 실패 시에도 스튜디오로 이동 (로그인 상태 확인은 studio에서 처리)
+        // 코드 교환 실패 시에도 대상 페이지로 이동 (인증 가드가 처리)
       } finally {
-        router.replace('/studio');
+        router.replace(targetPath);
       }
     }
 
-    handleCallback();
+    void handleCallback();
   }, [router]);
 
   return (

@@ -4,6 +4,8 @@ const isElectronBuild = process.env.ELECTRON_BUILD === 'true';
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
+  productionBrowserSourceMaps: false,
+  poweredByHeader: false,
   allowedDevOrigins: ['127.0.0.1'],
 
   // Electron 빌드: next export (out/ 폴더 → electron-builder 패키징)

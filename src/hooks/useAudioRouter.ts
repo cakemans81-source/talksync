@@ -2,6 +2,7 @@
 
 import { useRef, useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react';
 import { attachVAD, type VADCallbacks, type VADOptions } from '@/lib/systemAudioCapture';
+import { enumerateAudioDevicesSafely } from '@/lib/audioDevicePrime';
 import { isPhysicalOutputDevice, isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
 
 // ─────────────────────────────────────────────
@@ -48,12 +49,7 @@ class AudioRouter {
 
   // ── 장치 목록 조회 ───────────────────────────
   static async enumerateDevices(): Promise<{ inputs: AudioDevice[]; outputs: AudioDevice[] }> {
-    try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-      s.getTracks().forEach((t) => t.stop());
-    } catch { /* 이미 허용 or 불가 */ }
-
-    const all = await navigator.mediaDevices.enumerateDevices();
+    const all = await enumerateAudioDevicesSafely();
     return {
       inputs: all
         .filter((d) => d.kind === 'audioinput')
@@ -312,8 +308,20 @@ export function useAudioRouter() {
     inputs: [], outputs: [],
   });
 
+  const pendingMicDeviceIdRef = useRef<string | null>(null);
+  const pendingEarphoneDeviceIdRef = useRef<string | null>(null);
+
   const getRouter = useCallback((): AudioRouter => {
-    if (!routerRef.current) routerRef.current = new AudioRouter();
+    if (!routerRef.current) {
+      const router = new AudioRouter();
+      if (pendingMicDeviceIdRef.current) {
+        void router.setMicDevice(pendingMicDeviceIdRef.current);
+      }
+      if (pendingEarphoneDeviceIdRef.current) {
+        void router.setEarphoneDevice(pendingEarphoneDeviceIdRef.current);
+      }
+      routerRef.current = router;
+    }
     return routerRef.current;
   }, []);
 
@@ -325,11 +333,21 @@ export function useAudioRouter() {
 
   const captureMic = useCallback(async () => getRouter().captureMic(), [getRouter]);
   const captureSystemAudio = useCallback(async () => getRouter().captureSystemAudio(), [getRouter]);
-  const setMicDevice = useCallback(async (id: string) => getRouter().setMicDevice(id), [getRouter]);
+  const setMicDevice = useCallback(async (id: string) => {
+    pendingMicDeviceIdRef.current = id;
+    if (routerRef.current) {
+      await routerRef.current.setMicDevice(id);
+    }
+  }, []);
   // 호환용 no-op: 가상 마이크 출력 장치는 useGeminiLive의 config.virtualMicDeviceId가 담당.
   // (레거시 파이프라인 제거 전에도 start()를 호출하지 않는 한 값 저장 외 효과가 없었음)
   const setVirtualMicDevice: (deviceId: string) => Promise<void> = useCallback(async () => {}, []);
-  const setEarphoneDevice = useCallback(async (id: string) => getRouter().setEarphoneDevice(id), [getRouter]);
+  const setEarphoneDevice = useCallback(async (id: string) => {
+    pendingEarphoneDeviceIdRef.current = id;
+    if (routerRef.current) {
+      await routerRef.current.setEarphoneDevice(id);
+    }
+  }, []);
   const playBlobToEarphone = useCallback(async (blob: Blob) => getRouter().playBlobToEarphone(blob), [getRouter]);
   const getMicLevel = useCallback(() => routerRef.current?.getMicLevel() ?? 0, []);
   const startVADWeb = useCallback(

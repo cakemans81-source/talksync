@@ -1,0 +1,116 @@
+/**
+ * Electron desktop update version check tests against the REAL production module.
+ * Run: node src/lib/versionCheck.test.mjs
+ */
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const rootDir = join(__dirname, '..', '..');
+const require = createRequire(import.meta.url);
+
+const outDir = mkdtempSync(join(tmpdir(), 'talksync-ver-'));
+let failed = 0;
+
+function assert(name, cond) {
+  if (!cond) {
+    console.error('FAIL:', name);
+    failed += 1;
+  } else {
+    console.log('PASS:', name);
+  }
+}
+
+try {
+  execFileSync(
+    process.execPath,
+    [
+      require.resolve('typescript/bin/tsc'),
+      join(rootDir, 'electron', 'versionCheck.ts'),
+      '--outDir',
+      outDir,
+      '--module',
+      'commonjs',
+      '--target',
+      'es2020',
+      '--skipLibCheck',
+      '--esModuleInterop',
+    ],
+    { stdio: 'pipe' }
+  );
+
+  const mod = require(join(outDir, 'versionCheck.js'));
+  const {
+    DEFAULT_WINDOWS_INSTALLER_URL,
+    parseSemverTriplet,
+    isNewerSemver,
+    evaluateGitHubReleasePayload,
+  } = mod;
+
+  assert('parseSemverTriplet parses v0.2.2 cleanly', JSON.stringify(parseSemverTriplet('v0.2.2')) === '[0,2,2]');
+  assert('parseSemverTriplet rejects invalid tag', parseSemverTriplet('invalid-tag') === null);
+
+  assert('0.2.2 vs v0.1.0 is not newer', isNewerSemver('0.2.2', 'v0.1.0') === false);
+  assert('0.2.2 vs v0.2.2 is not newer', isNewerSemver('0.2.2', 'v0.2.2') === false);
+  assert('0.2.2 vs v0.2.3 is newer', isNewerSemver('0.2.2', 'v0.2.3') === true);
+  assert('0.2.2 vs v1.0.0 is newer', isNewerSemver('0.2.2', 'v1.0.0') === true);
+
+  const draftRes = evaluateGitHubReleasePayload('0.2.2', {
+    tag_name: 'v0.9.9',
+    draft: true,
+    prerelease: false,
+  });
+  assert('draft release never triggers update prompt', draftRes.hasUpdate === false);
+
+  const preRes = evaluateGitHubReleasePayload('0.2.2', {
+    tag_name: 'v0.9.9',
+    draft: false,
+    prerelease: true,
+  });
+  assert('prerelease never triggers update prompt', preRes.hasUpdate === false);
+
+  const validRes = evaluateGitHubReleasePayload('0.2.2', {
+    tag_name: 'v0.2.3',
+    draft: false,
+    prerelease: false,
+    assets: [
+      {
+        browser_download_url:
+          'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup.exe',
+      },
+    ],
+  });
+  assert(
+    'valid newer release extracts verified exe asset URL',
+    validRes.hasUpdate === true &&
+      validRes.latestVersion === '0.2.3' &&
+      validRes.downloadUrl ===
+        'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup.exe'
+  );
+
+  const spoofedRes = evaluateGitHubReleasePayload('0.2.2', {
+    tag_name: 'v0.2.3',
+    draft: false,
+    prerelease: false,
+    assets: [
+      { browser_download_url: 'https://evil.example.com/TalkSync-Setup.exe' },
+    ],
+  });
+  assert(
+    'untrusted asset URL falls back to fixed GitHub default URL',
+    spoofedRes.hasUpdate === true && spoofedRes.downloadUrl === DEFAULT_WINDOWS_INSTALLER_URL
+  );
+} finally {
+  rmSync(outDir, { recursive: true, force: true });
+}
+
+if (failed > 0) {
+  console.error(`\n${failed} test(s) failed`);
+  process.exit(1);
+}
+console.log('\nAll versionCheck tests passed.');

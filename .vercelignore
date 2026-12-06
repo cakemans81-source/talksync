@@ -1,0 +1,16 @@
+dist-electron/
+electron-bin/
+electron-dist/
+out/
+tools/win-audio-capture/
+tools/bench/data/
+tools/bench/results/
+scripts/driver/
+scratch/
+.codex/
+*.exe
+*.cab
+*.pdb
+*.ilk
+*.obj
+UpdateAudioDriver.bat

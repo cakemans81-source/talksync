@@ -24,6 +24,13 @@ const eslintConfig = defineConfig([
     "dist-electron/**",
     // 벤더 번들 (Silero VAD worklet, 압축본)
     "public/vad/**",
+    // 로컬 작업 디렉터리 및 백업
+    ".claude/**",
+    ".codex/**",
+    ".agents/**",
+    "scratch/**",
+    // Supabase Edge Functions (Deno runtime)
+    "supabase/functions/**",
   ]),
 ]);
 

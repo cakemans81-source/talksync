@@ -1,10 +1,28 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { app, BrowserWindow, ipcMain, desktopCapturer, shell, protocol, net, session } = require('electron') as typeof import('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, shell, protocol, net, screen, globalShortcut, Menu } = require('electron') as typeof import('electron');
 import path from 'path';
 import { pathToFileURL } from 'url';
 import fs from 'fs';
+import inspector from 'inspector';
+import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
+import {
+  buildAppContentSecurityPolicy,
+  extractDeepLinkFromArgv,
+  isAllowedExternalUrl,
+  isTrustedAppUrl,
+  isValidTalkSyncDeepLink,
+  sanitizeWavFilename,
+} from './securityPolicy';
+import {
+  DEFAULT_WINDOWS_INSTALLER_URL,
+  evaluateGitHubReleasePayload,
+  GITHUB_LATEST_RELEASE_API,
+  type AppUpdateCheckResult,
+} from './versionCheck';
 
 const PROTOCOL = 'talksync';
+const MAX_WAV_BYTES = 200 * 1024 * 1024;
+const MAX_OVERLAY_ITEMS = 8;
 
 // app:// 커스텀 프로토콜 — file:// 대신 사용하여 서브 페이지에서도 에셋 경로가 항상 out/ 루트 기준으로 해석됨
 // (app.whenReady() 호출 전에 등록해야 함)
@@ -14,11 +32,23 @@ protocol.registerSchemesAsPrivileged([
 ]);
 const isDev = !app.isPackaged;
 
+// ── 패키지 프로덕션 바이너리 디버거 / 원격 인스펙터 차단 (Anti-REA) ──
+if (app.isPackaged) {
+  const hasInspector = Boolean(inspector.url());
+  const hasRemoteDebugSwitch =
+    app.commandLine.hasSwitch('remote-debugging-port') ||
+    app.commandLine.hasSwitch('remote-debugging-pipe') ||
+    app.commandLine.hasSwitch('js-flags');
+  if (hasInspector || hasRemoteDebugSwitch) {
+    app.exit(1);
+  }
+}
+
 // ── 단일 인스턴스 강제 ────────────────────────────────────────────
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) { app.quit(); process.exit(0); }
 
-// ── 딥링크 프로토콜 등록 (OAuth 콜백용) ─────────────────────────
+// ── 딥링크 프로토콜 등록 (OAuth / 결제 콜백용) ────────────────────
 if (process.defaultApp && process.argv.length >= 2) {
   app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
 } else {
@@ -27,6 +57,224 @@ if (process.defaultApp && process.argv.length >= 2) {
 
 type BrowserWindowType = InstanceType<typeof BrowserWindow>;
 let mainWindow: BrowserWindowType | null = null;
+let overlayWindow: BrowserWindowType | null = null;
+let overlayClickThrough = false;
+let pendingDeepLink: string | null = extractDeepLinkFromArgv(process.argv);
+let cachedUpdateResult: AppUpdateCheckResult | null = null;
+
+type OverlaySubtitleItem = {
+  id: string;
+  text: string;
+  sourceText?: string;
+  speaker?: 'rx' | 'tx';
+  speakerLabel?: string;
+  isFinal?: boolean;
+  timestamp: number;
+};
+
+type OverlaySubtitlePayload = {
+  subtitles: OverlaySubtitleItem[];
+  active: boolean;
+  targetLabel: string;
+};
+
+let latestOverlayPayload: OverlaySubtitlePayload = {
+  subtitles: [],
+  active: false,
+  targetLabel: '',
+};
+
+const appAudioManager = new AppAudioCaptureManager();
+
+function getAudioCaptureExePath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'bin', 'talksync-audio-capture.exe')
+    : path.resolve(__dirname, '../electron-bin/talksync-audio-capture.exe');
+}
+
+function assertTrustedSender(event: {
+  sender: Electron.WebContents;
+  senderFrame: Electron.WebFrameMain | null;
+}): boolean {
+  const frame = event.senderFrame;
+  if (!frame || frame !== event.sender.mainFrame) return false;
+  return isTrustedAppUrl(frame.url, isDev);
+}
+
+function attachWindowSecurityGuards(win: BrowserWindowType): void {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url, isDev)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isTrustedAppUrl(url, isDev)) {
+      event.preventDefault();
+      if (isAllowedExternalUrl(url, isDev)) {
+        void shell.openExternal(url);
+      }
+    }
+  });
+
+  win.webContents.on('will-redirect', (event, url) => {
+    if (!isTrustedAppUrl(url, isDev)) {
+      event.preventDefault();
+    }
+  });
+}
+
+function deliverOrQueueDeepLink(rawUrl: string): void {
+  if (!isValidTalkSyncDeepLink(rawUrl)) return;
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    if (!mainWindow.webContents.isLoading()) {
+      pendingDeepLink = null;
+      mainWindow.webContents.send('oauth-callback', rawUrl);
+      return;
+    }
+  }
+  pendingDeepLink = rawUrl;
+}
+
+function getOverlayState(): { open: boolean; clickThrough: boolean } {
+  const open = Boolean(overlayWindow && !overlayWindow.isDestroyed());
+  return { open, clickThrough: open ? overlayClickThrough : false };
+}
+
+function broadcastOverlayState(): void {
+  const state = getOverlayState();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('overlay:state', state);
+  }
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('overlay:state', state);
+  }
+}
+
+function setOverlayClickThrough(enabled: boolean): { open: boolean; clickThrough: boolean } {
+  overlayClickThrough = enabled;
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.setIgnoreMouseEvents(enabled, enabled ? { forward: true } : undefined);
+    overlayWindow.setFocusable(!enabled);
+  }
+  broadcastOverlayState();
+  return getOverlayState();
+}
+
+function sanitizeOverlayPayload(raw: unknown): OverlaySubtitlePayload {
+  if (!raw || typeof raw !== 'object') {
+    return { subtitles: [], active: false, targetLabel: '' };
+  }
+  const obj = raw as {
+    subtitles?: unknown;
+    active?: unknown;
+    targetLabel?: unknown;
+  };
+  const items = Array.isArray(obj.subtitles) ? obj.subtitles.slice(-MAX_OVERLAY_ITEMS) : [];
+  const cleanSubtitles: OverlaySubtitleItem[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const text = typeof rec.text === 'string' ? rec.text.slice(0, 1000) : '';
+    const sourceText = typeof rec.sourceText === 'string' ? rec.sourceText.slice(0, 1000) : undefined;
+    const id = typeof rec.id === 'string' ? rec.id.slice(0, 128) : String(cleanSubtitles.length);
+    const speaker = rec.speaker === 'tx' ? 'tx' : rec.speaker === 'rx' ? 'rx' : undefined;
+    const speakerLabel = typeof rec.speakerLabel === 'string' ? rec.speakerLabel.slice(0, 64) : undefined;
+    cleanSubtitles.push({
+      id,
+      text,
+      sourceText,
+      speaker,
+      speakerLabel,
+      isFinal: rec.isFinal !== false,
+      timestamp: typeof rec.timestamp === 'number' && Number.isFinite(rec.timestamp) ? rec.timestamp : Date.now(),
+    });
+  }
+  return {
+    subtitles: cleanSubtitles,
+    active: Boolean(obj.active),
+    targetLabel: typeof obj.targetLabel === 'string' ? obj.targetLabel.slice(0, 64) : '',
+  };
+}
+
+function createOrShowOverlayWindow(): void {
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.showInactive();
+    return;
+  }
+
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const width = 760;
+  const height = 190;
+  const x = Math.round(workArea.x + (workArea.width - width) / 2);
+  const y = Math.round(workArea.y + workArea.height - height - 28);
+
+  overlayClickThrough = false;
+  overlayWindow = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    minWidth: 420,
+    minHeight: 110,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: true,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      devTools: isDev,
+      spellcheck: false,
+    },
+  });
+
+  attachWindowSecurityGuards(overlayWindow);
+  overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+  if (typeof overlayWindow.setVisibleOnAllWorkspaces === 'function') {
+    overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+
+  if (isDev) {
+    void overlayWindow.loadURL('http://localhost:3000/overlay');
+  } else {
+    void overlayWindow.loadURL('app://localhost/overlay/index.html');
+  }
+
+  overlayWindow.webContents.on('did-finish-load', () => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    overlayWindow.webContents.send('overlay:subtitles', latestOverlayPayload);
+    broadcastOverlayState();
+  });
+
+  overlayWindow.on('closed', () => {
+    overlayWindow = null;
+    overlayClickThrough = false;
+    broadcastOverlayState();
+  });
+
+  broadcastOverlayState();
+}
+
+function toggleOverlayWindow(): { open: boolean; clickThrough: boolean } {
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.close();
+    return { open: false, clickThrough: false };
+  }
+  createOrShowOverlayWindow();
+  return getOverlayState();
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -34,31 +282,38 @@ function createWindow(): void {
     height: 800,
     minWidth: 960,
     minHeight: 640,
+    show: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     backgroundColor: '#fafafa',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       webSecurity: true,
+      allowRunningInsecureContent: false,
+      devTools: isDev,
+      spellcheck: false,
     },
   });
 
-  // 마이크 / 음성인식 / 오디오 출력 장치 선택 권한 자동 허용
-  // speaker-selection: AudioContext.setSinkId / HTMLAudioElement.setSinkId 가 VB-Cable 등
-  //   특정 출력 장치로 라우팅할 때 필요 (Electron 권한명 — audiooutput 아님)
-  mainWindow.webContents.session.setPermissionRequestHandler((_wc, permission, callback) => {
-    const allowed = ['microphone', 'media', 'audioCapture', 'speechRecognition', 'speaker-selection'];
-    callback(allowed.includes(permission));
-  });
-  mainWindow.webContents.session.setPermissionCheckHandler((_wc, permission) => {
-    const allowed = ['microphone', 'media', 'audioCapture', 'speechRecognition', 'speaker-selection'];
-    return allowed.includes(permission);
+  attachWindowSecurityGuards(mainWindow);
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
   });
 
-  // Electron 20+: 미디어 장치(마이크, 카메라, 스피커) 선택 권한을 묻지 않고 항상 허용
-  // setSinkId로 VB-Cable 등 특정 출력 장치로 오디오를 라우팅하려면 이 핸들러가 반드시 필요
-  mainWindow.webContents.session.setDevicePermissionHandler(() => true); // 모든 미디어 장치 권한 무조건 허용
+  // 마이크 / 음성인식 / 오디오 출력 장치 선택 권한 허용 (신뢰된 앱 오리진 한정)
+  mainWindow.webContents.session.setPermissionRequestHandler((wc, permission, callback) => {
+    const allowed = ['microphone', 'media', 'audioCapture', 'speechRecognition', 'speaker-selection'];
+    callback(isTrustedAppUrl(wc.getURL(), isDev) && allowed.includes(permission));
+  });
+  mainWindow.webContents.session.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+    const allowed = ['microphone', 'media', 'audioCapture', 'speechRecognition', 'speaker-selection'];
+    if (!requestingOrigin) return allowed.includes(permission);
+    return isTrustedAppUrl(requestingOrigin, isDev) && allowed.includes(permission);
+  });
+
+  mainWindow.webContents.session.setDevicePermissionHandler(() => true);
 
   // Electron 27+: getUserMedia({ chromeMediaSource:'desktop' }) 허용
   mainWindow.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
@@ -67,23 +322,50 @@ function createWindow(): void {
     }).catch(() => callback({}));
   });
 
+  mainWindow.on('closed', () => {
+    appAudioManager.stop();
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.close();
+    }
+    mainWindow = null;
+  });
+
   if (isDev) {
-    mainWindow.loadURL('http://localhost:3000/studio');
+    void mainWindow.loadURL('http://localhost:3000/studio');
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
-    mainWindow.loadURL('app://localhost/studio/index.html');
+    void mainWindow.loadURL('app://localhost/studio/index.html');
   }
 }
 
-app.whenReady().then(() => {
+const APP_MIME_TYPES: Record<string, string> = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.onnx': 'application/octet-stream',
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+};
+
+void app.whenReady().then(() => {
+  if (!isDev) {
+    Menu.setApplicationMenu(null);
+  }
+
+  const cspHeader = buildAppContentSecurityPolicy(isDev);
   // app:// 요청을 out/ 폴더의 정적 파일로 라우팅
-  // COOP/COEP 헤더 추가 → crossOriginIsolated = true → SharedArrayBuffer 활성화
-  //   SharedArrayBuffer는 onnxruntime-web(threaded WASM)이 필수로 요구
-  //   COEP 'credentialless' = require-corp보다 완화 (서드파티 리소스 쿠키 없이 허용)
   const outDir = path.resolve(__dirname, '../out');
   protocol.handle('app', async (request) => {
     const { pathname } = new URL(request.url);
-    // 경로 트래버설 방지: 디코딩 후 outDir 내부로 해석되는 경로만 허용
     let filePath: string;
     try {
       filePath = path.resolve(outDir, '.' + decodeURIComponent(pathname));
@@ -93,13 +375,32 @@ app.whenReady().then(() => {
     if (filePath !== outDir && !filePath.startsWith(outDir + path.sep)) {
       return new Response('Not found', { status: 404 });
     }
+
+    let stat = await fs.promises.stat(filePath).catch(() => null);
+    if (stat?.isDirectory()) {
+      filePath = path.join(filePath, 'index.html');
+      stat = await fs.promises.stat(filePath).catch(() => null);
+    }
+    if (!stat || !stat.isFile()) {
+      return new Response('Not found', { status: 404 });
+    }
+
     const response = await net.fetch(pathToFileURL(filePath).toString());
 
     const headers = new Headers(response.headers);
-    // Cross-Origin Isolation — SharedArrayBuffer + Module Worker 활성화
+    const mimeType = APP_MIME_TYPES[path.extname(filePath).toLowerCase()];
+    if (mimeType) {
+      headers.set('Content-Type', mimeType);
+    }
+    // Cross-Origin Isolation + CSP + MIME 스니핑 방지
     headers.set('Cross-Origin-Opener-Policy', 'same-origin');
     headers.set('Cross-Origin-Embedder-Policy', 'credentialless');
     headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Content-Security-Policy', cspHeader);
+    if (pathname.startsWith('/_next/static/') || pathname.startsWith('/vad/')) {
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    }
 
     return new Response(response.body, {
       status: response.status,
@@ -110,16 +411,19 @@ app.whenReady().then(() => {
 
   createWindow();
 
-  // ── Edge TTS WebSocket 403 수정 ───────────────────────────────
-  // app:// 프로토콜의 Origin 헤더("app://localhost")를 Microsoft 서버가 거부함
-  // Chrome Extension Origin으로 교체하여 정상 연결 허용
-  session.defaultSession.webRequest.onBeforeSendHeaders(
-    { urls: ['wss://speech.platform.bing.com/*'] },
-    (details: { requestHeaders: Record<string, string> }, callback: (r: { requestHeaders: Record<string, string> }) => void) => {
-      details.requestHeaders['Origin'] = 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold';
-      callback({ requestHeaders: details.requestHeaders });
+  globalShortcut.register('CommandOrControl+Shift+O', () => {
+    toggleOverlayWindow();
+  });
+  globalShortcut.register('CommandOrControl+Shift+L', () => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      setOverlayClickThrough(!overlayClickThrough);
     }
-  );
+  });
+});
+
+app.on('will-quit', () => {
+  appAudioManager.stop();
+  globalShortcut.unregisterAll();
 });
 
 app.on('window-all-closed', () => {
@@ -131,58 +435,164 @@ app.on('activate', () => {
 });
 
 // ── desktopCapturer: 시스템 오디오 소스 ID 반환 ──────────────────
-// 렌더러에서 getUserMedia({ audio: { mandatory: { chromeMediaSource: 'desktop', ... } } })
-// 형태로 시스템 오디오를 바로 캡처할 수 있도록 sourceId를 전달
-ipcMain.handle('get-system-audio-source-id', async (): Promise<string | null> => {
+ipcMain.handle('get-system-audio-source-id', async (event): Promise<string | null> => {
+  if (!assertTrustedSender(event)) return null;
   const sources = await desktopCapturer.getSources({ types: ['screen'] });
-  // 'screen:' prefix를 가진 소스를 우선 선택 (window 소스 제외)
   const screenSource = sources.find((s) => s.id.startsWith('screen:')) ?? sources[0];
-  console.log('[main] system audio sources:', sources.map((s) => s.id));
-  console.log('[main] selected source:', screenSource?.id);
   return screenSource?.id ?? null;
 });
 
-// ── 외부 브라우저 열기 (Google OAuth 팝업) ───────────────────────
-// http/https 외 스킴(file:, javascript:, 임의 프로토콜 등)은 무시
-ipcMain.on('open-external', (_event, url: string) => {
-  try {
-    const { protocol: scheme } = new URL(url);
-    if (scheme !== 'http:' && scheme !== 'https:') return;
-    shell.openExternal(url);
-  } catch {
-    // 잘못된 URL 무시
+// ── Windows WASAPI 앱별(PID) 오디오 캡처 IPC ────────────────────
+ipcMain.handle('app-audio:list', async (event) => {
+  if (!assertTrustedSender(event)) {
+    return { ok: false, apps: [], reason: 'Untrusted IPC sender' };
+  }
+  return listCaptureApps(getAudioCaptureExePath(), process.pid);
+});
+
+ipcMain.handle('app-audio:start', async (event, pid: number) => {
+  if (!assertTrustedSender(event)) {
+    return { ok: false, reason: 'Untrusted IPC sender' };
+  }
+  return appAudioManager.start(
+    getAudioCaptureExePath(),
+    pid,
+    (chunk) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('app-audio:chunk', chunk);
+      }
+    },
+    (info) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('app-audio:ended', info);
+      }
+    }
+  );
+});
+
+ipcMain.handle('app-audio:stop', async (event) => {
+  if (!assertTrustedSender(event)) return;
+  appAudioManager.stop();
+});
+
+// ── 플로팅 자막 오버레이 IPC ────────────────────────────────────
+ipcMain.handle('overlay:toggle', async (event) => {
+  if (!assertTrustedSender(event)) return getOverlayState();
+  return toggleOverlayWindow();
+});
+
+ipcMain.handle('overlay:get-state', async (event) => {
+  if (!assertTrustedSender(event)) return { open: false, clickThrough: false };
+  return getOverlayState();
+});
+
+ipcMain.handle('overlay:set-click-through', async (event, enabled: boolean) => {
+  if (!assertTrustedSender(event)) return getOverlayState();
+  return setOverlayClickThrough(Boolean(enabled));
+});
+
+ipcMain.on('overlay:hover-controls', (event, hovering: boolean) => {
+  if (!assertTrustedSender(event)) return;
+  if (overlayWindow && !overlayWindow.isDestroyed() && overlayClickThrough) {
+    overlayWindow.setIgnoreMouseEvents(!hovering, { forward: true });
   }
 });
 
-// ── OAuth 딥링크 처리: Windows / Linux (second-instance) ─────────
+ipcMain.on('overlay:push-subtitles', (event, payload: OverlaySubtitlePayload) => {
+  if (!assertTrustedSender(event)) return;
+  latestOverlayPayload = sanitizeOverlayPayload(payload);
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('overlay:subtitles', latestOverlayPayload);
+  }
+});
+
+// ── 외부 브라우저 열기 (Google / Kakao OAuth · 결제 페이지) ───────
+ipcMain.on('open-external', (event, url: string) => {
+  if (!assertTrustedSender(event)) return;
+  if (typeof url === 'string' && isAllowedExternalUrl(url, isDev)) {
+    void shell.openExternal(url);
+  }
+});
+
+// ── Cold-Start 딥링크 1회 소비 ───────────────────────────────────
+ipcMain.handle('auth:consume-pending-deeplink', async (event): Promise<string | null> => {
+  if (!assertTrustedSender(event)) return null;
+  const link = pendingDeepLink;
+  pendingDeepLink = null;
+  return link && isValidTalkSyncDeepLink(link) ? link : null;
+});
+
+// ── 데스크톱 앱 최신 릴리스 확인 (Main 프로세스 1회 캐시) ────────────
+ipcMain.handle('app:check-update', async (event): Promise<AppUpdateCheckResult> => {
+  const currentVersion = app.getVersion();
+  const fallback: AppUpdateCheckResult = {
+    hasUpdate: false,
+    currentVersion,
+    latestVersion: null,
+    downloadUrl: DEFAULT_WINDOWS_INSTALLER_URL,
+  };
+  if (!assertTrustedSender(event)) return fallback;
+  if (cachedUpdateResult) return cachedUpdateResult;
+
+  try {
+    const res = await net.fetch(GITHUB_LATEST_RELEASE_API, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `TalkSync/${currentVersion}`,
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return fallback;
+    const payload = await res.json();
+    const evaluated = evaluateGitHubReleasePayload(currentVersion, payload);
+    cachedUpdateResult = evaluated;
+    return evaluated;
+  } catch {
+    return fallback;
+  }
+});
+
+// ── OAuth / 결제 딥링크 처리: Windows / Linux (second-instance) ───
 app.on('second-instance', (_event, argv) => {
-  const deepLink = argv.find((arg) => arg.startsWith(`${PROTOCOL}://`));
-  if (deepLink && mainWindow) {
-    mainWindow.webContents.send('oauth-callback', deepLink);
+  const deepLink = extractDeepLinkFromArgv(argv);
+  if (deepLink) {
+    deliverOrQueueDeepLink(deepLink);
+  } else if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   }
 });
 
-// ── OAuth 딥링크 처리: macOS (open-url) ──────────────────────────
+// ── OAuth / 결제 딥링크 처리: macOS (open-url) ────────────────────
 app.on('open-url', (event, url) => {
   event.preventDefault();
-  mainWindow?.webContents.send('oauth-callback', url);
+  deliverOrQueueDeepLink(url);
 });
 
 // ── WAV 파일 저장 IPC ─────────────────────────────────────────────
-// 렌더러(wavExporter.ts)에서 ArrayBuffer + 파일명을 전달하면 Downloads/TalkSync/ 에 저장
-ipcMain.handle('audio:save-wav', async (_event, buffer: ArrayBuffer, filename: string): Promise<{ ok: boolean; path?: string; reason?: string }> => {
+ipcMain.handle('audio:save-wav', async (event, buffer: ArrayBuffer, filename: string): Promise<{ ok: boolean; path?: string; reason?: string }> => {
+  if (!assertTrustedSender(event)) {
+    return { ok: false, reason: 'Untrusted IPC sender' };
+  }
   try {
+    if (!(buffer instanceof ArrayBuffer) && !ArrayBuffer.isView(buffer)) {
+      return { ok: false, reason: '잘못된 오디오 버퍼 형식입니다.' };
+    }
+    const view = buffer instanceof ArrayBuffer
+      ? Buffer.from(buffer)
+      : Buffer.from((buffer as ArrayBufferView).buffer, (buffer as ArrayBufferView).byteOffset, (buffer as ArrayBufferView).byteLength);
+
+    if (view.byteLength === 0 || view.byteLength > MAX_WAV_BYTES) {
+      return { ok: false, reason: '저장 가능한 오디오 크기 범위를 초과했습니다.' };
+    }
+
     const downloadsDir = path.join(app.getPath('downloads'), 'TalkSync');
-    if (!fs.existsSync(downloadsDir)) fs.mkdirSync(downloadsDir, { recursive: true });
+    await fs.promises.mkdir(downloadsDir, { recursive: true });
 
-    // 파일명에서 경로 트래버설 문자 제거 (보안)
-    const safeName = path.basename(filename).replace(/[/\\:*?"<>|]/g, '_');
-    const filePath  = path.join(downloadsDir, safeName);
+    const safeName = sanitizeWavFilename(filename);
+    const filePath = path.join(downloadsDir, safeName);
 
-    fs.writeFileSync(filePath, Buffer.from(buffer));
-    console.log(`[WavExporter] 저장 완료 → ${filePath}`);
+    await fs.promises.writeFile(filePath, view);
     return { ok: true, path: filePath };
   } catch (e) {
     console.error('[audio:save-wav]', e);

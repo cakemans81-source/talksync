@@ -1,3 +1,4 @@
+import { enumerateAudioDevicesSafely } from '@/lib/audioDevicePrime';
 import { isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
 
 // ─────────────────────────────────────────────
@@ -8,13 +9,7 @@ import { isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
 // ─────────────────────────────────────────────
 export async function detectVirtualAudioDevice(): Promise<boolean> {
   try {
-    // 권한 없이 호출하면 라벨이 빈 문자열로 오므로 먼저 마이크 권한 요청
-    try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-      s.getTracks().forEach((t) => t.stop());
-    } catch { /* 이미 허용됐거나 불가 — 계속 진행 */ }
-
-    const devices = await navigator.mediaDevices.enumerateDevices();
+    const devices = await enumerateAudioDevicesSafely();
     return devices.some(isVirtualAudioDevice);
   } catch {
     return false;

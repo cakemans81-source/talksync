@@ -78,11 +78,11 @@ export function isVirtualAudioDevice(device: Pick<AudioDeviceLike, 'label'>): bo
 }
 
 export function isPhysicalOutputDevice(device: AudioDeviceLike): boolean {
-  return device.kind === 'audiooutput' && device.deviceId !== 'default' && !isVirtualAudioDevice(device);
+  return Boolean(device.deviceId) && device.kind === 'audiooutput' && device.deviceId !== 'default' && !isVirtualAudioDevice(device);
 }
 
 export function isPhysicalInputDevice(device: AudioDeviceLike): boolean {
-  return device.kind === 'audioinput' && device.deviceId !== 'default' && !isVirtualAudioDevice(device);
+  return Boolean(device.deviceId) && device.kind === 'audioinput' && device.deviceId !== 'default' && !isVirtualAudioDevice(device);
 }
 
 export function selectAutoAudioDevices(

@@ -1,8 +1,10 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getDictionary, hasLocale, type Locale } from './dictionaries';
 import { LanguageSwitcher } from '@/components/landing/LanguageSwitcher';
 import { LocalizedTrustSection } from '@/components/landing/TrustSection';
 
+import { BUSINESS_INFO } from '@/lib/businessInfo';
 import { WINDOWS_INSTALLER_URL as DOWNLOAD_URL } from '@/lib/release';
 
 export default async function LocalePage({ params }: { params: Promise<{ locale: string }> }) {
@@ -22,9 +24,9 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
             TalkSync
           </div>
           <div className="hidden md:flex items-center gap-12 font-headline font-extralight tracking-tight text-sm">
-            <a className="text-[#111111] font-medium border-b border-[#111111] pb-1" href="#">Translation</a>
-            <a className="text-zinc-500 hover:text-[#111111] transition-colors" href="#">Curation</a>
-            <a className="text-zinc-500 hover:text-[#111111] transition-colors" href="#">Editorial</a>
+            <a className="text-[#111111] font-medium border-b border-[#111111] pb-1" href="#features">Features</a>
+            <Link className="text-zinc-500 hover:text-[#111111] transition-colors" href="/studio">{d.nav.studio}</Link>
+            <Link className="text-zinc-500 hover:text-[#111111] transition-colors" href="/billing">{d.nav.pricing}</Link>
           </div>
           <div className="flex items-center gap-6">
             <LanguageSwitcher current={loc} />
@@ -46,15 +48,23 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
             <p className="font-label text-sm uppercase tracking-[0.3em] text-outline mb-12">
               {d.hero.subtitle}
             </p>
-            <a
-              href={DOWNLOAD_URL}
-              className="bg-on-background text-surface px-12 py-4 rounded-full font-medium hover:opacity-90 transition-all text-sm tracking-wider flex items-center gap-2"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-              </svg>
-              {d.hero.cta}
-            </a>
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <a
+                href={DOWNLOAD_URL}
+                className="bg-on-background text-surface px-10 py-4 rounded-full font-medium hover:opacity-90 transition-all text-sm tracking-wider flex items-center gap-2"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+                </svg>
+                {d.hero.cta}
+              </a>
+              <Link
+                href="/studio"
+                className="border border-zinc-300 bg-white text-on-background px-9 py-4 rounded-full font-medium hover:border-zinc-900 transition-all text-sm tracking-wider"
+              >
+                {d.hero.webCta}
+              </Link>
+            </div>
           </div>
           <div className="relative w-full aspect-[21/9] bg-surface-container-low overflow-hidden group">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -73,7 +83,7 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
         </section>
 
         {/* Feature Cards */}
-        <section className="py-24 px-8 max-w-[1440px] mx-auto grid grid-cols-1 md:grid-cols-4 gap-0 border-t border-[#E5E5E5]">
+        <section id="features" className="py-24 px-8 max-w-[1440px] mx-auto grid grid-cols-1 md:grid-cols-4 gap-0 border-t border-[#E5E5E5]">
           {d.features.map((card, i) => (
             <div key={i} className="p-10 border-r border-[#E5E5E5] last:border-r-0 hover:bg-white transition-colors">
               <span className="material-symbols-outlined text-primary mb-8 block">{card.icon}</span>
@@ -119,8 +129,25 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
               </div>
             ))}
           </div>
-          <div className="w-full h-24 border-2 border-dashed border-[#E5E5E5] flex items-center justify-center bg-[#fafafa]">
-            <p className="font-label text-[10px] uppercase tracking-widest text-outline">Advertisement · 728 × 90</p>
+          <div className="w-full border border-[#E5E5E5] bg-white px-8 py-7 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+            <div>
+              <p className="font-label text-[11px] uppercase tracking-widest text-primary mb-1.5">{d.free.bannerEyebrow}</p>
+              <p className="font-body text-sm text-zinc-700">{d.free.bannerTitle}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <Link
+                href="/studio"
+                className="bg-on-background text-surface px-6 py-2.5 text-xs font-medium tracking-wider uppercase hover:opacity-90 transition-all"
+              >
+                {d.free.ctaStudio}
+              </Link>
+              <Link
+                href="/billing"
+                className="border border-zinc-300 text-on-background px-6 py-2.5 text-xs font-medium tracking-wider uppercase hover:border-zinc-900 transition-all"
+              >
+                {d.free.ctaBilling}
+              </Link>
+            </div>
           </div>
         </section>
 
@@ -149,14 +176,35 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
             <p className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 mt-2">
               {d.footer.tagline}
             </p>
+            <p className="text-[11px] text-zinc-400 mt-1">
+              {BUSINESS_INFO.companyName} · {BUSINESS_INFO.pgProvider} · {BUSINESS_INFO.mailOrderStatus}
+            </p>
           </div>
-          <div className="flex gap-8 items-center">
+          <div className="flex gap-8 items-center flex-wrap">
             <LanguageSwitcher current={loc} />
-            {d.footer.links.map((link) => (
-              <a key={link} className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300" href="#">
-                {link}
-              </a>
-            ))}
+            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-500 hover:text-[#5d3fe0] transition-colors duration-300" href="/studio">
+              Studio
+            </Link>
+            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-500 hover:text-[#5d3fe0] transition-colors duration-300" href="/billing">
+              Pricing
+            </Link>
+            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300" href="/terms">
+              Terms
+            </Link>
+            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300" href="/privacy">
+              Privacy
+            </Link>
+            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300" href="/refund">
+              Refund
+            </Link>
+            <a
+              className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300"
+              href="https://eston.co.kr"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              PartStream 견적온 ↗
+            </a>
           </div>
         </div>
       </footer>

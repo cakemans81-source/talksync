@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useAudioRouter } from '@/hooks/useAudioRouter';
 import { useBrowserTabAudioCapture } from '@/hooks/useBrowserTabAudioCapture';
-import { useGeminiLive } from '@/hooks/useGeminiLive';
+import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
+import type { GlossaryEntry } from '@/lib/customGlossary';
+import type { DomainPresetId } from '@/lib/domainPresets';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
@@ -20,13 +22,15 @@ type StartVADWeb = ReturnType<typeof useAudioRouter>['startVADWeb'];
 // (양방향 Live Translate와 별도 세션 — 동시 실행 불가)
 // ─────────────────────────────────────────────
 export function useBrowserTabRx({
-  startVADWeb, vadSpeed, onSubtitle, onSessionStart, onMissingApiKey,
+  startVADWeb, vadSpeed, onSubtitle, onTranscript, onSessionStart, onMissingApiKey,
 }: {
   /** useAudioRouter().startVADWeb — 안정적인 useCallback */
   startVADWeb: StartVADWeb;
   vadSpeed: VADSpeed;
   /** 자막 콜백 — 안정적인 함수여야 함 (마운트 시 1회 등록) */
-  onSubtitle: (text: string) => void;
+  onSubtitle?: (text: string) => void;
+  /** 원문+번역 스트리밍 자막 콜백 */
+  onTranscript?: (ev: LiveTranscriptEvent) => void;
   /** 통역 시작 직전 호출 (자막 초기화) */
   onSessionStart: () => void;
   onMissingApiKey: () => void;
@@ -39,18 +43,25 @@ export function useBrowserTabRx({
     disableCustomTTS: disableBrowserTabCustomTTS,
     sendAudioChunk: sendBrowserTabAudioChunk,
     setSubtitleCallback: setBrowserTabSubtitleCallback,
+    setTranscriptCallback: setBrowserTabTranscriptCallback,
   } = browserTabGeminiLive;
 
   const [browserTabRxState, setBrowserTabRxState] = useState<BrowserTabLiveTranslateState>('idle');
   const [browserTabRxError, setBrowserTabRxError] = useState<string | null>(null);
+  const [dubbingEnabled, setDubbingState] = useState(true);
+  const dubbingEnabledRef = useRef(true);
   const stopBrowserTabRxVADRef = useRef<(() => void) | null>(null);
   const browserTabRxStartedRef = useRef(false);
   const browserTabRxWasReadyRef = useRef(false);
 
   // ── Browser Tab Rx 자막 콜백 등록 ─────────────────────────────
   useEffect(() => {
-    setBrowserTabSubtitleCallback(onSubtitle);
+    setBrowserTabSubtitleCallback(onSubtitle ?? null);
   }, [setBrowserTabSubtitleCallback, onSubtitle]);
+
+  useEffect(() => {
+    setBrowserTabTranscriptCallback(onTranscript ?? null);
+  }, [setBrowserTabTranscriptCallback, onTranscript]);
 
   const stopBrowserTabTranslate = useCallback((
     message?: string,
@@ -102,12 +113,14 @@ export function useBrowserTabRx({
             setBrowserTabRxError(`VAD 초기화 실패 (${reason}) — RMS 폴백으로 동작 중`);
           },
         },
-        // Browser Tab capture is already isolated from local speaker playback.
-        // Keep the Full Voice AEC mute gate out of this path so translated audio
-        // playback does not suppress the selected tab's incoming speech. Also
-        // stream non-silent tab frames continuously instead of relying on speech
-        // boundary detection, which can be unstable for captured media audio.
-        { ...VAD_SPEED_PRESETS[vadSpeed], streamMode: 'continuous' }
+        // Isolated Chrome tabs can stream full-duplex without AEC gating, while
+        // Electron/desktop system loopback must mute capture during translated TTS
+        // playback to prevent re-translating TalkSync's own output.
+        {
+          ...VAD_SPEED_PRESETS[vadSpeed],
+          streamMode: 'continuous',
+          ...(browserTabAudio.isSystemLoopback ? { muteUntilRef: browserTabGeminiLive.muteUntilRef } : {}),
+        }
       );
       stopBrowserTabRxVADRef.current = cleanup;
       setBrowserTabRxState('translating');
@@ -118,7 +131,15 @@ export function useBrowserTabRx({
       setBrowserTabRxState('error');
       setBrowserTabRxError(err instanceof Error ? `VAD 시작 실패: ${err.message}` : 'VAD 시작 실패');
     }
-  }, [browserTabAudio.audioTrack, disconnectBrowserTabLive, sendBrowserTabAudioChunk, startVADWeb, vadSpeed]);
+  }, [
+    browserTabAudio.audioTrack,
+    browserTabAudio.isSystemLoopback,
+    browserTabGeminiLive.muteUntilRef,
+    disconnectBrowserTabLive,
+    sendBrowserTabAudioChunk,
+    startVADWeb,
+    vadSpeed,
+  ]);
 
   useEffect(() => {
     if (!browserTabRxStartedRef.current) return;
@@ -169,17 +190,28 @@ export function useBrowserTabRx({
     disconnectBrowserTabLive();
   }, [disconnectBrowserTabLive]);
 
+  const { setMonitorOutput } = browserTabGeminiLive;
+  const setDubbingEnabled = useCallback((enabled: boolean) => {
+    dubbingEnabledRef.current = enabled;
+    setDubbingState(enabled);
+    setMonitorOutput(enabled);
+  }, [setMonitorOutput]);
+
   async function start({
-    apiKey, liveActive, micLang, liveVoice, earphoneDeviceId,
+    apiKey, ephemeralToken, model, liveActive, micLang, liveVoice, earphoneDeviceId, domainPreset, customGlossary,
   }: {
-    apiKey: string;
+    apiKey?: string;
+    ephemeralToken?: string;
+    model?: string;
     liveActive: boolean;
     micLang: string;
     liveVoice: string;
     earphoneDeviceId: string;
+    domainPreset?: DomainPresetId;
+    customGlossary?: readonly GlossaryEntry[];
   }) {
-    if (!apiKey) {
-      setBrowserTabRxError('Gemini API 키를 먼저 설정해 주세요.');
+    if (!apiKey && !ephemeralToken) {
+      setBrowserTabRxError('Gemini API 키 또는 시간 이용권이 필요합니다.');
       onMissingApiKey();
       return;
     }
@@ -207,13 +239,20 @@ export function useBrowserTabRx({
 
     const targetLangLabel = SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.label ?? micLang;
     const targetLanguageCode = toGeminiLiveTranslateLanguageCode(micLang);
-    const systemInstruction = buildBrowserTabRxInstruction(targetLangLabel, targetLanguageCode);
+    const systemInstruction = buildBrowserTabRxInstruction(
+      targetLangLabel,
+      domainPreset,
+      customGlossary
+    );
 
     try {
       await browserTabGeminiLive.connect({
         apiKey,
+        ephemeralToken,
+        model,
         voiceName: liveVoice,
         outputDeviceId: earphoneDeviceId,
+        muteLocalOutput: !dubbingEnabledRef.current,
         inputSampleRate: 16000,
         translationTargetLanguageCode: targetLanguageCode,
         systemInstruction,
@@ -235,8 +274,11 @@ export function useBrowserTabRx({
     audio: browserTabAudio,
     panelLiveState,
     error: browserTabRxError,
+    dubbingEnabled,
+    setDubbingEnabled,
     /** 클릭 시점 확인용 (양방향 Live Translate와 동시 실행 방지) */
     isRunning: () => browserTabRxStartedRef.current,
+    rotateEphemeralToken: browserTabGeminiLive.rotateEphemeralToken,
     start,
     stop: () => stopBrowserTabTranslate(undefined, 'stopped'),
     startCapture: () => {

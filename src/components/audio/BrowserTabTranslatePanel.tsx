@@ -22,6 +22,9 @@ type BrowserTabTranslatePanelProps = {
   liveState: BrowserTabLiveTranslateState;
   liveError: string | null;
   apiKeyReady: boolean;
+  authMissingLabel?: string;
+  dubbingEnabled?: boolean;
+  onToggleDubbing?: (enabled: boolean) => void;
   onStartCapture: () => void;
   onStopCapture: () => void;
   onStartTranslate: () => void;
@@ -77,6 +80,9 @@ export function BrowserTabTranslatePanel({
   liveState,
   liveError,
   apiKeyReady,
+  authMissingLabel = 'API 키 필요',
+  dubbingEnabled = true,
+  onToggleDubbing,
   onStartCapture,
   onStopCapture,
   onStartTranslate,
@@ -96,7 +102,9 @@ export function BrowserTabTranslatePanel({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <div className={`w-1.5 h-1.5 rounded-full ${STATE_DOT[state]}`} />
-            <span className="text-xs font-semibold text-zinc-800">브라우저/탭 오디오 공유</span>
+            <span className="text-xs font-semibold text-zinc-800">
+              🌐 귀 — 브라우저/탭 실시간 음성 더빙 &amp; 자막 (Teams 웹 · Google Meet)
+            </span>
             <span className="text-[10px] font-medium text-blue-700 bg-white border border-blue-100 px-1.5 py-0.5 rounded-full">
               Capture only
             </span>
@@ -144,13 +152,28 @@ export function BrowserTabTranslatePanel({
             </button>
           )}
 
+          {onToggleDubbing && (
+            <button
+              type="button"
+              onClick={() => onToggleDubbing(!dubbingEnabled)}
+              title="탭 오디오를 실시간 AI 번역 음성으로 내 이어폰에 더빙 출력"
+              className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                dubbingEnabled
+                  ? 'bg-blue-100/80 border-blue-300 text-blue-900 hover:bg-blue-100'
+                  : 'bg-white border-zinc-200 text-zinc-500 hover:bg-zinc-50'
+              }`}
+            >
+              {dubbingEnabled ? '🔊 음성 더빙 켜짐' : '🔇 자막만 보기'}
+            </button>
+          )}
+
           {!isLiveTranslating && !isLiveConnecting ? (
             <button
               onClick={onStartTranslate}
               disabled={!canStartTranslate}
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-zinc-300 text-white text-xs font-semibold rounded-xl transition-colors shadow shadow-indigo-600/20"
             >
-              {!apiKeyReady ? 'API 키 필요' : hasAudioTrack ? '통역 시작' : '오디오 필요'}
+              {!apiKeyReady ? authMissingLabel : hasAudioTrack ? '통역 시작' : '오디오 필요'}
             </button>
           ) : (
             <button

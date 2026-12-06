@@ -3,22 +3,38 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAudioRouter } from '@/hooks/useAudioRouter';
-import { useGeminiLive } from '@/hooks/useGeminiLive';
+import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
+import { useManagedLiveSession, type ManagedChannelId } from '@/hooks/useManagedLiveSession';
+import { getDomainPreset, type DomainPresetId } from '@/lib/domainPresets';
+import { sanitizeGlossaryEntries, type GlossaryEntry } from '@/lib/customGlossary';
+import { formatTranscriptMarkdown, type TranscriptTurnInput } from '@/lib/meetingMinutes';
+import { requestMeetingSummary } from '@/lib/meetingSummaryClient';
+import { WINDOWS_INSTALLER_URL } from '@/lib/release';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { decryptApiKey, cacheApiKeyInSession, getCachedApiKey, clearCachedApiKey, saveKeyLocally, loadKeyLocally } from '@/lib/crypto';
 import { getSupabaseClient, getCurrentUser, loadEncryptedKey } from '@/lib/supabase';
-import { loadUserSettings } from '@/lib/userSettings';
+import { fetchOrInitWallet } from '@/lib/walletClient';
+import { loadUserSettings, saveUserSettings } from '@/lib/userSettings';
 import { BrowserTabTranslatePanel } from '@/components/audio/BrowserTabTranslatePanel';
+import { MicTxTranslatePanel } from '@/components/audio/MicTxTranslatePanel';
+import { TargetAppTranslatePanel } from '@/components/audio/TargetAppTranslatePanel';
 import { useAutoAudioSetup } from '@/hooks/useAutoAudioSetup';
 import {
   evaluateIsolationHardGate,
   isolationGateDisabledReason,
 } from '@/lib/isolationHardGate';
-import { GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE } from '@/lib/geminiModels';
+import {
+  GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
+  toGeminiLiveTranslateLanguageCode,
+} from '@/lib/geminiModels';
 import { ApiKeyModal } from '@/components/studio/ApiKeyModal';
+import {
+  AudioConsentModal,
+  hasStoredAudioConsent,
+  storeAudioConsent,
+} from '@/components/studio/AudioConsentModal';
 import { AudioSetupPanel } from '@/components/studio/AudioSetupPanel';
 import {
-  ENABLE_BROWSER_TAB_CAPTURE_WEB_DEV,
   VAD_SPEED_PRESETS,
   type LiveSubtitle,
   type VADSpeed,
@@ -26,16 +42,20 @@ import {
 import { DriverNotice } from '@/components/studio/DriverNotice';
 import { extractTranslation } from '@/components/studio/extractTranslation';
 import { GeminiLivePanel, type LivePhase } from '@/components/studio/GeminiLivePanel';
+import { GlossaryModal } from '@/components/studio/GlossaryModal';
 import { IsolationChecklist } from '@/components/studio/IsolationChecklist';
 import { MicLevelMeter } from '@/components/studio/LevelBar';
-import { buildBidirectionalInstruction } from '@/components/studio/liveInstructions';
+import { buildLiveTranslateInstruction } from '@/components/studio/liveInstructions';
 import { ManualDeviceSelectors } from '@/components/studio/ManualDeviceSelectors';
+import { MeetingSummaryModal } from '@/components/studio/MeetingSummaryModal';
+import { PartnerSidebar } from '@/components/studio/PartnerSidebar';
 import { StudioHeader } from '@/components/studio/StudioHeader';
 import { SubtitleFeed, UsageGuide } from '@/components/studio/SubtitleFeed';
 import { useBrowserTabRx } from '@/components/studio/useBrowserTabRx';
 import { useLiveCustomTTS } from '@/components/studio/useLiveCustomTTS';
+import { useMicTxTranslate } from '@/components/studio/useMicTxTranslate';
+import { useTargetAppRx } from '@/components/studio/useTargetAppRx';
 import { useVirtualCableCheck } from '@/components/studio/useVirtualCableCheck';
-import { WebOnlyFallback } from '@/components/studio/WebOnlyFallback';
 
 // ─────────────────────────────────────────────
 // 메인 Studio 페이지
@@ -45,9 +65,9 @@ export default function StudioPage() {
   const pipeline = useAudioRouter();
   // useAudioRouter / useGeminiLive는 매 렌더 새 객체를 반환하므로 deps에는 안정적인 useCallback 멤버만 사용
   // (pipeline.isMicActive / isSysActive는 getter — 호출 시점에 직접 읽음)
-  const { getMicLevel, startVADWeb, playBlobToEarphone, setMicDevice, setVirtualMicDevice, setEarphoneDevice } = pipeline;
+  const { getMicLevel, startVADWeb, playBlobToEarphone, setMicDevice, setVirtualMicDevice, setEarphoneDevice, captureMic } = pipeline;
   const geminiLive = useGeminiLive();
-  const { setMuteUntil, setSubtitleCallback: setLiveSubtitleCallback } = geminiLive;
+  const { setMuteUntil, setTranscriptCallback: setLiveTranscriptCallback } = geminiLive;
   const autoAudio = useAutoAudioSetup();
   const subtitleEndRef = useRef<HTMLDivElement>(null);
 
@@ -57,25 +77,46 @@ export default function StudioPage() {
   const [virtualCableReady, setVirtualCableReady] = useVirtualCableCheck(); // null = 검사 전
   // Electron 여부 — 마운트 후 감지 (SSR hydration mismatch 방지)
   const [isElectron, setIsElectron] = useState<boolean | null>(null);
+  const [overlayState, setOverlayState] = useState<{ open: boolean; clickThrough: boolean }>({
+    open: false,
+    clickThrough: false,
+  });
 
   const [micLang, setMicLang] = useState('ko-KR');
   const [sysLang, setSysLang] = useState('en-US');
+  const [domainPreset, setDomainPreset] = useState<DomainPresetId>('general');
+  const [customGlossary, setCustomGlossary] = useState<GlossaryEntry[]>([]);
+  const [showGlossaryModal, setShowGlossaryModal] = useState(false);
+  const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [summaryMarkdown, setSummaryMarkdown] = useState('');
+  const [summaryModel, setSummaryModel] = useState<string | null>(null);
+  const [summaryVia, setSummaryVia] = useState<'managed' | 'byok' | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [micDeviceId, setMicDeviceId] = useState('default');
   const [virtualMicDeviceId, setVirtualMicDeviceId] = useState('default');
   const [earphoneDeviceId, setEarphoneDeviceId] = useState('default');
   const [cableDetected, setCableDetected] = useState(false);
   const [vadSpeed, setVadSpeed] = useState<VADSpeed>('balanced');
+  const [appUpdateInfo, setAppUpdateInfo] = useState<{
+    currentVersion: string;
+    latestVersion: string;
+    downloadUrl: string;
+  } | null>(null);
+  const [dismissedUpdate, setDismissedUpdate] = useState(false);
 
   // ── Gemini Live Translate V2 파이프라인 상태 ────────────
   const [liveActive, setLiveActive] = useState(false);
-  const [liveVoice, setLiveVoice] = useState('Aoede');
+  const [liveVoice, setLiveVoice] = useState('auto');
+  const [txVoice, setTxVoice] = useState('auto');
   const [liveToast, setLiveToast] = useState<string | null>(null);
+  const [showConsentModal, setShowConsentModal] = useState(false);
+  const pendingConsentActionRef = useRef<(() => void) | null>(null);
+  const managed = useManagedLiveSession({ onToast: setLiveToast, isElectron });
   // VAD 발화 감지 중 (onSpeechStart → onSpeechEnd 구간)
   const [isVADProcessing, setIsVADProcessing] = useState(false);
   // Gemini 응답 오디오 재생 중 (muteUntilRef 폴링으로 감지)
   const [isSpeakingLive, setIsSpeakingLive] = useState(false);
-  // VAD 정리 함수 ref
-  const stopLiveVADRef = useRef<(() => void) | null>(null);
   // 시스템 오디오(상대방 음성) VAD 정리 함수 ref
   const stopLiveSysVADRef = useRef<(() => void) | null>(null);
   // 'ready' 상태가 되면 VAD를 한 번만 시작하기 위한 플래그
@@ -85,8 +126,9 @@ export default function StudioPage() {
   const liveWasReadyRef = useRef(false);
   // V2 실시간 자막 (turnComplete 시 Gemini 텍스트 파트 수집)
   const [liveSubtitles, setLiveSubtitles] = useState<LiveSubtitle[]>([]);
-  // 자막 콜백(마운트 시 1회 등록)에서 최신 언어를 읽기 위한 Ref
+  // 자막 콜백(마운트 시 1회 등록)에서 최신 언어를 읽기 위한 Refs
   const micLangRef = useRef(micLang);
+  const sysLangRef = useRef(sysLang);
 
   // 프리미엄(커스텀 TTS) 모드 — TTS 설정 복원 + ElevenLabs 보이스 검증 + 합성 콜백
   const customTTS = useLiveCustomTTS({ micLang, apiKey, setMuteUntil, playBlobToEarphone });
@@ -110,43 +152,131 @@ export default function StudioPage() {
       });
   }, [router, userId]);
 
-  // ── 자막 추가 (Gemini Live Translate / Browser Tab Rx 공용) ──────────────
-  const appendSubtitle = useCallback((text: string) => {
-    const clean = extractTranslation(text, micLangRef.current);
-    setLiveSubtitles((prev) => [
-      ...prev.slice(-49),
-      { id: `${Date.now()}-${Math.random()}`, text: clean, timestamp: Date.now() },
-    ]);
+  // ── 자막 추가/갱신 (Rx / Tx / Browser Tab / Target App 공용) ──────────
+  const upsertTranscript = useCallback(
+    (ev: LiveTranscriptEvent & { speaker?: 'rx' | 'tx'; speakerLabel?: string }) => {
+      const targetLang = ev.speaker === 'tx' ? sysLangRef.current : micLangRef.current;
+      const translated =
+        ev.isFinal && ev.translatedText
+          ? extractTranslation(ev.translatedText, targetLang)
+          : ev.translatedText;
+
+      setLiveSubtitles((prev) => {
+        const idx = prev.findIndex((item) => item.id === ev.turnId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = {
+            ...next[idx],
+            sourceText: ev.sourceText || next[idx].sourceText,
+            text: translated,
+            speaker: ev.speaker ?? next[idx].speaker ?? 'rx',
+            speakerLabel: ev.speakerLabel ?? next[idx].speakerLabel,
+            isFinal: ev.isFinal,
+          };
+          return next;
+        }
+        return [
+          ...prev.slice(-49),
+          {
+            id: ev.turnId,
+            sourceText: ev.sourceText,
+            text: translated,
+            speaker: ev.speaker ?? 'rx',
+            speakerLabel: ev.speakerLabel,
+            isFinal: ev.isFinal,
+            timestamp: Date.now(),
+          },
+        ];
+      });
+    },
+    []
+  );
+  const clearSubtitles = useCallback(() => {
+    setLiveSubtitles([]);
+    setSummaryMarkdown('');
+    setSummaryModel(null);
+    setSummaryVia(null);
+    setSummaryError(null);
   }, []);
-  const clearSubtitles = useCallback(() => setLiveSubtitles([]), []);
+
+  const ensureMicCapture = useCallback(
+    async (targetMicId: string) => {
+      if (!pipeline.isMicActive) {
+        await setMicDevice(targetMicId);
+        await captureMic();
+      }
+    },
+    [captureMic, pipeline, setMicDevice]
+  );
+
+  // 입(Tx) — 내 말 실시간 통역 송출 전용 세션
+  const micTx = useMicTxTranslate({
+    startVADWeb,
+    ensureMicCapture,
+    vadSpeed,
+    onTranscript: upsertTranscript,
+    onMissingAuth: openApiKeyModal,
+  });
 
   // Browser Tab Live Translate Rx — 탭 오디오 캡처 + 전용 Gemini Live 세션
   const browserTabRx = useBrowserTabRx({
     startVADWeb,
     vadSpeed,
-    onSubtitle: appendSubtitle,
+    onTranscript: upsertTranscript,
     onSessionStart: clearSubtitles,
     onMissingApiKey: openApiKeyModal,
   });
   const browserTabAudio = browserTabRx.audio;
 
+  // Target App Live Translate Rx — Windows WASAPI 앱별(PID) 분리 캡처 + 전용 Gemini Live 세션
+  const targetAppRx = useTargetAppRx({
+    vadSpeed,
+    onTranscript: upsertTranscript,
+    onSessionStart: clearSubtitles,
+    onMissingApiKey: openApiKeyModal,
+  });
+  const targetAppCapture = targetAppRx.capture;
+
   const listenLanguageLabel = SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.label ?? micLang;
   const meetingVoiceLanguageLabel = SUPPORTED_LANGUAGES.find((l) => l.code === sysLang)?.label ?? sysLang;
 
-  // ── Electron 환경 감지 (마운트 시 1회) ──────
+  // ── Electron 환경 & 오버레이 상태 감지 ──────
   useEffect(() => {
-    const detected = !!(window as Window & { electronAPI?: { isElectron?: boolean } }).electronAPI?.isElectron;
+    const api = window.electronAPI;
+    const detected = Boolean(api?.isElectron);
     setIsElectron(detected);
+    if (!detected || !api) return;
+
+    void api.getOverlayState?.().then((s) => setOverlayState(s)).catch(() => {});
+    const unsub = api.onOverlayStateChange?.((s) => setOverlayState(s));
+    void api.checkForAppUpdate?.()
+      .then((info) => {
+        if (info?.hasUpdate && info.latestVersion) {
+          setAppUpdateInfo({
+            currentVersion: info.currentVersion,
+            latestVersion: info.latestVersion,
+            downloadUrl: info.downloadUrl,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      unsub?.();
+    };
   }, []);
 
   useEffect(() => {
     micLangRef.current = micLang;
   }, [micLang]);
 
+  useEffect(() => {
+    sysLangRef.current = sysLang;
+  }, [sysLang]);
+
   // ── Gemini Live Translate 자막 콜백 등록 (마운트 시 1회) ──────────────
   useEffect(() => {
-    setLiveSubtitleCallback(appendSubtitle);
-  }, [setLiveSubtitleCallback, appendSubtitle]);
+    setLiveTranscriptCallback(upsertTranscript);
+  }, [setLiveTranscriptCallback, upsertTranscript]);
 
   // ── V2 자막 자동 스크롤 ──────────────────────────────────
   useEffect(() => {
@@ -165,9 +295,16 @@ export default function StudioPage() {
       }
       setUserId(user.id);
 
-      // ElevenLabs API 키 — 유저별 격리 스토리지에서 자동 로드
-      const { elevenLabsApiKey: savedElKey } = loadUserSettings(user.id);
-      if (savedElKey) setElevenLabsApiKey(savedElKey);
+      // 유저별 설정(ElevenLabs 키 · 전문 분야 프리셋 · 고유명사 단어장) 로드
+      const savedSettings = loadUserSettings(user.id);
+      if (savedSettings.elevenLabsApiKey) setElevenLabsApiKey(savedSettings.elevenLabsApiKey);
+      if (savedSettings.domainPreset) setDomainPreset(savedSettings.domainPreset);
+      if (savedSettings.customGlossary) {
+        setCustomGlossary(sanitizeGlossaryEntries(savedSettings.customGlossary));
+      }
+
+      const walletRes = await fetchOrInitWallet();
+      const managedAvailable = walletRes.status === 'ready' && walletRes.wallet.managedEnabled;
 
       // 1순위: 세션 캐시 (동일 세션 내 빠른 접근 — 로그아웃 시 clearCachedApiKey로 제거됨)
       const cached = getCachedApiKey();
@@ -193,10 +330,10 @@ export default function StudioPage() {
           cacheApiKeyInSession(decrypted);
           saveKeyLocally(encrypted, user.id); // 다음 재시작을 위해 로컬 저장
         } catch {
-          setShowApiModal(true);
+          if (!managedAvailable) setShowApiModal(true);
         }
-      } else {
-        setShowApiModal(true); // 최초 로그인 → API 키 입력 요청
+      } else if (!managedAvailable) {
+        setShowApiModal(true); // Managed 미구성 환경 최초 로그인 → BYOK API 키 입력 요청
       }
     }
     init();
@@ -260,82 +397,60 @@ export default function StudioPage() {
     return () => cancelAnimationFrame(rafId);
   }, [liveActive, geminiLive.muteUntilRef]);
 
-  // ── Gemini Live Translate: WS 상태 변화 감지 ──────────────────────
-  // 'ready' → VAD 시작 / 'error' → 토스트 + 정리 / 예상치 못한 'disconnected' → 정리
+  // ── Gemini Live Translate Rx(상대 음성 → 내 이어폰): WS 상태 변화 감지 ──
+  // 'ready' → 시스템 VAD 시작 / 'error' → 토스트 + 정리 / 예상치 못한 'disconnected' → 정리
   useEffect(() => {
     if (!liveStartedRef.current) return;
 
-    if (geminiLive.state === 'ready' && !stopLiveVADRef.current) {
-      // WS 연결 완료 → Silero VAD 시작
-      liveWasReadyRef.current = true; // 최초 ready 도달 표시
-      // 임시 noop을 즉시 등록해 async 완료 전 중복 실행 방지 (race condition)
-      stopLiveVADRef.current = () => {};
-      startVADWeb(
-        'mic',
-        {
-          onSpeechStart: () => setIsVADProcessing(true),
-          onSpeechEnd: (chunk) => {
-            geminiLive.sendAudioChunk(chunk.base64);
-            setIsVADProcessing(false);
-          },
-          onVADFallback: (reason) =>
-            setLiveToast(`VAD 초기화 실패 (${reason}) — RMS 폴백으로 동작 중`),
-        },
-        { muteUntilRef: geminiLive.muteUntilRef, ...VAD_SPEED_PRESETS[vadSpeed] }
-      )
-        .then((cleanup) => { stopLiveVADRef.current = cleanup; })
-        .catch((err: Error) => {
-          stopLiveVADRef.current = null;
-          setLiveToast(`VAD 시작 실패: ${err.message}`);
-          handleLiveStop();
-        });
-
-      // 두 번째 VAD — 시스템 오디오(상대방 음성) 대상
-      // muteUntilRef로 Gemini 출력 중 에코 섹션 자동 차단
-      if (!stopLiveSysVADRef.current && pipeline.isSysActive) {
-        stopLiveSysVADRef.current = () => {}; // race condition 방지
+    if (geminiLive.state === 'ready' && !stopLiveSysVADRef.current) {
+      liveWasReadyRef.current = true;
+      if (pipeline.isSysActive) {
+        stopLiveSysVADRef.current = () => {};
         startVADWeb(
           'sys',
           {
-            onSpeechStart: () => {},
-            onSpeechEnd: (chunk) => {
-              geminiLive.sendAudioChunk(chunk.base64);
+            onSpeechStart: () => setIsVADProcessing(true),
+            onSpeechFrame: (base64) => {
+              geminiLive.sendAudioChunk(base64);
+            },
+            onSpeechEnd: () => {
+              setIsVADProcessing(false);
             },
             onVADFallback: (reason) =>
-              console.warn(`[LiveSysVAD] 폴백: ${reason}`),
+              setLiveToast(`시스템 오디오 VAD 폴백 동작 중 (${reason})`),
           },
-          { muteUntilRef: geminiLive.muteUntilRef, ...VAD_SPEED_PRESETS[vadSpeed] }
+          {
+            muteUntilRef: geminiLive.muteUntilRef,
+            streamMode: 'continuous',
+            ...VAD_SPEED_PRESETS[vadSpeed],
+          }
         )
-          .then((cleanup) => { stopLiveSysVADRef.current = cleanup; })
+          .then((cleanup) => {
+            stopLiveSysVADRef.current = cleanup;
+          })
           .catch((err: Error) => {
             stopLiveSysVADRef.current = null;
-            console.warn('[LiveStart] 시스템 VAD 시작 실패:', err.message);
+            setLiveToast(`시스템 VAD 시작 실패: ${err.message}`);
+            handleLiveStop();
           });
+      } else {
+        setLiveToast('시스템 오디오 캡처가 비활성 상태입니다. 위 앱별 통역 패널을 권장합니다.');
       }
     }
 
     if (geminiLive.state === 'error') {
       setLiveToast(geminiLive.error ?? GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE);
-      // 오디오 격리: UI가 '대기'로 돌아가면 VAD(mic/sys)·WS·재연결이 전부 멈춰야 한다.
-      // (이전에는 liveActive만 꺼서 훅이 재연결하면 VAD가 계속 송출 → 이어폰/TalkSync Tx로 번역 음성 유출)
-      // handleLiveStop의 disconnect()가 state를 'disconnected'로 바꿔도 liveStartedRef=false라 이 effect는 무시.
       handleLiveStop();
     }
 
     if (geminiLive.state === 'disconnected' && liveWasReadyRef.current) {
-      // ready 이후 예상치 못한 연결 끊김만 처리
-      // (connect() 전 setLiveActive(true) 리렌더링 시 state='disconnected' 오발 방지)
       setLiveToast('Gemini Live Translate 연결이 끊겼습니다. 다시 시작해 주세요.');
       liveWasReadyRef.current = false;
       liveStartedRef.current = false;
       setLiveActive(false);
-      stopLiveVADRef.current?.();
-      stopLiveVADRef.current = null;
       stopLiveSysVADRef.current?.();
       stopLiveSysVADRef.current = null;
     }
-    // pipeline.startVADWeb / geminiLive.sendAudioChunk 는 안정적인 useCallback refs
-    // state 전이 시점에만 실행 — vadSpeed / handleLiveStop / pipeline.isSysActive(getter)는 그 시점 값을 사용
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geminiLive.state]);
 
@@ -372,89 +487,264 @@ export default function StudioPage() {
     [buildIsolationGateInput]
   );
 
-  // ── Gemini Live Translate: 시작 ────────────────────────────────────
-  async function handleLiveStart() {
-    if (!apiKey) {
-      openApiKeyModal();
+  function runWithAudioConsent(action: () => void) {
+    if (hasStoredAudioConsent()) {
+      action();
       return;
     }
+    pendingConsentActionRef.current = action;
+    setShowConsentModal(true);
+  }
 
+  async function acquireCredentials(
+    channelId: ManagedChannelId,
+    onRotateToken: (nextToken: string) => void,
+    onForceStop: (reason: string) => void
+  ): Promise<{ apiKey?: string; ephemeralToken?: string; model?: string } | null> {
+    if (managed.authMode === 'managed' && managed.isManagedReady) {
+      const res = await managed.acquireChannelSession(channelId, {
+        onRotateToken,
+        onForceStop,
+      });
+      if (!res) return null;
+      if (res.fallbackToByok) {
+        if (apiKey) {
+          setLiveToast('서버 공용 GEMINI_API_KEY 시크릿 미설정 상태여서 개인 BYOK 키로 연결합니다.');
+          return { apiKey };
+        }
+        setLiveToast('서버 공용 GEMINI_API_KEY 시크릿 설정 전입니다. 개인 Gemini API 키를 입력해 주세요.');
+        openApiKeyModal();
+        return null;
+      }
+      const normalizedModel = res.liveModel.startsWith('models/')
+        ? res.liveModel
+        : `models/${res.liveModel}`;
+      return { ephemeralToken: res.ephemeralToken, model: normalizedModel };
+    }
+
+    if (!apiKey) {
+      openApiKeyModal();
+      return null;
+    }
+    return { apiKey };
+  }
+
+  function handleStartMicTx() {
+    runWithAudioConsent(() => {
+      void startMicTxWithAuth();
+    });
+  }
+
+  async function startMicTxWithAuth() {
+    if (micTx.isRunning()) return;
+
+    const creds = await acquireCredentials(
+      'tx',
+      (nextToken) => micTx.rotateEphemeralToken(nextToken),
+      (reason) => {
+        setLiveToast(reason);
+        micTx.stop();
+        void managed.releaseChannelSession('tx');
+      }
+    );
+    if (!creds) return;
+
+    const ok = await micTx.start({
+      apiKey: creds.apiKey,
+      ephemeralToken: creds.ephemeralToken,
+      model: creds.model,
+      sysLang,
+      txVoice,
+      micDeviceId,
+      earphoneDeviceId,
+      virtualMicDeviceId,
+      domainPreset,
+      customGlossary,
+    });
+    if (!ok) {
+      void managed.releaseChannelSession('tx');
+    }
+  }
+
+  // ── 원클릭 양방향 치환 시작 (Rx 상대 음성 더빙 + Tx 내 말 송출 분리 동시 기동) ──
+  function handleLiveStart() {
+    runWithAudioConsent(() => {
+      void startLiveWithAuth();
+    });
+  }
+
+  async function startLiveWithAuth() {
     if (browserTabRx.isRunning()) {
       setLiveToast('Browser Tab Live Translate가 실행 중입니다. 먼저 중지해 주세요.');
       return;
     }
 
-    // Re-evaluate at click time so advanced-device overrides cannot bypass the button state
+    if (targetAppRx.isRunning()) {
+      setLiveToast('데스크톱 앱 통역이 실행 중입니다. 먼저 중지해 주세요.');
+      return;
+    }
+
     const gate = evaluateIsolationHardGate(buildIsolationGateInput());
     if (!gate.ok) {
       setLiveToast(isolationGateDisabledReason(gate));
       return;
     }
 
-    // 선택된 마이크 장치를 직접 캡처 (desktopCapturer silent stream 우회)
-    if (!pipeline.isMicActive) {
-      try {
-        await pipeline.setMicDevice(micDeviceId);
-        await pipeline.captureMic();
-      } catch (err) {
-        const base = err instanceof Error ? err.message : '마이크 캡처 실패';
-        setLiveToast(`${base} — 마이크 장치를 확인해 주세요`);
-        return;
-      }
-    }
-
-    // 시스템 오디오 캐처 (상대방 음성 번역용) — 실패해도 마이크 번역은 동작
     if (!pipeline.isSysActive) {
       try {
         await pipeline.captureSystemAudio();
       } catch (e) {
-        console.warn('[LiveStart] 시스템 오디오 캐처 실패 (상대방 번역 비활성화):', e);
+        const msg = e instanceof Error ? e.message : '시스템 오디오 캡처 실패';
+        setLiveToast(`${msg} — 상대방 음성을 들으려면 데스크톱 앱별 통역 패널을 이용해 주세요.`);
+        return;
       }
     }
 
+    const rxCreds = await acquireCredentials(
+      'rx',
+      (nextToken) => geminiLive.rotateEphemeralToken(nextToken),
+      (reason) => {
+        setLiveToast(reason);
+        handleLiveStop();
+      }
+    );
+    if (!rxCreds) return;
+
     liveStartedRef.current = true;
+    clearSubtitles();
     setLiveActive(true);
     setIsVADProcessing(false);
 
-    // 현재 TTS 모드를 훅에 즉시 반영 (connect 전에 설정)
     if (liveCustomTTS) {
       geminiLive.enableCustomTTS(liveCustomTTSCallbackRef.current);
     } else {
       geminiLive.disableCustomTTS();
     }
 
-    // WS 연결 시작 (비동기) — 'ready' 이벤트가 오면 위 useEffect에서 VAD 자동 시작
-    const sourceLangLabel = SUPPORTED_LANGUAGES.find((l) => l.code === sysLang)?.label ?? sysLang;
     const targetLangLabel = SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.label ?? micLang;
-    const systemInstruction = buildBidirectionalInstruction(sourceLangLabel, targetLangLabel);
+    const targetLanguageCode = toGeminiLiveTranslateLanguageCode(micLang);
+    const systemInstruction = buildLiveTranslateInstruction(
+      targetLangLabel,
+      domainPreset,
+      customGlossary
+    );
 
+    // Rx 세션은 오직 상대방 음성을 내 이어폰(earphoneDeviceId)으로만 더빙 출력 (Tx 역류 차단)
     geminiLive.connect({
-      apiKey,
+      apiKey: rxCreds.apiKey,
+      ephemeralToken: rxCreds.ephemeralToken,
+      model: rxCreds.model,
       voiceName: liveVoice,
       outputDeviceId: earphoneDeviceId,
-      virtualMicDeviceId,
+      translationTargetLanguageCode: targetLanguageCode,
       systemInstruction,
     }).catch((err: Error) => {
-      setLiveToast(`연결 실패: ${err.message}`);
+      setLiveToast(`수신(Rx) 연결 실패: ${err.message}`);
       liveStartedRef.current = false;
       setLiveActive(false);
+      void managed.releaseChannelSession('rx');
     });
+
+    // Tx 세션(내 말 → 상대 언어 → 가상 마이크)이 꺼져 있으면 동일 홀드로 동시 시작
+    if (!micTx.isRunning()) {
+      void startMicTxWithAuth();
+    }
   }
 
-  // ── Gemini Live Translate: 정지 ────────────────────────────────────
+  // ── 양방향 치환 정지 ─────────────────────────────────────────────
   function handleLiveStop() {
     liveStartedRef.current = false;
     liveWasReadyRef.current = false;
-    stopLiveVADRef.current?.();
-    stopLiveVADRef.current = null;
     stopLiveSysVADRef.current?.();
     stopLiveSysVADRef.current = null;
     geminiLive.disconnect();
-    geminiLive.disableCustomTTS(); // 커스텀 TTS 모드 초기화
+    geminiLive.disableCustomTTS();
+    micTx.stop();
     setLiveActive(false);
     setIsVADProcessing(false);
     setIsSpeakingLive(false);
-    setLiveSubtitles([]);
+    void managed.endManagedSession();
+  }
+
+  function handleStartTargetApp() {
+    runWithAudioConsent(() => {
+      void startTargetAppWithAuth();
+    });
+  }
+
+  async function startTargetAppWithAuth() {
+    if (liveActive) {
+      setLiveToast('원클릭 양방향 치환이 실행 중입니다. 먼저 중지해 주세요.');
+      return;
+    }
+    if (browserTabRx.isRunning()) {
+      setLiveToast('브라우저/탭 오디오 통역이 실행 중입니다. 먼저 중지해 주세요.');
+      return;
+    }
+
+    const creds = await acquireCredentials(
+      'rx',
+      (nextToken) => targetAppRx.rotateEphemeralToken(nextToken),
+      (reason) => {
+        setLiveToast(reason);
+        void targetAppRx.stopAll();
+        void managed.releaseChannelSession('rx');
+      }
+    );
+    if (!creds) return;
+
+    await targetAppRx.start({
+      apiKey: creds.apiKey,
+      ephemeralToken: creds.ephemeralToken,
+      model: creds.model,
+      liveActive,
+      browserTabActive: browserTabRx.isRunning(),
+      micLang,
+      liveVoice,
+      earphoneDeviceId,
+      domainPreset,
+      customGlossary,
+    });
+  }
+
+  function handleStartBrowserTab() {
+    runWithAudioConsent(() => {
+      void startBrowserTabWithAuth();
+    });
+  }
+
+  async function startBrowserTabWithAuth() {
+    if (targetAppRx.isRunning()) {
+      setLiveToast('데스크톱 앱 통역이 실행 중입니다. 먼저 중지해 주세요.');
+      return;
+    }
+    if (liveActive) {
+      setLiveToast('원클릭 양방향 치환이 실행 중입니다. 먼저 중지해 주세요.');
+      return;
+    }
+
+    const creds = await acquireCredentials(
+      'rx',
+      (nextToken) => browserTabRx.rotateEphemeralToken(nextToken),
+      (reason) => {
+        setLiveToast(reason);
+        browserTabRx.stop();
+        void managed.releaseChannelSession('rx');
+      }
+    );
+    if (!creds) return;
+
+    await browserTabRx.start({
+      apiKey: creds.apiKey,
+      ephemeralToken: creds.ephemeralToken,
+      model: creds.model,
+      liveActive,
+      micLang,
+      liveVoice,
+      earphoneDeviceId,
+      domainPreset,
+      customGlossary,
+    });
   }
 
   // Isolation hard-gate is source of truth; virtualCableReady remains for banner timing only
@@ -467,9 +757,144 @@ export default function StudioPage() {
     isSpeakingLive   ? 'speaking'
     : isVADProcessing  ? 'processing'
     :                   'listening';
+  const isBrowserTabActive =
+    browserTabRx.panelLiveState === 'connecting' || browserTabRx.panelLiveState === 'translating';
+  const isTargetAppActive =
+    targetAppRx.panelLiveState === 'connecting' || targetAppRx.panelLiveState === 'translating';
+  const isRxActive = liveActive || isBrowserTabActive || isTargetAppActive;
+  const isTxActive = micTx.txState === 'connecting' || micTx.txState === 'transmitting';
+  const anySessionActive = isRxActive || isTxActive;
 
-  // 웹 환경(비 Electron) — 프로덕션은 다운로드 안내 유지, dev localhost는 Browser Tab capture smoke 허용
-  if (isElectron === false && !ENABLE_BROWSER_TAB_CAPTURE_WEB_DEV) return <WebOnlyFallback />;
+  const wasRxActiveRef = useRef(false);
+  const wasTxActiveRef = useRef(false);
+  const { releaseChannelSession } = managed;
+
+  useEffect(() => {
+    if (wasRxActiveRef.current && !isRxActive) {
+      void releaseChannelSession('rx');
+    }
+    wasRxActiveRef.current = isRxActive;
+  }, [isRxActive, releaseChannelSession]);
+
+  useEffect(() => {
+    if (wasTxActiveRef.current && !isTxActive) {
+      void releaseChannelSession('tx');
+    }
+    wasTxActiveRef.current = isTxActive;
+  }, [isTxActive, releaseChannelSession]);
+
+  const isManagedMode = managed.authMode === 'managed' && managed.isManagedReady;
+  const authReady = isManagedMode ? managed.canStartManaged : Boolean(apiKey);
+  const authMissingLabel = isManagedMode ? '시간 충전 필요' : 'API 키 필요';
+  const showSubtitleFeed = anySessionActive || liveSubtitles.length > 0;
+  const feedPhase: LivePhase = liveActive
+    ? livePhase
+    : browserTabRx.panelLiveState === 'translating' || targetAppRx.panelLiveState === 'translating'
+      ? 'listening'
+      : 'processing';
+
+  useEffect(() => {
+    window.electronAPI?.pushOverlaySubtitles?.({
+      subtitles: liveSubtitles,
+      active: anySessionActive,
+      targetLabel: listenLanguageLabel,
+    });
+  }, [liveSubtitles, anySessionActive, listenLanguageLabel]);
+
+  const activePreset = getDomainPreset(domainPreset);
+
+  const summaryTurns: TranscriptTurnInput[] = useMemo(
+    () =>
+      liveSubtitles
+        .filter((s) => Boolean(s.sourceText?.trim()) || Boolean(s.text?.trim()))
+        .map((s) => ({
+          speaker: s.speaker === 'tx' ? 'tx' : 'rx',
+          speakerLabel: s.speakerLabel,
+          sourceText: s.sourceText,
+          translatedText: s.text,
+          timestamp: s.timestamp,
+        })),
+    [liveSubtitles]
+  );
+
+  function handleDomainPresetChange(nextPreset: DomainPresetId) {
+    setDomainPreset(nextPreset);
+    if (userId) saveUserSettings(userId, { domainPreset: nextPreset });
+  }
+
+  function handleSaveGlossary(nextEntries: GlossaryEntry[]) {
+    const clean = sanitizeGlossaryEntries(nextEntries);
+    setCustomGlossary(clean);
+    if (userId) saveUserSettings(userId, { customGlossary: clean });
+  }
+
+  async function runGenerateSummary() {
+    if (summaryTurns.length === 0) {
+      setSummaryError('요약할 통역 대본이 없습니다. 먼저 대화를 진행해 주세요.');
+      return;
+    }
+    setSummaryLoading(true);
+    setSummaryError(null);
+
+    const res = await requestMeetingSummary({
+      turns: summaryTurns,
+      outputLanguageLabel: listenLanguageLabel,
+      domainLabel: activePreset.shortLabel,
+      authMode: isManagedMode ? 'managed' : 'byok',
+      apiKey,
+    });
+
+    setSummaryLoading(false);
+    if (!res.ok) {
+      setSummaryError(res.error);
+      return;
+    }
+    setSummaryMarkdown(res.summary);
+    setSummaryModel(res.model);
+    setSummaryVia(res.via);
+  }
+
+  function handleOpenSummary() {
+    setShowSummaryModal(true);
+    if (!summaryMarkdown && !summaryLoading && summaryTurns.length > 0) {
+      void runGenerateSummary();
+    }
+  }
+
+  function handleDownloadTranscript() {
+    const md = formatTranscriptMarkdown(summaryTurns, {
+      domainLabel: activePreset.shortLabel,
+      myLangLabel: listenLanguageLabel,
+      peerLangLabel: meetingVoiceLanguageLabel,
+      summaryMarkdown: summaryMarkdown || undefined,
+    });
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    a.href = url;
+    a.download = `talksync-meeting-${dateStamp}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setLiveToast('📥 회의 대본(.md)을 다운로드했습니다.');
+  }
+
+  async function handleCopyTranscript() {
+    const md = formatTranscriptMarkdown(summaryTurns, {
+      domainLabel: activePreset.shortLabel,
+      myLangLabel: listenLanguageLabel,
+      peerLangLabel: meetingVoiceLanguageLabel,
+      summaryMarkdown: summaryMarkdown || undefined,
+    });
+    try {
+      await navigator.clipboard.writeText(md);
+      setLiveToast('📋 회의 대본을 클립보드에 복사했습니다.');
+    } catch {
+      setLiveToast('클립보드 복사에 실패했습니다.');
+    }
+  }
 
   return (
     <>
@@ -500,54 +925,187 @@ export default function StudioPage() {
         />
       )}
 
+      {/* 최초 1회 실시간 AI 통역 동의 모달 */}
+      {showConsentModal && (
+        <AudioConsentModal
+          onAccept={() => {
+            storeAudioConsent();
+            setShowConsentModal(false);
+            const action = pendingConsentActionRef.current;
+            pendingConsentActionRef.current = null;
+            action?.();
+          }}
+          onCancel={() => {
+            pendingConsentActionRef.current = null;
+            setShowConsentModal(false);
+          }}
+        />
+      )}
+
+      {/* 고유명사·부품 단어장 모달 */}
+      {showGlossaryModal && (
+        <GlossaryModal
+          entries={customGlossary}
+          onSave={handleSaveGlossary}
+          onClose={() => setShowGlossaryModal(false)}
+        />
+      )}
+
+      {/* AI 회의록 요약 & 대본 내보내기 모달 */}
+      {showSummaryModal && (
+        <MeetingSummaryModal
+          turns={summaryTurns}
+          domainLabel={activePreset.shortLabel}
+          myLangLabel={listenLanguageLabel}
+          peerLangLabel={meetingVoiceLanguageLabel}
+          summary={summaryMarkdown}
+          summaryModel={summaryModel}
+          summaryVia={summaryVia}
+          loading={summaryLoading}
+          error={summaryError}
+          onGenerate={() => void runGenerateSummary()}
+          onClose={() => setShowSummaryModal(false)}
+        />
+      )}
+
       <div className="flex flex-col h-screen bg-zinc-50">
         {/* ── 헤더 ── */}
         <StudioHeader
           liveActive={liveActive}
+          anySessionActive={anySessionActive}
           micLang={micLang}
           sysLang={sysLang}
+          domainPreset={domainPreset}
+          glossaryCount={customGlossary.length}
           apiKey={apiKey}
+          authMode={managed.authMode}
+          isManagedReady={managed.isManagedReady}
+          balanceSeconds={managed.displayBalanceSeconds}
+          managedSessionActive={managed.sessionActive}
+          isAdmin={Boolean(managed.wallet?.isAdmin)}
+          isElectron={Boolean(isElectron)}
+          overlayOpen={overlayState.open}
+          overlayClickThrough={overlayState.clickThrough}
           onMicLangChange={setMicLang}
           onSysLangChange={setSysLang}
+          onDomainPresetChange={handleDomainPresetChange}
+          onOpenGlossary={() => setShowGlossaryModal(true)}
+          onToggleOverlay={() => void window.electronAPI?.toggleOverlay()}
+          onUnlockOverlay={() => void window.electronAPI?.setOverlayClickThrough(false)}
+          onOpenBilling={managed.openBillingPage}
+          onToggleAuthMode={() =>
+            managed.setAuthMode((prev) => (prev === 'managed' ? 'byok' : 'managed'))
+          }
           onOpenApiKey={openApiKeyModal}
           onLogout={handleLogout}
         />
+
+        {/* 데스크톱 앱 새 버전 알림 배너 */}
+        {isElectron === true && appUpdateInfo && !dismissedUpdate && (
+          <div className="px-5 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-3 flex-wrap text-xs text-emerald-900">
+            <span>
+              🚀 새 버전 <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> 이 출시되었습니다. (현재 v{appUpdateInfo.currentVersion})
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => window.electronAPI?.openExternal(appUpdateInfo.downloadUrl)}
+                className="font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition"
+              >
+                설치파일 다운로드 ↗
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedUpdate(true)}
+                className="text-emerald-700 hover:text-emerald-950 px-2 py-1 rounded-lg hover:bg-emerald-100 transition"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 웹 브라우저 안내 배너 */}
+        {isElectron === false && (
+          <div className="px-5 py-2 bg-indigo-50/90 border-b border-indigo-100 flex items-center justify-between gap-3 flex-wrap text-xs text-indigo-900">
+            <span>
+              🌐 <strong>웹 스튜디오</strong> (브라우저 탭·마이크 통역 지원) · PC용 WeChat·Teams 무드라이버 분리 캡처와 투명 자막 오버레이는 데스크톱 앱에서 제공됩니다.
+            </span>
+            <a
+              href={WINDOWS_INSTALLER_URL}
+              className="shrink-0 font-semibold text-indigo-700 hover:underline"
+            >
+              Windows 앱 다운로드 ↗
+            </a>
+          </div>
+        )}
 
         {/* ── 메인 콘텐츠 ── */}
         <div className="flex flex-1 overflow-hidden">
           {/* 자막 영역 */}
           <div className="flex-1 flex flex-col overflow-hidden p-4">
             <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-              {liveActive ? (
-                <SubtitleFeed subtitles={liveSubtitles} phase={livePhase} endRef={subtitleEndRef} />
+              {showSubtitleFeed ? (
+                <SubtitleFeed
+                  subtitles={liveSubtitles}
+                  phase={feedPhase}
+                  endRef={subtitleEndRef}
+                  onClear={clearSubtitles}
+                  onOpenSummary={handleOpenSummary}
+                  onDownloadTranscript={handleDownloadTranscript}
+                  onCopyTranscript={() => void handleCopyTranscript()}
+                />
               ) : (
                 <UsageGuide
-                  apiKeyReady={Boolean(apiKey)}
+                  apiKeyReady={authReady}
+                  isManagedMode={isManagedMode}
+                  isElectron={isElectron !== false}
+                  balanceSeconds={managed.displayBalanceSeconds}
                   autoAudioState={autoAudio.state}
                   cableDetected={cableDetected}
                   earphoneSelected={earphoneDeviceId !== 'default'}
                   onOpenApiKey={openApiKeyModal}
+                  onOpenBilling={managed.openBillingPage}
                 />
               )}
             </div>
           </div>
 
-          {/* 우측 광고 사이드바 */}
-          <aside className="w-72 border-l border-zinc-100 bg-white p-4 hidden lg:flex flex-col gap-4">
-            <div className="flex-1 bg-zinc-50 border-2 border-dashed border-zinc-200 rounded-2xl flex items-center justify-center">
-              <div className="text-center">
-                <p className="text-xs text-zinc-400">Google AdSense</p>
-                <p className="text-xs text-zinc-300 mt-0.5">300 × 600</p>
-              </div>
-            </div>
-          </aside>
+          {/* 우측 위챗/팀즈 실전 가이드 + 견적온 자매 서비스 사이드바 */}
+          <PartnerSidebar
+            domainPreset={domainPreset}
+            onSelectPreset={handleDomainPresetChange}
+          />
         </div>
 
         {/* ── 컨트롤 바 ── */}
-        <div className="bg-white border-t border-zinc-100 px-5 py-4 shadow-lg">
+        <div className="bg-white border-t border-zinc-100 px-5 py-4 shadow-lg overflow-y-auto max-h-[55vh]">
 
-          {driverNoticeVisible && (
+          {isElectron === true && driverNoticeVisible && (
             <DriverNotice checking={driverCheckInProgress} onRescan={autoAudio.rescan} />
+          )}
+
+          {isElectron === true && (
+            <TargetAppTranslatePanel
+              apps={targetAppCapture.apps}
+              selectedPid={targetAppCapture.selectedPid}
+              captureState={targetAppCapture.state}
+              isScanning={targetAppCapture.isScanning}
+              level={targetAppCapture.level}
+              targetLanguageLabel={listenLanguageLabel}
+              liveState={targetAppRx.panelLiveState}
+              error={targetAppRx.error}
+              apiKeyReady={authReady}
+              authMissingLabel={authMissingLabel}
+              dubbingEnabled={targetAppRx.dubbingEnabled}
+              onToggleDubbing={targetAppRx.setDubbingEnabled}
+              onSelectPid={targetAppCapture.setSelectedPid}
+              onRefreshApps={() => void targetAppCapture.refreshApps()}
+              onStartCapture={() => void targetAppCapture.startCapture()}
+              onStopCapture={() => void targetAppRx.stopAll()}
+              onStartTranslate={handleStartTargetApp}
+              onStopTranslate={() => void targetAppRx.stopAll()}
+            />
           )}
 
           {/* Browser Tab Translate Mode — capture-only MVP */}
@@ -561,36 +1119,61 @@ export default function StudioPage() {
             txLanguageLabel={meetingVoiceLanguageLabel}
             liveState={browserTabRx.panelLiveState}
             liveError={browserTabRx.error}
-            apiKeyReady={Boolean(apiKey)}
+            apiKeyReady={authReady}
+            authMissingLabel={authMissingLabel}
+            dubbingEnabled={browserTabRx.dubbingEnabled}
+            onToggleDubbing={browserTabRx.setDubbingEnabled}
             onStartCapture={browserTabRx.startCapture}
             onStopCapture={browserTabRx.stopCapture}
-            onStartTranslate={() => browserTabRx.start({ apiKey, liveActive, micLang, liveVoice, earphoneDeviceId })}
+            onStartTranslate={handleStartBrowserTab}
             onStopTranslate={browserTabRx.stop}
           />
 
-          {/* Gemini Live Translate V2 통역 패널 */}
-          <div className="mb-4">
-            <GeminiLivePanel
-              wsState={geminiLive.state}
-              liveActive={liveActive}
-              livePhase={livePhase}
-              liveVoice={liveVoice}
-              liveError={null}
-              txWarning={geminiLive.txError}
-              liveCustomTTS={liveCustomTTS}
-              disabled={!fullVoiceReplacementReady}
-              disabledReason={isolationDisabledReason}
-              onStart={handleLiveStart}
-              onStop={handleLiveStop}
-              onVoiceChange={setLiveVoice}
-              onCustomTTSChange={handleCustomTTSToggle}
-              vadSpeed={vadSpeed}
-              onVadSpeedChange={setVadSpeed}
-            />
-          </div>
+          {/* 입(Tx) — 내 말 실시간 통역 송출 (WeChat / Teams / Zoom 마이크로 전달) */}
+          <MicTxTranslatePanel
+            txState={micTx.txState}
+            txError={micTx.txError}
+            txWarning={micTx.txWarning}
+            micLangLabel={listenLanguageLabel}
+            sysLangLabel={meetingVoiceLanguageLabel}
+            hasVirtualMic={virtualMicDeviceId !== 'default'}
+            virtualMicLabel={autoAudio.labels.virtualMic || 'TalkSync Virtual Microphone'}
+            txVoice={txVoice}
+            previewInEarphone={micTx.previewInEarphone}
+            apiKeyReady={authReady}
+            authMissingLabel={authMissingLabel}
+            getMicLevel={getMicLevel}
+            onVoiceChange={setTxVoice}
+            onTogglePreview={micTx.setPreviewInEarphone}
+            onStart={handleStartMicTx}
+            onStop={micTx.stop}
+          />
 
-          {/* P0 isolation preflight checklist */}
-          {!liveActive && <IsolationChecklist gate={isolationGate} />}
+          {/* Gemini Live Translate V2 원클릭 양방향 치환 패널 (Electron 시스템 루프백 전용) */}
+          {isElectron === true && (
+            <div className="mb-4">
+              <GeminiLivePanel
+                wsState={geminiLive.state}
+                liveActive={liveActive}
+                livePhase={livePhase}
+                liveVoice={liveVoice}
+                liveError={null}
+                txWarning={geminiLive.txError}
+                liveCustomTTS={liveCustomTTS}
+                disabled={!fullVoiceReplacementReady}
+                disabledReason={isolationDisabledReason}
+                onStart={handleLiveStart}
+                onStop={handleLiveStop}
+                onVoiceChange={setLiveVoice}
+                onCustomTTSChange={handleCustomTTSToggle}
+                vadSpeed={vadSpeed}
+                onVadSpeedChange={setVadSpeed}
+              />
+            </div>
+          )}
+
+          {/* P0 isolation preflight checklist (Electron 전용) */}
+          {isElectron === true && !liveActive && <IsolationChecklist gate={isolationGate} />}
 
           {/* ── 오디오 자동 설정 패널 ── */}
           <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -613,13 +1196,15 @@ export default function StudioPage() {
             {/* 오른쪽: 마이크 레벨 (자체 RAF — 페이지 리렌더 없음) */}
             <div className="flex items-center gap-2 shrink-0">
               <span className="text-xs text-zinc-400">레벨</span>
-              <MicLevelMeter getLevel={getMicLevel} active={liveActive} color="bg-zinc-900" />
+              <MicLevelMeter getLevel={getMicLevel} active={anySessionActive} color="bg-zinc-900" />
             </div>
           </div>
 
-          {/* 하단 광고 */}
-          <div className="mt-3 bg-zinc-50 border-2 border-dashed border-zinc-200 rounded-2xl h-10 flex items-center justify-center">
-            <p className="text-xs text-zinc-300">Google AdSense 728 × 90</p>
+          <div className="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-400 flex-wrap gap-2">
+            <span>
+              TalkSync · 귀(상대방 더빙) + 입(내 말 통역 송출) 동시 실행 시에도 시간 이용권은 1배율로만 차감됩니다.
+            </span>
+            <span>견적온(PartStream) 자매 서비스 · Windows 10/11 WASAPI</span>
           </div>
         </div>
       </div>

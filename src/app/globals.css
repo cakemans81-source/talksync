@@ -58,3 +58,9 @@
 
 .text-kern-tight { letter-spacing: -0.05em; }
 .text-kern-wide { letter-spacing: 0.1em; }
+
+html.overlay-transparent,
+html.overlay-transparent body {
+  background: transparent !important;
+  overflow: hidden;
+}

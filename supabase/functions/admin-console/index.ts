@@ -1,0 +1,488 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import {
+  encryptSecret,
+  getSecretStatus,
+  resolveServerSecret,
+} from '../_shared/secrets.ts';
+
+type AdminAction =
+  | 'overview'
+  | 'save_secrets'
+  | 'test_gemini_key'
+  | 'update_config'
+  | 'adjust_wallet'
+  | 'set_admin_role';
+
+function validateGeminiKeyFormat(key: string): string | null {
+  if (!key) return 'Gemini API 키를 입력해 주세요.';
+  if (/\s/.test(key)) return 'Gemini API 키에 공백이 포함될 수 없습니다.';
+  if (!key.startsWith('AIza')) return 'Google AI Studio Gemini API 키는 "AIza"로 시작해야 합니다.';
+  if (key.length < 30 || key.length > 128) return 'Gemini API 키 길이가 올바르지 않습니다.';
+  return null;
+}
+
+function validateTossClientKeyFormat(key: string): string | null {
+  if (!key) return null; // 빈 문자열 초기화 허용
+  if (/^(test|live)_gck_/.test(key)) {
+    return '결제위젯용 키(gck) 대신 "API 개별 연동 키(test_ck_ 또는 live_ck_)"를 입력해 주세요.';
+  }
+  if (/^(test|live)_(g)?sk_/.test(key)) {
+    return '시크릿 키(sk)는 TOSS_SECRET_KEY 입력란에 넣어 주세요.';
+  }
+  if (!/^(test|live)_ck_[A-Za-z0-9]+$/.test(key)) {
+    return '토스 클라이언트 키는 "test_ck_" 또는 "live_ck_"로 시작해야 합니다.';
+  }
+  return null;
+}
+
+function validateTossSecretKeyFormat(key: string): string | null {
+  if (!key) return '토스 시크릿 키를 입력해 주세요.';
+  if (/^(test|live)_gsk_/.test(key)) {
+    return '결제위젯용 시크릿 키(gsk) 대신 "API 개별 연동 키(test_sk_ 또는 live_sk_)"를 입력해 주세요.';
+  }
+  if (/^(test|live)_(g)?ck_/.test(key)) {
+    return '클라이언트 키(ck)는 시크릿 키가 아닙니다. "test_sk_" 또는 "live_sk_"로 시작해야 합니다.';
+  }
+  if (!/^(test|live)_sk_[A-Za-z0-9]+$/.test(key)) {
+    return '토스 시크릿 키는 "test_sk_" 또는 "live_sk_"로 시작해야 합니다.';
+  }
+  return null;
+}
+
+async function probeGeminiAuthTokens(
+  geminiApiKey: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const nowMs = Date.now();
+  const expireTime = new Date(nowMs + 120 * 1000).toISOString();
+  const newSessionExpireTime = new Date(nowMs + 60 * 1000).toISOString();
+
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': geminiApiKey,
+      },
+      body: JSON.stringify({
+        uses: 1,
+        expireTime,
+        newSessionExpireTime,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      return {
+        ok: false,
+        message: `Google Ephemeral Token 발급 테스트 실패 (HTTP ${res.status}): ${errBody.slice(0, 180)}`,
+      };
+    }
+
+    const json = (await res.json().catch(() => ({}))) as { name?: string };
+    if (!json.name) {
+      return {
+        ok: false,
+        message: 'Google API 응답에 Ephemeral Token name 이 누락되었습니다.',
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Google API 연결 중 네트워크 오류',
+    };
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+  if (req.method !== 'POST') {
+    return jsonResponse({ ok: false, error: 'METHOD_NOT_ALLOWED' }, 405);
+  }
+
+  try {
+    const authHeader = req.headers.get('Authorization') ?? '';
+    const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (!jwt) {
+      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401);
+    }
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!supabaseUrl || !serviceRoleKey) {
+      return jsonResponse({ ok: false, code: 'SERVER_MISCONFIGURED', error: '서버 환경변수가 누락되었습니다.' }, 500);
+    }
+
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(jwt);
+    if (userErr || !userData.user) {
+      return jsonResponse({ ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' }, 401);
+    }
+
+    const currentUser = userData.user;
+
+    // 2계층 보호: public.admin_users 소속 검증
+    const { data: adminRow } = await supabaseAdmin
+      .from('admin_users')
+      .select('user_id, role')
+      .eq('user_id', currentUser.id)
+      .maybeSingle();
+
+    if (!adminRow) {
+      const { count } = await supabaseAdmin
+        .from('admin_users')
+        .select('user_id', { count: 'exact', head: true });
+
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'NOT_ADMIN',
+          error: '관리자 권한이 없는 계정입니다.',
+          userId: currentUser.id,
+          email: currentUser.email ?? '',
+          hasAnyAdmin: (count ?? 0) > 0,
+        },
+        403
+      );
+    }
+
+    const body = (await req.json().catch(() => ({}))) as {
+      action?: AdminAction;
+      [key: string]: unknown;
+    };
+    const action = body.action ?? 'overview';
+
+    // ── 1. overview ────────────────────────────────────────────────
+    if (action === 'overview') {
+      const [
+        cfgRes,
+        geminiStatus,
+        tossSecretStatus,
+        usersPage,
+        walletsRes,
+        adminsRes,
+        paymentsRes,
+        ledgerRes,
+        activeHoldsRes,
+      ] = await Promise.all([
+        supabaseAdmin.from('service_config').select('*').eq('id', 1).maybeSingle(),
+        getSecretStatus(supabaseAdmin, 'GEMINI_API_KEY'),
+        getSecretStatus(supabaseAdmin, 'TOSS_SECRET_KEY'),
+        supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 50 }),
+        supabaseAdmin.from('wallets').select('*'),
+        supabaseAdmin.from('admin_users').select('*'),
+        supabaseAdmin.from('payments').select('*').order('created_at', { ascending: false }).limit(25),
+        supabaseAdmin.from('usage_ledger').select('*').order('created_at', { ascending: false }).limit(40),
+        supabaseAdmin.from('live_session_holds').select('id', { count: 'exact', head: true }).eq('status', 'held'),
+      ]);
+
+      const walletMap = new Map<string, Record<string, unknown>>();
+      for (const w of walletsRes.data ?? []) {
+        walletMap.set(String(w.user_id), w as Record<string, unknown>);
+      }
+
+      const adminMap = new Map<string, Record<string, unknown>>();
+      for (const a of adminsRes.data ?? []) {
+        adminMap.set(String(a.user_id), a as Record<string, unknown>);
+      }
+
+      const users = (usersPage.data?.users ?? []).map((u) => {
+        const w = walletMap.get(u.id);
+        const a = adminMap.get(u.id);
+        return {
+          id: u.id,
+          email: u.email ?? '',
+          provider: String(u.app_metadata?.provider ?? 'email'),
+          createdAt: u.created_at,
+          lastSignInAt: u.last_sign_in_at ?? null,
+          balanceSeconds: Number(w?.balance_seconds ?? 0),
+          trialGranted: Boolean(w?.trial_granted ?? false),
+          totalPurchasedSeconds: Number(w?.total_purchased_seconds ?? 0),
+          totalUsedSeconds: Number(w?.total_used_seconds ?? 0),
+          isAdmin: Boolean(a),
+          adminRole: a?.role ? String(a.role) : null,
+        };
+      });
+
+      const donePayments = (paymentsRes.data ?? []).filter((p) => p.status === 'DONE');
+      const totalRevenueKrw = donePayments.reduce((acc, p) => acc + Number(p.amount_krw ?? 0), 0);
+      const totalUsedSeconds = Array.from(walletMap.values()).reduce(
+        (acc, w) => acc + Number(w.total_used_seconds ?? 0),
+        0
+      );
+
+      const cfg = (cfgRes.data ?? {}) as Record<string, unknown>;
+
+      return jsonResponse({
+        ok: true,
+        admin: {
+          userId: currentUser.id,
+          email: currentUser.email ?? '',
+          role: String(adminRow.role),
+        },
+        config: {
+          liveModel: String(cfg.live_model ?? 'gemini-4-live-translate'),
+          trialGrantSeconds: Number(cfg.trial_grant_seconds ?? 600),
+          holdSeconds: Number(cfg.hold_seconds ?? 300),
+          graceMs: Number(cfg.grace_ms ?? 5000),
+          managedEnabled: cfg.managed_enabled !== false,
+          tossClientKey: String(cfg.toss_client_key ?? ''),
+          updatedAt: cfg.updated_at ? String(cfg.updated_at) : null,
+        },
+        secrets: {
+          geminiApiKey: geminiStatus,
+          tossSecretKey: tossSecretStatus,
+        },
+        stats: {
+          totalUsers: users.length,
+          totalRevenueKrw,
+          totalUsedMinutes: Math.round(totalUsedSeconds / 60),
+          activeHoldsCount: activeHoldsRes.count ?? 0,
+        },
+        users,
+        payments: (paymentsRes.data ?? []).map((p) => ({
+          id: p.id,
+          userId: p.user_id,
+          orderId: p.order_id,
+          planId: p.plan_id,
+          amountKrw: p.amount_krw,
+          creditedSeconds: p.credited_seconds,
+          status: p.status,
+          method: p.method,
+          approvedAt: p.approved_at,
+          createdAt: p.created_at,
+        })),
+        ledger: (ledgerRes.data ?? []).map((l) => ({
+          id: l.id,
+          userId: l.user_id,
+          entryType: l.entry_type,
+          deltaSeconds: l.delta_seconds,
+          balanceAfterSeconds: l.balance_after_seconds,
+          referenceId: l.reference_id,
+          metadata: l.metadata,
+          createdAt: l.created_at,
+        })),
+      });
+    }
+
+    // ── 2. save_secrets ────────────────────────────────────────────
+    if (action === 'save_secrets') {
+      const geminiRaw = typeof body.geminiApiKey === 'string' ? body.geminiApiKey.trim() : '';
+      const tossSecretRaw = typeof body.tossSecretKey === 'string' ? body.tossSecretKey.trim() : '';
+      const hasTossClientKey = typeof body.tossClientKey === 'string';
+      const tossClientRaw = hasTossClientKey ? String(body.tossClientKey).trim() : '';
+
+      const updatedItems: string[] = [];
+
+      if (geminiRaw) {
+        const formatErr = validateGeminiKeyFormat(geminiRaw);
+        if (formatErr) {
+          return jsonResponse({ ok: false, code: 'INVALID_GEMINI_KEY', error: formatErr }, 400);
+        }
+        const probe = await probeGeminiAuthTokens(geminiRaw);
+        if (!probe.ok) {
+          return jsonResponse({ ok: false, code: 'GEMINI_PROBE_FAILED', error: probe.message }, 400);
+        }
+        const encrypted = await encryptSecret(serviceRoleKey, 'GEMINI_API_KEY', geminiRaw);
+        const { error } = await supabaseAdmin.from('admin_secrets').upsert(
+          {
+            key_name: 'GEMINI_API_KEY',
+            ciphertext_b64: encrypted.ciphertextB64,
+            iv_b64: encrypted.ivB64,
+            masked_hint: encrypted.maskedHint,
+            updated_by: currentUser.id,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key_name' }
+        );
+        if (error) {
+          return jsonResponse({ ok: false, error: `Gemini 키 저장 실패: ${error.message}` }, 500);
+        }
+        updatedItems.push('GEMINI_API_KEY');
+      }
+
+      if (tossSecretRaw) {
+        const formatErr = validateTossSecretKeyFormat(tossSecretRaw);
+        if (formatErr) {
+          return jsonResponse({ ok: false, code: 'INVALID_TOSS_SECRET_KEY', error: formatErr }, 400);
+        }
+        const encrypted = await encryptSecret(serviceRoleKey, 'TOSS_SECRET_KEY', tossSecretRaw);
+        const { error } = await supabaseAdmin.from('admin_secrets').upsert(
+          {
+            key_name: 'TOSS_SECRET_KEY',
+            ciphertext_b64: encrypted.ciphertextB64,
+            iv_b64: encrypted.ivB64,
+            masked_hint: encrypted.maskedHint,
+            updated_by: currentUser.id,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key_name' }
+        );
+        if (error) {
+          return jsonResponse({ ok: false, error: `Toss 시크릿 키 저장 실패: ${error.message}` }, 500);
+        }
+        updatedItems.push('TOSS_SECRET_KEY');
+      }
+
+      if (hasTossClientKey) {
+        const formatErr = validateTossClientKeyFormat(tossClientRaw);
+        if (formatErr) {
+          return jsonResponse({ ok: false, code: 'INVALID_TOSS_CLIENT_KEY', error: formatErr }, 400);
+        }
+        const { error } = await supabaseAdmin
+          .from('service_config')
+          .update({
+            toss_client_key: tossClientRaw,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', 1);
+        if (error) {
+          return jsonResponse({ ok: false, error: `Toss 클라이언트 키 저장 실패: ${error.message}` }, 500);
+        }
+        updatedItems.push('TOSS_CLIENT_KEY');
+      }
+
+      if (updatedItems.length === 0) {
+        return jsonResponse({ ok: false, error: '저장할 키 변경사항이 없습니다.' }, 400);
+      }
+
+      return jsonResponse({
+        ok: true,
+        updatedItems,
+      });
+    }
+
+    // ── 3. test_gemini_key ─────────────────────────────────────────
+    if (action === 'test_gemini_key') {
+      const activeKey = await resolveServerSecret(supabaseAdmin, serviceRoleKey, 'GEMINI_API_KEY');
+      if (!activeKey) {
+        return jsonResponse(
+          { ok: false, code: 'GEMINI_KEY_MISSING', error: '저장된 GEMINI_API_KEY가 없습니다.' },
+          400
+        );
+      }
+      const probe = await probeGeminiAuthTokens(activeKey);
+      if (!probe.ok) {
+        return jsonResponse({ ok: false, code: 'GEMINI_PROBE_FAILED', error: probe.message }, 400);
+      }
+      return jsonResponse({
+        ok: true,
+        message: 'Gemini Live Ephemeral Token 실시간 발급 테스트에 성공했습니다.',
+      });
+    }
+
+    // ── 4. update_config ───────────────────────────────────────────
+    if (action === 'update_config') {
+      const liveModel = typeof body.liveModel === 'string' ? body.liveModel.trim() : '';
+      const trialGrantSeconds = Math.floor(Number(body.trialGrantSeconds));
+      const holdSeconds = Math.floor(Number(body.holdSeconds));
+      const graceMs = Math.floor(Number(body.graceMs));
+      const managedEnabled = Boolean(body.managedEnabled);
+
+      if (!liveModel || liveModel.length > 120) {
+        return jsonResponse({ ok: false, error: '유효한 Live 모델명을 입력해 주세요.' }, 400);
+      }
+      if (!Number.isFinite(trialGrantSeconds) || trialGrantSeconds < 0 || trialGrantSeconds > 36000) {
+        return jsonResponse({ ok: false, error: '무료 체험 시간은 0~36000초(600분) 사이여야 합니다.' }, 400);
+      }
+      if (!Number.isFinite(holdSeconds) || holdSeconds < 60 || holdSeconds > 1800) {
+        return jsonResponse({ ok: false, error: '홀드 단위는 60~1800초(1~30분) 사이여야 합니다.' }, 400);
+      }
+      if (!Number.isFinite(graceMs) || graceMs < 0 || graceMs > 60000) {
+        return jsonResponse({ ok: false, error: '무과금 유예 시간은 0~60000ms(60초) 사이여야 합니다.' }, 400);
+      }
+
+      const { error } = await supabaseAdmin
+        .from('service_config')
+        .update({
+          live_model: liveModel,
+          trial_grant_seconds: trialGrantSeconds,
+          hold_seconds: holdSeconds,
+          grace_ms: graceMs,
+          managed_enabled: managedEnabled,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1);
+
+      if (error) {
+        return jsonResponse({ ok: false, error: error.message }, 500);
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    // ── 5. adjust_wallet ───────────────────────────────────────────
+    if (action === 'adjust_wallet') {
+      const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+      const deltaMinutes = Math.trunc(Number(body.deltaMinutes));
+      const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : '';
+
+      if (!targetUserId) {
+        return jsonResponse({ ok: false, error: '대상 회원 ID가 필요합니다.' }, 400);
+      }
+      if (!Number.isFinite(deltaMinutes) || deltaMinutes === 0 || Math.abs(deltaMinutes) > 10000) {
+        return jsonResponse({ ok: false, error: '조정 분(minute)은 0이 아닌 -10000~10000 사이 정수여야 합니다.' }, 400);
+      }
+
+      const { data, error } = await supabaseAdmin.rpc('admin_adjust_wallet_seconds', {
+        p_admin_user_id: currentUser.id,
+        p_target_user_id: targetUserId,
+        p_delta_seconds: deltaMinutes * 60,
+        p_reason: reason || '관리자 콘솔 수동 조정',
+      });
+
+      if (error) {
+        return jsonResponse({ ok: false, error: error.message }, 500);
+      }
+      return jsonResponse({ ok: true, result: data });
+    }
+
+    // ── 6. set_admin_role ──────────────────────────────────────────
+    if (action === 'set_admin_role') {
+      const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+      const targetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim() : '';
+      const makeAdmin = Boolean(body.makeAdmin);
+
+      if (!targetUserId) {
+        return jsonResponse({ ok: false, error: '대상 회원 ID가 필요합니다.' }, 400);
+      }
+      if (!makeAdmin && targetUserId === currentUser.id) {
+        return jsonResponse({ ok: false, error: '현재 로그인한 본인 계정의 관리자 권한은 해제할 수 없습니다.' }, 400);
+      }
+
+      if (makeAdmin) {
+        const { error } = await supabaseAdmin.from('admin_users').upsert(
+          {
+            user_id: targetUserId,
+            email: targetEmail || null,
+            role: 'admin',
+          },
+          { onConflict: 'user_id' }
+        );
+        if (error) {
+          return jsonResponse({ ok: false, error: error.message }, 500);
+        }
+      } else {
+        const { error } = await supabaseAdmin
+          .from('admin_users')
+          .delete()
+          .eq('user_id', targetUserId);
+        if (error) {
+          return jsonResponse({ ok: false, error: error.message }, 500);
+        }
+      }
+
+      return jsonResponse({ ok: true });
+    }
+
+    return jsonResponse({ ok: false, error: `지원하지 않는 action: ${action}` }, 400);
+  } catch (err) {
+    console.error('[admin-console] unexpected error:', err);
+    return jsonResponse({ ok: false, code: 'INTERNAL_ERROR', error: '관리자 요청 처리 중 오류가 발생했습니다.' }, 500);
+  }
+});

@@ -1,134 +1,16 @@
 'use client';
 
+import { GoogleGenAI } from '@google/genai';
+import { GEMINI_TTS_MODEL_ID } from './geminiModels';
+
 // ─────────────────────────────────────────────
-// TTS 합성 — 프리미엄 모드(커스텀 TTS)용 엔진 3종
-//   - Edge TTS (Azure Neural, WebSocket, API 키 불필요) → MP3
-//   - ElevenLabs (eleven_multilingual_v2, API 키 필요)   → MP3
-//   - Gemini TTS (gemini-2.5-flash-preview-tts)          → WAV
+// TTS 합성 — 프리미엄 모드(커스텀 TTS)용 엔진 2종
+//   - Gemini TTS (gemini-3.8-flash-lite-tts)          → WAV
+//   - ElevenLabs (eleven_multilingual_v2, API 키 필요) → MP3
 // 모두 ArrayBuffer를 반환하고, 재생/라우팅은 호출 측이 담당한다.
 // ─────────────────────────────────────────────
 
-// 언어 코드 → Edge TTS 기본 보이스
-export function defaultEdgeVoiceForLang(langCode: string): string {
-  const map: Record<string, string> = {
-    'ko-KR': 'ko-KR-SunHiNeural',
-    'ja-JP': 'ja-JP-NanamiNeural',
-    'zh-CN': 'zh-CN-XiaoxiaoNeural',
-    'zh-TW': 'zh-TW-HsiaoChenNeural',
-    'en-US': 'en-US-JennyNeural',
-    'en-GB': 'en-GB-SoniaNeural',
-    'es-ES': 'es-ES-ElviraNeural',
-    'fr-FR': 'fr-FR-DeniseNeural',
-    'de-DE': 'de-DE-KatjaNeural',
-    'vi-VN': 'vi-VN-HoaiMyNeural',
-  };
-  return map[langCode] ?? 'en-US-JennyNeural';
-}
-
-// ── Edge TTS WebSocket ────────────────────────
-// Microsoft Edge Read Aloud 공개 엔드포인트 사용
-// Electron Chromium 렌더러에서 브라우저 네이티브 WebSocket으로 연결
-const EDGE_TTS_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
-
-function uuid(): string {
-  return 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'.replace(/x/g, () =>
-    Math.floor(Math.random() * 16).toString(16)
-  );
-}
-
-// 텍스트 → MP3 ArrayBuffer (VB-Cable/이어폰 라우팅용)
-// AudioContext는 호출 측(AudioRouter)에서 디코딩 — ctx 불일치 방지
-export async function synthesizeEdgeTTS(
-  text: string,
-  voice: string,
-  rate = 1.0
-): Promise<ArrayBuffer | null> {
-  if (!text.trim()) return null;
-
-  return new Promise<ArrayBuffer | null>((resolve) => {
-    const connId = uuid();
-    const ws = new WebSocket(
-      `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1` +
-      `?TrustedClientToken=${EDGE_TTS_TOKEN}&ConnectionId=${connId}`
-    );
-    ws.binaryType = 'arraybuffer';
-
-    const chunks: ArrayBuffer[] = [];
-    let settled = false;
-
-    const done = (result: ArrayBuffer | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      ws.close();
-      done(null);
-    }, 15000);
-
-    ws.onopen = () => {
-      const ts = new Date().toISOString();
-
-      // 1. 음성 설정 전송
-      ws.send(
-        `X-Timestamp:${ts}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n` +
-        `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}`
-      );
-
-      // 2. SSML 합성 요청
-      const rateStr = rate >= 1
-        ? `+${Math.round((rate - 1) * 100)}%`
-        : `${Math.round((rate - 1) * 100)}%`;
-      const lang = voice.slice(0, 5); // 'ko-KR'
-      const escaped = text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-      const ssml =
-        `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${lang}'>` +
-        `<voice name='${voice}'><prosody rate='${rateStr}'>${escaped}</prosody></voice></speak>`;
-
-      ws.send(
-        `X-RequestId:${connId}\r\nContent-Type:application/ssml+xml\r\n` +
-        `X-Timestamp:${ts}\r\nPath:ssml\r\n\r\n${ssml}`
-      );
-    };
-
-    ws.onmessage = (event) => {
-      if (typeof event.data === 'string') {
-        // 텍스트 메시지: turn.end 수신 시 오디오 청크 병합 후 반환
-        if (event.data.includes('Path:turn.end')) {
-          ws.close();
-          const total = chunks.reduce((s, c) => s + c.byteLength, 0);
-          const merged = new Uint8Array(total);
-          let offset = 0;
-          for (const chunk of chunks) {
-            merged.set(new Uint8Array(chunk), offset);
-            offset += chunk.byteLength;
-          }
-          done(merged.buffer);
-        }
-      } else if (event.data instanceof ArrayBuffer) {
-        // 바이너리 메시지: [2바이트 헤더 길이][헤더][MP3 오디오 데이터]
-        const headerLen = new DataView(event.data).getUint16(0);
-        const audioData = event.data.slice(2 + headerLen);
-        if (audioData.byteLength > 0) chunks.push(audioData);
-      }
-    };
-
-    ws.onerror = () => done(null);
-    // 정상 경로는 turn.end에서 done()이 먼저 호출됨 (close 이벤트는 비동기).
-    // turn.end 전에 서버가 끊으면 15초 타임아웃까지 기다리지 않고 즉시 null 반환.
-    ws.onclose = () => done(null);
-  });
-}
-
-// ─────────────────────────────────────────────
-// TTS 엔진 타입
-// ─────────────────────────────────────────────
-export type TTSEngine = 'edge' | 'elevenlabs' | 'gemini';
+export type TTSEngine = 'gemini' | 'elevenlabs';
 
 // ── ElevenLabs TTS ────────────────────────────
 // eleven_multilingual_v2 모델 — 다국어 자동 지원, API 키 필요
@@ -211,8 +93,8 @@ export async function synthesizeElevenLabsTTS(
 }
 
 // ── Gemini TTS ────────────────────────────────
-// gemini-2.5-flash-preview-tts — API 키 필요, 다국어 지원
-// PCM LINEAR16(24kHz) 반환 → WAV 컨테이너로 래핑하여 AudioContext에서 디코딩
+// gemini-3.8-flash-lite-tts — @google/genai Interactions API
+// unary 요청은 기본 WAV(audio/wav, RIFF 헤더 포함)를 반환; raw PCM fallback도 WAV로 래핑
 
 // PCM LINEAR16 raw bytes → WAV file ArrayBuffer
 function pcmToWav(pcm: ArrayBuffer, sampleRate = 24000, channels = 1, bitsPerSample = 16): ArrayBuffer {
@@ -243,33 +125,33 @@ export async function synthesizeGeminiTTS(
   apiKey: string
 ): Promise<ArrayBuffer | null> {
   if (!text.trim()) return null;
+  const trimmedKey = apiKey.trim();
+  if (!trimmedKey) throw new Error('Gemini API 키가 필요합니다.');
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1alpha/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text }] }],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-        },
-      }),
-    }
-  );
+  const ai = new GoogleGenAI({ apiKey: trimmedKey, httpOptions: { apiVersion: 'v1beta' } });
+  const interaction = await ai.interactions.create({
+    model: GEMINI_TTS_MODEL_ID,
+    input: [{
+      type: 'user_input',
+      content: [{ type: 'text', text }],
+    }],
+    response_format: { type: 'audio' },
+    generation_config: {
+      speech_config: [{ voice: voice || 'Aoede' }],
+    },
+    store: false,
+  });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`Gemini TTS ${res.status}: ${body.slice(0, 120)}`);
-  }
-
-  const json = await res.json();
-  const b64: string | undefined = json?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+  const b64 = interaction.output_audio?.data;
   if (!b64) throw new Error('Gemini TTS: 오디오 데이터 없음');
 
   const binary = atob(b64);
-  const pcm = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) pcm[i] = binary.charCodeAt(i);
-  return pcmToWav(pcm.buffer);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+  // Unary Gemini 3.8 TTS returns audio/wav with RIFF header by default
+  if (bytes.length >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
+    return bytes.buffer;
+  }
+  return pcmToWav(bytes.buffer);
 }

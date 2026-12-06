@@ -1,53 +1,123 @@
 {
-  "nav": { "download": "Windows 다운로드" },
+  "nav": {
+    "studio": "웹 스튜디오",
+    "pricing": "시간 이용권",
+    "download": "Windows 다운로드"
+  },
   "hero": {
     "headline": "언어의 경계 없이, 대화하다",
-    "subtitle": "Real-time AI Voice Translation",
-    "cta": "Windows용 다운로드 (무료)"
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "Windows 앱 다운로드",
+    "webCta": "웹에서 바로 시작 (10분 무료)"
   },
   "features": [
-    { "icon": "translate", "title": "실시간 번역", "desc": "말하는 순간, 상대방 언어로 전달되어 끊김 없는 대화가 가능합니다." },
-    { "icon": "public", "title": "40+ 언어", "desc": "전 세계 주요 언어를 하나의 앱으로 지원하여 글로벌 소통을 돕습니다." },
-    { "icon": "settings_voice", "title": "AI 음성 합성", "desc": "사용자의 목소리 톤과 억양을 유지한 채 번역된 음성을 생성합니다." },
-    { "icon": "verified_user", "title": "보안", "desc": "엔드투엔드 암호화 기술로 모든 대화 내용을 안전하게 보호합니다." }
+    {
+      "icon": "translate",
+      "title": "초저지연 양방향 동시통역",
+      "desc": "말하는 즉시 2초 미만 지연으로 상대방 언어로 통역되어 WeChat · Teams · Zoom 회의가 끊김 없이 이어집니다."
+    },
+    {
+      "icon": "public",
+      "title": "70+ 언어 양방향 통역",
+      "desc": "한국어·중국어·영어·일본어 등 전 세계 70개 이상 언어를 자동 감지하여 실시간으로 통역합니다."
+    },
+    {
+      "icon": "settings_voice",
+      "title": "본인 목소리 실시간 복제",
+      "desc": "별도 사전 녹음 없이 Gemini 4가 발화자의 음색·억양·말속도를 즉시 미러링하여 내 목소리 그대로 외국어를 송출합니다."
+    },
+    {
+      "icon": "verified_user",
+      "title": "무드라이버 회의 더빙 · 자막",
+      "desc": "Windows 앱별 오디오 루프백 캡처와 항상 위 투명 자막 오버레이로 복잡한 설정 없이 즉시 사용합니다."
+    }
   ],
   "process": {
     "label": "PROCESS",
     "steps": [
-      { "num": "01", "icon": "mic_none", "title": "음성 입력", "desc": "자신의 언어로 자연스럽게 말하세요. AI가 실시간으로 소리를 캡처합니다." },
-      { "num": "02", "icon": "auto_awesome", "title": "AI 분석 및 번역", "desc": "고도화된 엔진이 맥락을 파악하고 최적의 번역을 수행합니다." },
-      { "num": "03", "icon": "volume_up", "title": "즉각적인 출력", "desc": "번역된 문장이 상대방의 언어로 생생하게 흘러나옵니다." }
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "음성 입력",
+        "desc": "자신의 언어로 자연스럽게 말하세요. TalkSync가 마이크와 회의 앱 오디오를 실시간으로 분리 캡처합니다."
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Gemini 4 실시간 통역",
+        "desc": "제조·무역 전문 용어 프리셋과 맥락을 반영해 초저지연으로 정확한 동시통역을 수행합니다."
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "목소리 복제 음성 & 자막 출력",
+        "desc": "상대방 말은 내 이어폰에 한국어 더빙·자막으로, 내 말은 내 목소리 톤 그대로 상대방에게 전달됩니다."
+      }
     ]
   },
   "free": {
-    "eyebrow": "100% Free, Always",
-    "headline": "TalkSync는 완전 무료입니다",
-    "desc": "계정 생성부터 실시간 통역까지, 어떠한 결제도 필요하지 않습니다.\n광고를 통해 서비스를 운영하므로 모든 기능을 무료로 제공할 수 있습니다.",
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "가입 즉시 10분 무료 체험, 이후엔 쓴 만큼만",
+    "desc": "월 정기구독 강제 없이 필요한 시간만 충전해 사용하세요.\n5초 미만 연결은 차감되지 않으며, 개발자용 개인 API 키(BYOK) 모드도 지원합니다.",
     "items": [
-      { "icon": "all_inclusive", "title": "무제한 사용", "desc": "시간 제한 없이 언제든 실시간 통역을 이용하세요." },
-      { "icon": "credit_card_off", "title": "카드 등록 불필요", "desc": "신용카드나 결제 정보 없이 이메일만으로 시작할 수 있습니다." },
-      { "icon": "lock_open", "title": "모든 기능 제공", "desc": "프리미엄 기능 구분 없이 모든 언어와 기능을 동등하게 사용합니다." }
-    ]
+      {
+        "icon": "redeem",
+        "title": "신규 10분 무료 체험",
+        "desc": "카카오·Google 로그인 즉시 10분 실시간 AI 음성 통역 체험 시간이 자동 지급됩니다."
+      },
+      {
+        "icon": "schedule",
+        "title": "합리적인 시간 이용권",
+        "desc": "2시간(9,900원)부터 필요한 만큼만 충전해 1분 단위로 정산하며 유효기간은 1년입니다."
+      },
+      {
+        "icon": "key",
+        "title": "BYOK 모드 병행 지원",
+        "desc": "자체 Google Gemini API 키를 보유한 사용자는 키를 기기에 암호화 저장해 직접 연결할 수 있습니다."
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "지금 바로 웹 스튜디오에서 10분 무료 통역을 체험하거나 시간 이용권을 확인해 보세요.",
+    "ctaStudio": "웹 스튜디오 열기",
+    "ctaBilling": "시간 이용권 보기"
   },
   "trust": {
     "eyebrow": "Trust & Security",
     "headline": "당신의 데이터, 우리는 모릅니다.",
     "subDesc": "TalkSync는 설계 단계부터 프라이버시를 핵심 원칙으로 삼습니다. 어떠한 사용자 데이터도 서버에 기록되지 않습니다.",
     "cards": [
-      { "icon": "key", "badge": "BYOK", "title": "완벽한 키 격리", "desc": "API 키는 귀하의 기기 로컬 스토리지에만 저장됩니다. TalkSync 서버로 전송되거나 수집되는 일은 구조적으로 불가능합니다.", "detail": "localStorage → AES-256 암호화" },
-      { "icon": "security", "badge": "ENTERPRISE", "title": "엔터프라이즈급 앱 보안", "desc": "ASAR 아카이브 패킹과 소스코드 전면 난독화로 외부 변조를 원천 차단합니다. 배포 바이너리에는 원본 소스가 포함되지 않습니다.", "detail": "asar 패킹 + 코드 난독화" },
-      { "icon": "noise_aware", "badge": "ZERO RETENTION", "title": "투명한 데이터 처리", "desc": "캡처된 오디오 데이터는 통역 즉시 메모리에서 휘발됩니다. 음성 녹음, 무단 수집, 제3자 전달은 일체 없습니다.", "detail": "통역 후 즉시 메모리 해제" }
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "완벽한 키 격리",
+        "desc": "개인 BYOK 키는 기기 로컬 스토리지에만 암호화 저장되며, 시간 이용권 세션은 만료 시간이 제한된 단기 Ephemeral 토큰만 발급됩니다.",
+        "detail": "AES-256 + Ephemeral Auth Token"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "엔터프라이즈급 앱 보안",
+        "desc": "ASAR 아카이브 패킹과 코드 사인 검증으로 외부 변조를 차단하며, 안전한 데스크톱 실행 환경을 제공합니다.",
+        "detail": "asar 패킹 + EV 코드 사이닝"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "투명한 데이터 처리",
+        "desc": "캡처된 오디오 데이터는 통역 즉시 메모리에서 휘발됩니다. 음성 녹음, 무단 수집, 모델 학습에 사용되지 않습니다.",
+        "detail": "통역 후 즉시 메모리 해제"
+      }
     ],
     "bannerLabel": "Zero-Knowledge Architecture",
     "bannerSlogan": "서버는 당신이 무슨 말을 했는지 알 수 없습니다.",
-    "tags": ["E2E 암호화", "BYOK", "No Server Logs", "ASAR 패킹", "Local-only 저장"]
+    "tags": ["E2E 암호화", "Instant Voice Replication", "No Audio Logs", "ASAR 패킹", "Local-only 저장"]
   },
   "interstitial": {
     "headline": "GLOBAL DISCOURSE\nARCHIVED.",
     "sub": "Beyond the Language Barrier"
   },
   "footer": {
-    "tagline": "© 2024 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
-    "links": ["Privacy Policy", "Terms of Service", "Instagram", "LinkedIn"]
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "PartStream"]
   }
 }

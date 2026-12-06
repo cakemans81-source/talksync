@@ -1,11 +1,55 @@
 // window.electronAPI 전역 타입 선언
 // electron/preload.ts의 contextBridge.exposeInMainWorld 와 일치해야 함
 
+import type { CaptureTargetApp } from '@/lib/appAudioCapture';
+
+export type OverlaySubtitleItem = {
+  id: string;
+  text: string;
+  sourceText?: string;
+  speaker?: 'rx' | 'tx';
+  speakerLabel?: string;
+  isFinal?: boolean;
+  timestamp: number;
+};
+
+export type OverlaySubtitlePayload = {
+  subtitles: OverlaySubtitleItem[];
+  active: boolean;
+  targetLabel: string;
+};
+
+export type OverlayWindowState = {
+  open: boolean;
+  clickThrough: boolean;
+};
+
+export type AppUpdateCheckResult = {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string | null;
+  downloadUrl: string;
+};
+
 interface ElectronAPI {
   isElectron: true;
   getSystemAudioSourceId: () => Promise<string | null>;
+  listAudioApps: () => Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }>;
+  startAppAudioCapture: (pid: number) => Promise<{ ok: boolean; reason?: string }>;
+  stopAppAudioCapture: () => Promise<void>;
+  onAppAudioChunk: (callback: (chunk: { pcmBase64: string; level: number }) => void) => () => void;
+  onAppAudioEnded: (callback: (info: { pid: number; reason?: string }) => void) => () => void;
+  toggleOverlay: () => Promise<OverlayWindowState>;
+  getOverlayState: () => Promise<OverlayWindowState>;
+  setOverlayClickThrough: (enabled: boolean) => Promise<OverlayWindowState>;
+  setOverlayHoverControls: (hovering: boolean) => void;
+  pushOverlaySubtitles: (payload: OverlaySubtitlePayload) => void;
+  onOverlaySubtitles: (callback: (payload: OverlaySubtitlePayload) => void) => () => void;
+  onOverlayStateChange: (callback: (state: OverlayWindowState) => void) => () => void;
   openExternal: (url: string) => void;
   onOAuthCallback: (callback: (url: string) => void) => () => void;
+  consumePendingDeepLink: () => Promise<string | null>;
+  checkForAppUpdate: () => Promise<AppUpdateCheckResult>;
   /** WAV 파일을 Downloads/TalkSync/ 에 저장 (main 프로세스) */
   saveWav: (buffer: ArrayBuffer, filename: string) => Promise<{ ok: boolean; path?: string; reason?: string }>;
 }

@@ -8,10 +8,15 @@
 // 로그아웃 시 메모리(State)는 즉시 초기화, 로컬스토리지는 보존 (다음 로그인 재사용)
 // ─────────────────────────────────────────────
 
+import type { GlossaryEntry } from './customGlossary';
+import type { DomainPresetId } from './domainPresets';
+
 const STORAGE_KEY = 'talksync_user_settings';
 
 export type UserSettings = {
   elevenLabsApiKey?: string;
+  customGlossary?: GlossaryEntry[];
+  domainPreset?: DomainPresetId;
 };
 
 function loadAll(): Record<string, UserSettings> {
