@@ -185,7 +185,7 @@ export default function BillingPage() {
               rel="noopener noreferrer"
               className="hidden sm:inline-flex text-[11px] text-zinc-400 hover:text-zinc-700 transition"
             >
-              견적온(PartStream) 자매 서비스 ↗
+              견적온 자매 서비스 ↗
             </a>
           </div>
           <div className="flex items-center gap-3 text-xs">

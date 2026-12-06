@@ -1,7 +1,7 @@
 import type { Ref } from 'react';
 import type { AutoAudioState } from '@/hooks/useAutoAudioSetup';
 import { LiveStatusIndicator, type LivePhase } from './GeminiLivePanel';
-import { VIRTUAL_AUDIO_DRIVER_URL, type LiveSubtitle } from './constants';
+import type { LiveSubtitle } from './constants';
 
 // ── V2 실시간 자막 ──
 export function SubtitleFeed({
@@ -129,123 +129,90 @@ export function SubtitleFeed({
   );
 }
 
-// ── 사용 가이드 ──
+// ── 심플 빈 상태 가이드 ──
 export function UsageGuide({
   apiKeyReady,
   isManagedMode = false,
   isElectron = true,
   balanceSeconds = 0,
-  autoAudioState,
-  cableDetected,
-  earphoneSelected,
   onOpenApiKey,
   onOpenBilling,
+  onOpenGlossary,
+  onOpenGuide,
 }: {
   apiKeyReady: boolean;
   isManagedMode?: boolean;
   isElectron?: boolean;
   balanceSeconds?: number;
-  autoAudioState: AutoAudioState;
-  cableDetected: boolean;
-  earphoneSelected: boolean;
+  autoAudioState?: AutoAudioState;
+  cableDetected?: boolean;
+  earphoneSelected?: boolean;
   onOpenApiKey: () => void;
   onOpenBilling?: () => void;
+  onOpenGlossary?: () => void;
+  onOpenGuide?: () => void;
 }) {
-  const steps: { icon: string; title: string; desc: string; done: boolean; action?: { label: string; href: string } }[] = isElectron
-    ? [
-        {
-          icon: '🎧',
-          title: '귀 (Rx) — WeChat · Teams · Zoom 무드라이버 실시간 더빙',
-          desc: '하단 [Windows 앱별 실시간 통역]에서 대상 앱을 선택하고 바로 시작하세요. 드라이버 설치가 전혀 필요 없습니다.',
-          done: true,
-        },
-        {
-          icon: '🎙',
-          title: '입 (Tx, 선택) — 내 말 복제 통역 송출용 가상 마이크',
-          desc:
-            autoAudioState === 'ready' || cableDetected
-              ? '가상 오디오 장치가 감지되었습니다. 회의 앱 마이크를 가상 케이블로 선택하면 내 복제 목소리만 전달됩니다.'
-              : '회의 앱 상대방에게 내 복제 목소리만 보내려면 VB-Cable을 1회 설치하세요. (이어폰 미리듣기는 무설치)',
-          done: autoAudioState === 'ready' || cableDetected,
-          action: !cableDetected ? { label: 'VB-Cable 설치 안내', href: VIRTUAL_AUDIO_DRIVER_URL } : undefined,
-        },
-        {
-          icon: '🔊',
-          title: '이어폰 출력 장치 확인',
-          desc: earphoneSelected ? '이어폰/헤드셋 출력이 선택되었습니다.' : '하단 "이어폰 출력" 드롭다운에서 본인 헤드셋을 선택하세요.',
-          done: earphoneSelected,
-        },
-        {
-          icon: '✨',
-          title: '고유명사 단어장 & AI 회의록 활용',
-          desc: '상단 [📖 단어장]에 부품명·회사명을 등록하고, 통역 종료 후 [✨ AI 회의록 요약]으로 단가·납기를 정리하세요.',
-          done: false,
-        },
-      ]
-    : [
-        {
-          icon: '🌐',
-          title: '웹 스튜디오 — 브라우저/탭 실시간 통역',
-          desc: 'Chrome · Edge 환경에서 하단 [브라우저/탭 오디오 공유]를 눌러 Teams 웹, Google Meet, YouTube 음성을 즉시 통역하세요.',
-          done: false,
-        },
-        {
-          icon: '🎙',
-          title: '내 말 통역 송출 / 대면 미팅 미리듣기',
-          desc: '[🎙 내 말 통역 송출]을 켜면 Gemini 4가 내 목소리 톤 그대로 번역 음성을 출력합니다.',
-          done: false,
-        },
-        {
-          icon: '✨',
-          title: '단어장 · AI 회의록 요약 지원',
-          desc: '상단 [📖 단어장]에서 전문 용어를 고정하고 회의 종료 후 [✨ AI 회의록 요약]과 .md 저장을 바로 이용할 수 있습니다.',
-          done: false,
-        },
-      ];
-
   return (
-    <div className="flex flex-col items-center justify-center h-full gap-6 py-8">
-      <div className="w-16 h-16 bg-white border border-zinc-100 rounded-3xl flex items-center justify-center shadow-sm">
-        <span className="text-3xl">🎙</span>
+    <div className="flex flex-col items-center justify-center h-full text-center px-6 py-10 gap-5">
+      <div className="w-14 h-14 bg-white border border-zinc-200/80 rounded-2xl flex items-center justify-center shadow-xs">
+        <span className="text-2xl">🎙</span>
+      </div>
+
+      <div className="space-y-1.5 max-w-md">
+        <h2 className="text-base font-bold text-zinc-900">
+          {isElectron
+            ? '아래에서 회의 앱을 선택하고 [통역 시작]을 누르세요'
+            : '아래에서 [탭 공유] 후 [통역 시작]을 누르세요'}
+        </h2>
+        <p className="text-xs text-zinc-400 leading-relaxed">
+          {isElectron
+            ? 'WeChat · Teams · Zoom 상대방 음성을 드라이버 없이 바로 번역하고, 필요 시 내 말 통역도 함께 켤 수 있습니다.'
+            : 'Teams 웹 · Google Meet · YouTube 탭 음성을 실시간 번역하고, 통역 종료 후 AI 회의록으로 정리합니다.'}
+        </p>
       </div>
 
       {!apiKeyReady && (
         isManagedMode && onOpenBilling ? (
           <button
+            type="button"
             onClick={onOpenBilling}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-200 text-indigo-700 text-sm rounded-xl hover:bg-indigo-100 transition"
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-semibold rounded-xl hover:bg-indigo-100 transition"
           >
             ⏱ 통역 시간 충전 필요 ({Math.floor(balanceSeconds / 60)}분 보유)
           </button>
         ) : (
           <button
+            type="button"
             onClick={onOpenApiKey}
-            className="flex items-center gap-2 px-4 py-2 bg-amber-50 border border-amber-200 text-amber-700 text-sm rounded-xl hover:bg-amber-100 transition"
+            className="flex items-center gap-2 px-4 py-2 bg-amber-50 border border-amber-200 text-amber-700 text-xs font-semibold rounded-xl hover:bg-amber-100 transition"
           >
             ⚠ Gemini API 키 설정 필요
           </button>
         )
       )}
 
-      <div className="w-full max-w-xl space-y-2">
-        {steps.map(({ icon, title, desc, done, action }) => (
-          <div key={title} className={`flex items-start gap-3 p-4 rounded-2xl border transition-all ${
-            done ? 'bg-green-50 border-green-100' : 'bg-white border-zinc-100'
-          }`}>
-            <span className="text-xl mt-0.5">{done ? '✅' : icon}</span>
-            <div className="flex-1 min-w-0">
-              <p className={`text-sm font-semibold ${done ? 'text-green-700' : 'text-zinc-800'}`}>{title}</p>
-              <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">{desc}</p>
-              {action && (
-                <a href={action.href} target="_blank" rel="noopener noreferrer"
-                  className="inline-block mt-2 text-xs font-medium text-blue-600 hover:underline">
-                  {action.label} →
-                </a>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
+      {(onOpenGlossary || onOpenGuide) && (
+        <div className="flex items-center justify-center gap-2 flex-wrap">
+          {onOpenGlossary && (
+            <button
+              type="button"
+              onClick={onOpenGlossary}
+              className="text-xs px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200 transition"
+            >
+              📖 단어장 설정
+            </button>
+          )}
+          {onOpenGuide && (
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="text-xs px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-200 transition"
+            >
+              ⚙ 오디오 · WeChat/Teams 세팅 가이드
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

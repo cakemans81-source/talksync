@@ -1,0 +1,361 @@
+'use client';
+
+import { useEffect, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { DOMAIN_PRESETS, type DomainPresetId } from '@/lib/domainPresets';
+import { formatRemainingTime } from '@/lib/billing';
+import { openExternal } from './openExternal';
+
+export type StudioSettingsTab = 'general' | 'audio' | 'guide';
+
+const ESTON_URL = 'https://eston.co.kr';
+
+export function StudioSettingsModal({
+  initialTab = 'general',
+  anySessionActive,
+  domainPreset,
+  glossaryCount,
+  authMode,
+  isManagedReady,
+  balanceSeconds,
+  apiKey,
+  isAdmin,
+  audioSetupContent,
+  advancedContent,
+  onDomainPresetChange,
+  onOpenGlossary,
+  onOpenBilling,
+  onToggleAuthMode,
+  onOpenApiKey,
+  onLogout,
+  onClose,
+}: {
+  initialTab?: StudioSettingsTab;
+  anySessionActive: boolean;
+  domainPreset: DomainPresetId;
+  glossaryCount: number;
+  authMode: 'managed' | 'byok';
+  isManagedReady: boolean;
+  balanceSeconds: number;
+  apiKey: string;
+  isAdmin: boolean;
+  audioSetupContent: ReactNode;
+  advancedContent?: ReactNode;
+  onDomainPresetChange: (preset: DomainPresetId) => void;
+  onOpenGlossary: () => void;
+  onOpenBilling: () => void;
+  onToggleAuthMode: () => void;
+  onOpenApiKey: () => void;
+  onLogout: () => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<StudioSettingsTab>(initialTab);
+  const [guideTab, setGuideTab] = useState<'wechat' | 'teams'>('wechat');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  const tabClass = (active: boolean) =>
+    `flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition ${
+      active ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500 hover:text-zinc-800'
+    }`;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl bg-white rounded-3xl border border-zinc-200 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-zinc-900">스튜디오 설정</h2>
+            <p className="text-xs text-zinc-400 mt-0.5">전문 용어, 오디오 장치, 세팅 가이드를 관리합니다.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-500 flex items-center justify-center text-sm transition"
+            aria-label="설정 닫기"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="px-6 pt-3 pb-2 bg-zinc-50/70 border-b border-zinc-100">
+          <div className="flex gap-1 p-1 bg-zinc-200/70 rounded-xl">
+            <button type="button" onClick={() => setTab('general')} className={tabClass(tab === 'general')}>
+              일반 · 통역
+            </button>
+            <button type="button" onClick={() => setTab('audio')} className={tabClass(tab === 'audio')}>
+              오디오 · 고급
+            </button>
+            <button type="button" onClick={() => setTab('guide')} className={tabClass(tab === 'guide')}>
+              WeChat / Teams 가이드
+            </button>
+          </div>
+        </div>
+
+        <div className="p-6 overflow-y-auto space-y-5">
+          {tab === 'general' && (
+            <>
+              <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+                <div>
+                  <h3 className="text-xs font-bold text-zinc-900">전문 용어 통역 프리셋</h3>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    도메인에 맞는 용어와 어조로 통역 정확도를 높입니다.
+                  </p>
+                </div>
+                <select
+                  value={domainPreset}
+                  onChange={(e) => onDomainPresetChange(e.target.value as DomainPresetId)}
+                  disabled={anySessionActive}
+                  className="w-full text-sm bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2.5 text-zinc-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+                >
+                  {DOMAIN_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-2xl border border-zinc-200 p-4 flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xs font-bold text-zinc-900">고유명사 · 부품 단어장</h3>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    회사명, 제품명, 도면 용어를 번역하지 않거나 지정 번역어로 고정합니다.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={anySessionActive}
+                  onClick={() => {
+                    onClose();
+                    onOpenGlossary();
+                  }}
+                  className="shrink-0 px-3.5 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 text-xs font-semibold transition disabled:opacity-50"
+                >
+                  📖 단어장 관리 ({glossaryCount})
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <h3 className="text-xs font-bold text-zinc-900">이용권 및 API 키 모드</h3>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      {authMode === 'managed' && isManagedReady
+                        ? `시간 이용권 모드 사용 중 · 잔여 ${formatRemainingTime(balanceSeconds)}`
+                        : apiKey
+                          ? `개인 Gemini API 키(BYOK) 연결됨 (AIza···${apiKey.slice(-4)})`
+                          : '개인 Gemini API 키(BYOK) 미설정'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {isManagedReady && (
+                      <button
+                        type="button"
+                        onClick={onOpenBilling}
+                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition"
+                      >
+                        ⚡ 시간 충전
+                      </button>
+                    )}
+                    {authMode === 'byok' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenApiKey();
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-xs font-semibold transition"
+                      >
+                        🔑 API 키 변경
+                      </button>
+                    )}
+                    {isManagedReady && (
+                      <button
+                        type="button"
+                        disabled={anySessionActive}
+                        onClick={onToggleAuthMode}
+                        className="px-3 py-1.5 rounded-xl bg-zinc-50 hover:bg-zinc-100 text-zinc-600 border border-zinc-200 text-xs font-medium transition disabled:opacity-50"
+                      >
+                        {authMode === 'managed' ? 'BYOK 모드로 전환' : '시간권 모드로 전환'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-3">
+                <div>
+                  {isAdmin && (
+                    <Link
+                      href="/admin"
+                      onClick={onClose}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition"
+                    >
+                      🛡 관리자 콘솔 열기
+                    </Link>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onLogout();
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-zinc-200 text-zinc-600 hover:bg-zinc-100 text-xs font-medium transition"
+                >
+                  로그아웃
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'audio' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+                <div>
+                  <h3 className="text-xs font-bold text-zinc-900">마이크 · 가상 오디오 · 이어폰 장치</h3>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    자동 감지가 되지 않을 때 수동으로 장치를 선택하거나 재스캔합니다.
+                  </p>
+                </div>
+                {audioSetupContent}
+              </div>
+
+              {advancedContent && (
+                <div className="rounded-2xl border border-zinc-200 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-xs font-bold text-zinc-900">고급 · 진단 모드</h3>
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                        브라우저 탭 캡처 및 드라이버 격리 체크리스트를 엽니다.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvanced((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-medium transition"
+                    >
+                      {showAdvanced ? '숨기기' : '펼치기'}
+                    </button>
+                  </div>
+                  {showAdvanced && <div className="pt-2 space-y-3">{advancedContent}</div>}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'guide' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-zinc-900">앱별 30초 실전 세팅</h3>
+                  <div className="flex rounded-lg bg-zinc-200/70 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setGuideTab('wechat')}
+                      className={`px-2.5 py-1 rounded-md font-medium transition ${
+                        guideTab === 'wechat' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
+                      }`}
+                    >
+                      WeChat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGuideTab('teams')}
+                      className={`px-2.5 py-1 rounded-md font-medium transition ${
+                        guideTab === 'teams' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
+                      }`}
+                    >
+                      Teams
+                    </button>
+                  </div>
+                </div>
+
+                {guideTab === 'wechat' ? (
+                  <ol className="space-y-2 text-xs text-zinc-600 leading-relaxed">
+                    <li>
+                      <strong className="text-zinc-800">1. 상대방 중국어 듣기(Rx):</strong>{' '}
+                      하단 왼쪽 <strong className="text-emerald-700">상대방 듣기</strong>에서{' '}
+                      <code className="px-1 py-0.5 rounded bg-white border border-zinc-200">WeChat</code>을 고르고{' '}
+                      <strong>통역 시작</strong>을 누르세요. (드라이버 없이 즉시 작동)
+                    </li>
+                    <li>
+                      <strong className="text-zinc-800">2. 내 말 송출(Tx):</strong>{' '}
+                      위챗 PC <strong className="text-zinc-800">설정 → 오디오 → 마이크</strong>를 가상 마이크 장치로 선택하고, 오른쪽 <strong className="text-violet-700">내 말 통역 시작</strong>을 누르세요.
+                    </li>
+                    <li>
+                      <strong className="text-zinc-800">3. 소싱 팁:</strong> 일반·통역 탭에서 프리셋을{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDomainPresetChange('sourcing');
+                          setTab('general');
+                        }}
+                        className="underline text-indigo-600 hover:text-indigo-800"
+                      >
+                        📦 위챗 해외소싱
+                      </button>
+                      으로 고르면 MOQ·FOB·단가 인식이 정확해집니다.
+                    </li>
+                  </ol>
+                ) : (
+                  <ol className="space-y-2 text-xs text-zinc-600 leading-relaxed">
+                    <li>
+                      <strong className="text-zinc-800">1. 상대방 음성 듣기(Rx):</strong>{' '}
+                      하단 왼쪽 <strong className="text-emerald-700">상대방 듣기</strong>에서{' '}
+                      <code className="px-1 py-0.5 rounded bg-white border border-zinc-200">Microsoft Teams</code>를 선택하고 <strong>통역 시작</strong>을 누르세요.
+                    </li>
+                    <li>
+                      <strong className="text-zinc-800">2. 내 말 송출(Tx):</strong>{' '}
+                      Teams <strong className="text-zinc-800">설정 → 장치 → 마이크</strong>를 가상 마이크 장치로 지정하고, 오른쪽 <strong className="text-violet-700">내 말 통역 시작</strong>을 켜세요.
+                    </li>
+                    <li>
+                      <strong className="text-zinc-800">3. Teams 필수 팁:</strong> Teams 오디오 설정에서{' '}
+                      <strong>노이즈 억제 → 낮음(또는 끄기)</strong>으로 두면 AI 번역 음성이 끊기지 않습니다.
+                    </li>
+                  </ol>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50/80 to-white p-4 flex items-center justify-between gap-4 flex-wrap">
+                <div>
+                  <span className="text-[11px] font-bold text-indigo-700 bg-indigo-100/80 px-2.5 py-0.5 rounded-full">
+                    TalkSync × 견적온
+                  </span>
+                  <h3 className="text-sm font-bold text-zinc-900 mt-2">제조·도면·가공 B2B 통역 연동</h3>
+                  <p className="text-xs text-zinc-600 mt-0.5">
+                    3D 도면 자동 가견적 플랫폼 견적온과 함께 CNC·금형·MOQ 미팅 효율을 높이세요.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openExternal(ESTON_URL)}
+                  className="shrink-0 py-2 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition"
+                >
+                  견적온 열기 ↗
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

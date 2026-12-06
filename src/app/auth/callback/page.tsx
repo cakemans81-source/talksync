@@ -27,10 +27,20 @@ export default function AuthCallbackPage() {
         const supabase = getSupabaseClient();
         const url = new URL(window.location.href);
         const code = url.searchParams.get('code');
+        const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+        const accessToken = hash.get('access_token');
+        const refreshToken = hash.get('refresh_token');
         targetPath = sanitizeNextPath(url.searchParams.get('next'));
 
         if (code) {
           await supabase.auth.exchangeCodeForSession(code);
+        } else if (accessToken && refreshToken) {
+          await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+        } else {
+          await supabase.auth.getSession();
         }
       } catch {
         // 코드 교환 실패 시에도 대상 페이지로 이동 (인증 가드가 처리)

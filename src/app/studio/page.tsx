@@ -39,17 +39,19 @@ import {
   type LiveSubtitle,
   type VADSpeed,
 } from '@/components/studio/constants';
-import { DriverNotice } from '@/components/studio/DriverNotice';
 import { extractTranslation } from '@/components/studio/extractTranslation';
 import { GeminiLivePanel, type LivePhase } from '@/components/studio/GeminiLivePanel';
 import { GlossaryModal } from '@/components/studio/GlossaryModal';
 import { IsolationChecklist } from '@/components/studio/IsolationChecklist';
-import { MicLevelMeter } from '@/components/studio/LevelBar';
 import { buildLiveTranslateInstruction } from '@/components/studio/liveInstructions';
 import { ManualDeviceSelectors } from '@/components/studio/ManualDeviceSelectors';
 import { MeetingSummaryModal } from '@/components/studio/MeetingSummaryModal';
-import { PartnerSidebar } from '@/components/studio/PartnerSidebar';
+import { openExternal } from '@/components/studio/openExternal';
 import { StudioHeader } from '@/components/studio/StudioHeader';
+import {
+  StudioSettingsModal,
+  type StudioSettingsTab,
+} from '@/components/studio/StudioSettingsModal';
 import { SubtitleFeed, UsageGuide } from '@/components/studio/SubtitleFeed';
 import { useBrowserTabRx } from '@/components/studio/useBrowserTabRx';
 import { useLiveCustomTTS } from '@/components/studio/useLiveCustomTTS';
@@ -88,6 +90,8 @@ export default function StudioPage() {
   const [customGlossary, setCustomGlossary] = useState<GlossaryEntry[]>([]);
   const [showGlossaryModal, setShowGlossaryModal] = useState(false);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<StudioSettingsTab>('general');
   const [summaryMarkdown, setSummaryMarkdown] = useState('');
   const [summaryModel, setSummaryModel] = useState<string | null>(null);
   const [summaryVia, setSummaryVia] = useState<'managed' | 'byok' | null>(null);
@@ -96,7 +100,6 @@ export default function StudioPage() {
   const [micDeviceId, setMicDeviceId] = useState('default');
   const [virtualMicDeviceId, setVirtualMicDeviceId] = useState('default');
   const [earphoneDeviceId, setEarphoneDeviceId] = useState('default');
-  const [cableDetected, setCableDetected] = useState(false);
   const [vadSpeed, setVadSpeed] = useState<VADSpeed>('balanced');
   const [appUpdateInfo, setAppUpdateInfo] = useState<{
     currentVersion: string;
@@ -351,7 +354,6 @@ export default function StudioPage() {
   }, [autoAudio.state, autoAudio.micId, autoAudio.virtualMicId, autoAudio.earphoneId, setVirtualMicDevice, setEarphoneDevice, setVirtualCableReady]);
 
   useEffect(() => {
-    setCableDetected(autoAudio.hasVirtualRoute);
     if (autoAudio.hasVirtualRoute) setVirtualCableReady(true);
   }, [autoAudio.hasVirtualRoute, setVirtualCableReady]);
 
@@ -749,8 +751,6 @@ export default function StudioPage() {
 
   // Isolation hard-gate is source of truth; virtualCableReady remains for banner timing only
   const fullVoiceReplacementReady = isolationGate.ok && virtualCableReady !== false;
-  const driverCheckInProgress = virtualCableReady === null || autoAudio.state === 'scanning';
-  const driverNoticeVisible = !fullVoiceReplacementReady;
   const isolationDisabledReason =
     isolationGateDisabledReason(isolationGate) || '양방향 치환 모드는 드라이버 필요';
   const livePhase: LivePhase =
@@ -968,8 +968,92 @@ export default function StudioPage() {
         />
       )}
 
+      {/* 스튜디오 설정 모달 (프리셋 · 단어장 · 오디오 장치 · 고급 모드 · 세팅 가이드) */}
+      {showSettingsModal && (
+        <StudioSettingsModal
+          initialTab={settingsTab}
+          anySessionActive={anySessionActive}
+          domainPreset={domainPreset}
+          glossaryCount={customGlossary.length}
+          authMode={managed.authMode}
+          isManagedReady={managed.isManagedReady}
+          balanceSeconds={managed.displayBalanceSeconds}
+          apiKey={apiKey}
+          isAdmin={Boolean(managed.wallet?.isAdmin)}
+          audioSetupContent={
+            <AudioSetupPanel
+              autoAudio={autoAudio}
+              manualSelectors={
+                <ManualDeviceSelectors
+                  inputs={pipeline.devices.inputs}
+                  outputs={pipeline.devices.outputs}
+                  micDeviceId={micDeviceId}
+                  virtualMicDeviceId={virtualMicDeviceId}
+                  earphoneDeviceId={earphoneDeviceId}
+                  onMicChange={(id) => { setMicDeviceId(id); setMicDevice(id); }}
+                  onVirtualMicChange={(id) => { setVirtualMicDeviceId(id); setVirtualMicDevice(id); }}
+                  onEarphoneChange={(id) => { setEarphoneDeviceId(id); setEarphoneDevice(id); }}
+                />
+              }
+            />
+          }
+          advancedContent={
+            isElectron === true ? (
+              <>
+                <BrowserTabTranslatePanel
+                  state={browserTabAudio.state}
+                  sourceLabel={browserTabAudio.sourceLabel}
+                  error={browserTabAudio.error}
+                  level={browserTabAudio.level}
+                  hasAudioTrack={browserTabAudio.hasAudioTrack}
+                  targetLanguageLabel={listenLanguageLabel}
+                  txLanguageLabel={meetingVoiceLanguageLabel}
+                  liveState={browserTabRx.panelLiveState}
+                  liveError={browserTabRx.error}
+                  apiKeyReady={authReady}
+                  authMissingLabel={authMissingLabel}
+                  dubbingEnabled={browserTabRx.dubbingEnabled}
+                  onToggleDubbing={browserTabRx.setDubbingEnabled}
+                  onStartCapture={browserTabRx.startCapture}
+                  onStopCapture={browserTabRx.stopCapture}
+                  onStartTranslate={handleStartBrowserTab}
+                  onStopTranslate={browserTabRx.stop}
+                />
+                <GeminiLivePanel
+                  wsState={geminiLive.state}
+                  liveActive={liveActive}
+                  livePhase={livePhase}
+                  liveVoice={liveVoice}
+                  liveError={null}
+                  txWarning={geminiLive.txError}
+                  liveCustomTTS={liveCustomTTS}
+                  disabled={!fullVoiceReplacementReady}
+                  disabledReason={isolationDisabledReason}
+                  onStart={handleLiveStart}
+                  onStop={handleLiveStop}
+                  onVoiceChange={setLiveVoice}
+                  onCustomTTSChange={handleCustomTTSToggle}
+                  vadSpeed={vadSpeed}
+                  onVadSpeedChange={setVadSpeed}
+                />
+                <IsolationChecklist gate={isolationGate} />
+              </>
+            ) : undefined
+          }
+          onDomainPresetChange={handleDomainPresetChange}
+          onOpenGlossary={() => setShowGlossaryModal(true)}
+          onOpenBilling={managed.openBillingPage}
+          onToggleAuthMode={() =>
+            managed.setAuthMode((prev) => (prev === 'managed' ? 'byok' : 'managed'))
+          }
+          onOpenApiKey={openApiKeyModal}
+          onLogout={handleLogout}
+          onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
       <div className="flex flex-col h-screen bg-zinc-50">
-        {/* ── 헤더 ── */}
+        {/* ── 심플 헤더 ── */}
         <StudioHeader
           liveActive={liveActive}
           anySessionActive={anySessionActive}
@@ -982,22 +1066,19 @@ export default function StudioPage() {
           isManagedReady={managed.isManagedReady}
           balanceSeconds={managed.displayBalanceSeconds}
           managedSessionActive={managed.sessionActive}
-          isAdmin={Boolean(managed.wallet?.isAdmin)}
           isElectron={Boolean(isElectron)}
           overlayOpen={overlayState.open}
           overlayClickThrough={overlayState.clickThrough}
           onMicLangChange={setMicLang}
           onSysLangChange={setSysLang}
-          onDomainPresetChange={handleDomainPresetChange}
-          onOpenGlossary={() => setShowGlossaryModal(true)}
           onToggleOverlay={() => void window.electronAPI?.toggleOverlay()}
           onUnlockOverlay={() => void window.electronAPI?.setOverlayClickThrough(false)}
           onOpenBilling={managed.openBillingPage}
-          onToggleAuthMode={() =>
-            managed.setAuthMode((prev) => (prev === 'managed' ? 'byok' : 'managed'))
-          }
           onOpenApiKey={openApiKeyModal}
-          onLogout={handleLogout}
+          onOpenSettings={() => {
+            setSettingsTab('general');
+            setShowSettingsModal(true);
+          }}
         />
 
         {/* 데스크톱 앱 새 버전 알림 배너 */}
@@ -1040,171 +1121,114 @@ export default function StudioPage() {
           </div>
         )}
 
-        {/* ── 메인 콘텐츠 ── */}
-        <div className="flex flex-1 overflow-hidden">
-          {/* 자막 영역 */}
-          <div className="flex-1 flex flex-col overflow-hidden p-4">
-            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-              {showSubtitleFeed ? (
-                <SubtitleFeed
-                  subtitles={liveSubtitles}
-                  phase={feedPhase}
-                  endRef={subtitleEndRef}
-                  onClear={clearSubtitles}
-                  onOpenSummary={handleOpenSummary}
-                  onDownloadTranscript={handleDownloadTranscript}
-                  onCopyTranscript={() => void handleCopyTranscript()}
+        {/* ── 메인 자막 영역 ── */}
+        <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
+          <div className="max-w-4xl mx-auto h-full">
+            {showSubtitleFeed ? (
+              <SubtitleFeed
+                subtitles={liveSubtitles}
+                phase={feedPhase}
+                endRef={subtitleEndRef}
+                onClear={clearSubtitles}
+                onOpenSummary={handleOpenSummary}
+                onDownloadTranscript={handleDownloadTranscript}
+                onCopyTranscript={() => void handleCopyTranscript()}
+              />
+            ) : (
+              <UsageGuide
+                apiKeyReady={authReady}
+                isManagedMode={isManagedMode}
+                isElectron={isElectron !== false}
+                balanceSeconds={managed.displayBalanceSeconds}
+                onOpenApiKey={openApiKeyModal}
+                onOpenBilling={managed.openBillingPage}
+                onOpenGlossary={() => setShowGlossaryModal(true)}
+                onOpenGuide={() => {
+                  setSettingsTab('guide');
+                  setShowSettingsModal(true);
+                }}
+              />
+            )}
+          </div>
+        </main>
+
+        {/* ── 하단 고정 2카드 컨트롤 도크 ── */}
+        <div className="bg-white border-t border-zinc-100 px-4 sm:px-6 py-3.5 shadow-[0_-4px_24px_rgba(0,0,0,0.03)]">
+          <div className="max-w-5xl mx-auto space-y-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {isElectron === true ? (
+                <TargetAppTranslatePanel
+                  apps={targetAppCapture.apps}
+                  selectedPid={targetAppCapture.selectedPid}
+                  captureState={targetAppCapture.state}
+                  isScanning={targetAppCapture.isScanning}
+                  level={targetAppCapture.level}
+                  targetLanguageLabel={listenLanguageLabel}
+                  liveState={targetAppRx.panelLiveState}
+                  error={targetAppRx.error}
+                  apiKeyReady={authReady}
+                  authMissingLabel={authMissingLabel}
+                  dubbingEnabled={targetAppRx.dubbingEnabled}
+                  onToggleDubbing={targetAppRx.setDubbingEnabled}
+                  onSelectPid={targetAppCapture.setSelectedPid}
+                  onRefreshApps={() => void targetAppCapture.refreshApps()}
+                  onStartCapture={() => void targetAppCapture.startCapture()}
+                  onStopCapture={() => void targetAppRx.stopAll()}
+                  onStartTranslate={handleStartTargetApp}
+                  onStopTranslate={() => void targetAppRx.stopAll()}
                 />
               ) : (
-                <UsageGuide
+                <BrowserTabTranslatePanel
+                  state={browserTabAudio.state}
+                  sourceLabel={browserTabAudio.sourceLabel}
+                  error={browserTabAudio.error}
+                  level={browserTabAudio.level}
+                  hasAudioTrack={browserTabAudio.hasAudioTrack}
+                  targetLanguageLabel={listenLanguageLabel}
+                  txLanguageLabel={meetingVoiceLanguageLabel}
+                  liveState={browserTabRx.panelLiveState}
+                  liveError={browserTabRx.error}
                   apiKeyReady={authReady}
-                  isManagedMode={isManagedMode}
-                  isElectron={isElectron !== false}
-                  balanceSeconds={managed.displayBalanceSeconds}
-                  autoAudioState={autoAudio.state}
-                  cableDetected={cableDetected}
-                  earphoneSelected={earphoneDeviceId !== 'default'}
-                  onOpenApiKey={openApiKeyModal}
-                  onOpenBilling={managed.openBillingPage}
+                  authMissingLabel={authMissingLabel}
+                  dubbingEnabled={browserTabRx.dubbingEnabled}
+                  onToggleDubbing={browserTabRx.setDubbingEnabled}
+                  onStartCapture={browserTabRx.startCapture}
+                  onStopCapture={browserTabRx.stopCapture}
+                  onStartTranslate={handleStartBrowserTab}
+                  onStopTranslate={browserTabRx.stop}
                 />
               )}
-            </div>
-          </div>
 
-          {/* 우측 위챗/팀즈 실전 가이드 + 견적온 자매 서비스 사이드바 */}
-          <PartnerSidebar
-            domainPreset={domainPreset}
-            onSelectPreset={handleDomainPresetChange}
-          />
-        </div>
-
-        {/* ── 컨트롤 바 ── */}
-        <div className="bg-white border-t border-zinc-100 px-5 py-4 shadow-lg overflow-y-auto max-h-[55vh]">
-
-          {isElectron === true && driverNoticeVisible && (
-            <DriverNotice checking={driverCheckInProgress} onRescan={autoAudio.rescan} />
-          )}
-
-          {isElectron === true && (
-            <TargetAppTranslatePanel
-              apps={targetAppCapture.apps}
-              selectedPid={targetAppCapture.selectedPid}
-              captureState={targetAppCapture.state}
-              isScanning={targetAppCapture.isScanning}
-              level={targetAppCapture.level}
-              targetLanguageLabel={listenLanguageLabel}
-              liveState={targetAppRx.panelLiveState}
-              error={targetAppRx.error}
-              apiKeyReady={authReady}
-              authMissingLabel={authMissingLabel}
-              dubbingEnabled={targetAppRx.dubbingEnabled}
-              onToggleDubbing={targetAppRx.setDubbingEnabled}
-              onSelectPid={targetAppCapture.setSelectedPid}
-              onRefreshApps={() => void targetAppCapture.refreshApps()}
-              onStartCapture={() => void targetAppCapture.startCapture()}
-              onStopCapture={() => void targetAppRx.stopAll()}
-              onStartTranslate={handleStartTargetApp}
-              onStopTranslate={() => void targetAppRx.stopAll()}
-            />
-          )}
-
-          {/* Browser Tab Translate Mode — capture-only MVP */}
-          <BrowserTabTranslatePanel
-            state={browserTabAudio.state}
-            sourceLabel={browserTabAudio.sourceLabel}
-            error={browserTabAudio.error}
-            level={browserTabAudio.level}
-            hasAudioTrack={browserTabAudio.hasAudioTrack}
-            targetLanguageLabel={listenLanguageLabel}
-            txLanguageLabel={meetingVoiceLanguageLabel}
-            liveState={browserTabRx.panelLiveState}
-            liveError={browserTabRx.error}
-            apiKeyReady={authReady}
-            authMissingLabel={authMissingLabel}
-            dubbingEnabled={browserTabRx.dubbingEnabled}
-            onToggleDubbing={browserTabRx.setDubbingEnabled}
-            onStartCapture={browserTabRx.startCapture}
-            onStopCapture={browserTabRx.stopCapture}
-            onStartTranslate={handleStartBrowserTab}
-            onStopTranslate={browserTabRx.stop}
-          />
-
-          {/* 입(Tx) — 내 말 실시간 통역 송출 (WeChat / Teams / Zoom 마이크로 전달) */}
-          <MicTxTranslatePanel
-            txState={micTx.txState}
-            txError={micTx.txError}
-            txWarning={micTx.txWarning}
-            micLangLabel={listenLanguageLabel}
-            sysLangLabel={meetingVoiceLanguageLabel}
-            hasVirtualMic={virtualMicDeviceId !== 'default'}
-            virtualMicLabel={autoAudio.labels.virtualMic || 'TalkSync Virtual Microphone'}
-            txVoice={txVoice}
-            previewInEarphone={micTx.previewInEarphone}
-            apiKeyReady={authReady}
-            authMissingLabel={authMissingLabel}
-            getMicLevel={getMicLevel}
-            onVoiceChange={setTxVoice}
-            onTogglePreview={micTx.setPreviewInEarphone}
-            onStart={handleStartMicTx}
-            onStop={micTx.stop}
-          />
-
-          {/* Gemini Live Translate V2 원클릭 양방향 치환 패널 (Electron 시스템 루프백 전용) */}
-          {isElectron === true && (
-            <div className="mb-4">
-              <GeminiLivePanel
-                wsState={geminiLive.state}
-                liveActive={liveActive}
-                livePhase={livePhase}
-                liveVoice={liveVoice}
-                liveError={null}
-                txWarning={geminiLive.txError}
-                liveCustomTTS={liveCustomTTS}
-                disabled={!fullVoiceReplacementReady}
-                disabledReason={isolationDisabledReason}
-                onStart={handleLiveStart}
-                onStop={handleLiveStop}
-                onVoiceChange={setLiveVoice}
-                onCustomTTSChange={handleCustomTTSToggle}
-                vadSpeed={vadSpeed}
-                onVadSpeedChange={setVadSpeed}
+              <MicTxTranslatePanel
+                txState={micTx.txState}
+                txError={micTx.txError}
+                txWarning={micTx.txWarning}
+                micLangLabel={listenLanguageLabel}
+                sysLangLabel={meetingVoiceLanguageLabel}
+                hasVirtualMic={virtualMicDeviceId !== 'default'}
+                virtualMicLabel={autoAudio.labels.virtualMic || 'TalkSync Virtual Microphone'}
+                txVoice={txVoice}
+                previewInEarphone={micTx.previewInEarphone}
+                apiKeyReady={authReady}
+                authMissingLabel={authMissingLabel}
+                getMicLevel={getMicLevel}
+                onVoiceChange={setTxVoice}
+                onTogglePreview={micTx.setPreviewInEarphone}
+                onStart={handleStartMicTx}
+                onStop={micTx.stop}
               />
             </div>
-          )}
 
-          {/* P0 isolation preflight checklist (Electron 전용) */}
-          {isElectron === true && !liveActive && <IsolationChecklist gate={isolationGate} />}
-
-          {/* ── 오디오 자동 설정 패널 ── */}
-          <div className="flex items-center justify-between gap-4 flex-wrap">
-            <AudioSetupPanel
-              autoAudio={autoAudio}
-              manualSelectors={
-                <ManualDeviceSelectors
-                  inputs={pipeline.devices.inputs}
-                  outputs={pipeline.devices.outputs}
-                  micDeviceId={micDeviceId}
-                  virtualMicDeviceId={virtualMicDeviceId}
-                  earphoneDeviceId={earphoneDeviceId}
-                  onMicChange={(id) => { setMicDeviceId(id); setMicDevice(id); }}
-                  onVirtualMicChange={(id) => { setVirtualMicDeviceId(id); setVirtualMicDevice(id); }}
-                  onEarphoneChange={(id) => { setEarphoneDeviceId(id); setEarphoneDevice(id); }}
-                />
-              }
-            />
-
-            {/* 오른쪽: 마이크 레벨 (자체 RAF — 페이지 리렌더 없음) */}
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs text-zinc-400">레벨</span>
-              <MicLevelMeter getLevel={getMicLevel} active={anySessionActive} color="bg-zinc-900" />
+            <div className="flex items-center justify-between text-[11px] text-zinc-400 flex-wrap gap-2 px-1">
+              <span>🎧 + 🎙 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.</span>
+              <button
+                type="button"
+                onClick={() => openExternal('https://eston.co.kr')}
+                className="hover:text-zinc-600 transition"
+              >
+                견적온 자매 서비스 ↗
+              </button>
             </div>
-          </div>
-
-          <div className="mt-3 pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-400 flex-wrap gap-2">
-            <span>
-              TalkSync · 귀(상대방 더빙) + 입(내 말 통역 송출) 동시 실행 시에도 시간 이용권은 1배율로만 차감됩니다.
-            </span>
-            <span>견적온(PartStream) 자매 서비스 · Windows 10/11 WASAPI</span>
           </div>
         </div>
       </div>

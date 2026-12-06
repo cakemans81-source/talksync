@@ -1,8 +1,6 @@
 import { VAD_TRANSLATION_PRESETS, type VADPreset } from '@/lib/systemAudioCapture';
 import type { TTSEngine } from '@/lib/tts';
 
-export { VIRTUAL_AUDIO_DRIVER_URL } from '@/lib/release';
-
 // 웹 환경(비 Electron) — dev localhost에서만 Browser Tab capture smoke 허용
 export const ENABLE_BROWSER_TAB_CAPTURE_WEB_DEV = process.env.NODE_ENV === 'development';
 export const DRIVER_CHECK_TIMEOUT_MS = 2500;

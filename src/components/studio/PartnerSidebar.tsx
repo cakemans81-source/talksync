@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { DomainPresetId } from '@/lib/domainPresets';
 import { openExternal } from './openExternal';
 
-const PARTSTREAM_URL = 'https://eston.co.kr';
+const ESTON_URL = 'https://eston.co.kr';
 
 export function PartnerSidebar({
   domainPreset,
@@ -23,7 +23,7 @@ export function PartnerSidebar({
           <span className="text-[11px] font-bold text-indigo-700 bg-indigo-100/80 px-2.5 py-0.5 rounded-full">
             TalkSync × 견적온
           </span>
-          <span className="text-[10px] text-zinc-400">PartStream 자매 서비스</span>
+          <span className="text-[10px] text-zinc-400">주식회사 이루 자매 서비스</span>
         </div>
 
         <div>
@@ -52,7 +52,7 @@ export function PartnerSidebar({
 
           <button
             type="button"
-            onClick={() => openExternal(PARTSTREAM_URL)}
+            onClick={() => openExternal(ESTON_URL)}
             className="w-full py-2 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition flex items-center justify-center gap-1.5"
           >
             <span>3D 도면 자동 가견적 · 견적온 열기</span>

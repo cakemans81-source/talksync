@@ -1,7 +1,7 @@
 export const BUSINESS_INFO = {
   serviceName: 'TalkSync',
   companyName: '주식회사 이루 (IRU Inc.)',
-  sisterServiceName: 'PartStream (견적온)',
+  sisterServiceName: '견적온',
   sisterServiceUrl: 'https://eston.co.kr',
   mailOrderStatus: '통신판매업 신고 진행 중 (발급 즉시 공시 예정)',
   pgProvider: '토스페이먼츠(주)',

@@ -1,6 +1,3 @@
-import { VIRTUAL_AUDIO_DRIVER_URL } from './constants';
-import { openExternal } from './openExternal';
-
 // ── TalkSync 가상 오디오 드라이버 미감지 안내 배너 ──
 export function DriverNotice({
   checking, onRescan,
@@ -18,7 +15,7 @@ export function DriverNotice({
             : 'TalkSync 가상 오디오 드라이버가 감지되지 않았습니다'}
         </p>
         <p className="text-[11px] text-amber-700 mt-0.5 leading-relaxed">
-          Browser Tab Translate Mode는 드라이버 없이 사용할 수 있습니다. 양방향 치환 모드와 회의방 송출은 TalkSync Virtual Speaker(Rx) / Microphone(Tx) 감지 후 활성화됩니다.
+          Browser Tab Translate Mode는 드라이버 없이 사용할 수 있습니다. 양방향 치환 모드와 회의방 송출은 TalkSync Virtual Speaker(Rx) / Microphone(Tx) 감지 후 활성화되며, TalkSync 전용 드라이버는 정식 서명 후 앱 업데이트로 제공될 예정입니다.
         </p>
       </div>
       <div className="flex gap-2 shrink-0">
@@ -27,12 +24,6 @@ export function DriverNotice({
           className="text-xs px-3 py-1.5 bg-white border border-amber-300 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
         >
           재검사
-        </button>
-        <button
-          onClick={() => openExternal(VIRTUAL_AUDIO_DRIVER_URL)}
-          className="text-xs px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-colors font-medium"
-        >
-          설치하기
         </button>
       </div>
     </div>

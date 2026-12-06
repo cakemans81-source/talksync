@@ -203,7 +203,7 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
               target="_blank"
               rel="noopener noreferrer"
             >
-              PartStream 견적온 ↗
+              견적온 ↗
             </a>
           </div>
         </div>

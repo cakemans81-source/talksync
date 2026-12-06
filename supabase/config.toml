@@ -1,0 +1,9 @@
+project_id = "talksync"
+
+[auth]
+site_url = "https://talksync-nu.vercel.app"
+additional_redirect_urls = [
+  "https://talksync-nu.vercel.app/**",
+  "talksync://auth/callback",
+  "http://localhost:3000/**",
+]

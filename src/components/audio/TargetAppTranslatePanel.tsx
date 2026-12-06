@@ -19,28 +19,10 @@ type TargetAppTranslatePanelProps = {
   onToggleDubbing?: (enabled: boolean) => void;
   onSelectPid: (pid: number | null) => void;
   onRefreshApps: () => void;
-  onStartCapture: () => void;
-  onStopCapture: () => void;
+  onStartCapture?: () => void;
+  onStopCapture?: () => void;
   onStartTranslate: () => void;
   onStopTranslate: () => void;
-};
-
-const CAPTURE_STATE_LABEL: Record<AppAudioCaptureState, string> = {
-  idle: '앱 선택 대기',
-  starting: '캡처 연결 중',
-  capturing: '앱 오디오 분리 캡처 중',
-  ended: '캡처 중지됨',
-  error: '캡처 오류',
-};
-
-const LIVE_STATE_LABEL: Record<TargetAppLiveState, string> = {
-  idle: '통역 대기',
-  capturing: '통역 시작 가능',
-  connecting: 'Gemini 연결 중',
-  translating: '실시간 앱 통역 중',
-  stopping: '정리 중',
-  stopped: '통역 중지됨',
-  error: '통역 오류',
 };
 
 export function TargetAppTranslatePanel({
@@ -58,8 +40,6 @@ export function TargetAppTranslatePanel({
   onToggleDubbing,
   onSelectPid,
   onRefreshApps,
-  onStartCapture,
-  onStopCapture,
   onStartTranslate,
   onStopTranslate,
 }: TargetAppTranslatePanelProps) {
@@ -73,133 +53,47 @@ export function TargetAppTranslatePanel({
   const levelWidth = `${Math.round(level * 100)}%`;
 
   return (
-    <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 px-4 py-3">
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isTranslating
-                  ? 'bg-emerald-500 animate-pulse'
-                  : isCapturing
-                    ? 'bg-teal-500 animate-pulse'
-                    : 'bg-zinc-300'
-              }`}
-            />
-            <span className="text-xs font-semibold text-zinc-900">
-              🎧 귀 — 데스크톱 앱 실시간 음성 더빙 &amp; 자막 (WeChat · Teams · Zoom · Discord)
-            </span>
-            <span className="text-[10px] font-medium text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded-full">
-              무드라이버 WASAPI
-            </span>
-          </div>
-
-          <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed">
-            가상 드라이버 없이 선택한 앱의 소리만 OS 레벨에서 분리 캡처해{' '}
-            <strong className="text-zinc-700">{targetLanguageLabel}</strong>로 통역합니다 (TalkSync 출력 음성은 자동 제외).
-          </p>
-
-          <div className="mt-3 flex items-center gap-2 flex-wrap">
-            <select
-              value={selectedPid ?? ''}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                onSelectPid(Number.isInteger(v) && v > 0 ? v : null);
-              }}
-              disabled={isCapturing || isConnecting || isTranslating}
-              className="flex-1 min-w-[240px] h-9 px-3 text-xs bg-white border border-emerald-200 rounded-xl text-zinc-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:opacity-60"
-            >
-              {apps.length === 0 ? (
-                <option value="">실행 중인 오디오 앱을 찾지 못했습니다</option>
-              ) : (
-                apps.map((app) => (
-                  <option key={app.pid} value={app.pid}>
-                    {app.hasActiveAudio ? '🔊 [재생 중] ' : ''}
-                    {app.title} ({app.name})
-                  </option>
-                ))
-              )}
-            </select>
-
-            <button
-              type="button"
-              onClick={onRefreshApps}
-              disabled={isScanning || isCapturing || isTranslating}
-              className="h-9 px-3 bg-white hover:bg-zinc-50 border border-emerald-200 text-zinc-700 text-xs font-medium rounded-xl disabled:opacity-50 transition-colors"
-            >
-              {isScanning ? '스캔 중...' : '새로고침'}
-            </button>
-          </div>
+    <div
+      className={`rounded-2xl border p-3.5 transition-colors flex flex-col justify-between gap-2.5 ${
+        isTranslating || isConnecting
+          ? 'border-emerald-300 bg-emerald-50/70'
+          : 'border-zinc-200 bg-white'
+      }`}
+    >
+      {/* Row 1: 제목 + 더빙 토글 + 레벨 */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              isTranslating
+                ? 'bg-emerald-500 animate-pulse'
+                : isConnecting || isCapturing
+                  ? 'bg-teal-500 animate-pulse'
+                  : 'bg-zinc-300'
+            }`}
+          />
+          <span className="text-xs font-bold text-zinc-900 truncate">🎧 상대방 듣기</span>
+          <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full shrink-0">
+            자동감지 → {targetLanguageLabel}
+          </span>
         </div>
 
-        <div className="flex gap-2 shrink-0 flex-wrap justify-end pt-1">
-          {!isCapturing ? (
-            <button
-              type="button"
-              onClick={onStartCapture}
-              disabled={!hasSelection || isStartingCapture || isTranslating}
-              className="px-3.5 py-2 bg-white hover:bg-zinc-50 border border-emerald-200 text-emerald-800 disabled:opacity-50 text-xs font-semibold rounded-xl transition-colors"
-            >
-              {isStartingCapture ? '연결 중...' : '오디오 테스트'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onStopCapture}
-              disabled={isTranslating || isConnecting}
-              className="px-3.5 py-2 bg-white hover:bg-zinc-50 border border-emerald-200 text-emerald-800 disabled:opacity-50 text-xs font-semibold rounded-xl transition-colors"
-            >
-              캡처 중지
-            </button>
-          )}
-
+        <div className="flex items-center gap-2 shrink-0">
           {onToggleDubbing && (
             <button
               type="button"
               onClick={() => onToggleDubbing(!dubbingEnabled)}
-              title="상대방 말을 실시간 AI 한국어 음성으로 내 이어폰에 더빙 출력"
-              className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+              title="상대방 말을 실시간 AI 음성으로 이어폰 출력"
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
                 dubbingEnabled
-                  ? 'bg-emerald-100/80 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
-                  : 'bg-white border-zinc-200 text-zinc-500 hover:bg-zinc-50'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-zinc-50 border-zinc-200 text-zinc-500 hover:bg-zinc-100'
               }`}
             >
-              {dubbingEnabled ? '🔊 음성 더빙 켜짐' : '🔇 자막만 보기'}
+              {dubbingEnabled ? '🔊 더빙' : '🔇 자막만'}
             </button>
           )}
-
-          {!isTranslating && !isConnecting ? (
-            <button
-              type="button"
-              onClick={onStartTranslate}
-              disabled={!canStartTranslate}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-zinc-300 text-white text-xs font-semibold rounded-xl transition-colors shadow shadow-emerald-600/20"
-            >
-              {!apiKeyReady ? authMissingLabel : hasSelection ? '선택 앱 통역 시작' : '앱 선택 필요'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onStopTranslate}
-              disabled={isStopping}
-              className="px-4 py-2 bg-red-500 hover:bg-red-600 disabled:bg-zinc-300 text-white text-xs font-semibold rounded-xl transition-colors"
-            >
-              {isConnecting ? '연결 취소' : isStopping ? '정리 중...' : '앱 통역 중지'}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="mt-3 flex items-center gap-4 flex-wrap">
-        <span className="text-[11px] text-zinc-600">
-          캡처: <strong className="text-zinc-800">{CAPTURE_STATE_LABEL[captureState]}</strong>
-        </span>
-        <span className="text-[11px] text-zinc-600">
-          상태: <strong className="text-zinc-800">{LIVE_STATE_LABEL[liveState]}</strong>
-        </span>
-        <div className="flex items-center gap-2 ml-auto shrink-0">
-          <span className="text-[10px] text-zinc-500">입력 레벨</span>
-          <div className="h-1.5 w-28 rounded-full bg-white border border-emerald-200 overflow-hidden">
+          <div className="h-1.5 w-14 rounded-full bg-zinc-100 overflow-hidden" title="앱 입력 레벨">
             <div
               className="h-full bg-emerald-500 rounded-full transition-[width] duration-75"
               style={{ width: levelWidth }}
@@ -208,8 +102,62 @@ export function TargetAppTranslatePanel({
         </div>
       </div>
 
+      {/* Row 2: 앱 선택 + 새로고침 + 통역 시작 */}
+      <div className="flex items-center gap-2">
+        <select
+          value={selectedPid ?? ''}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            onSelectPid(Number.isInteger(v) && v > 0 ? v : null);
+          }}
+          disabled={isCapturing || isConnecting || isTranslating}
+          className="flex-1 min-w-0 h-9 px-3 text-xs bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:opacity-60"
+        >
+          {apps.length === 0 ? (
+            <option value="">실행 중인 앱 없음 (Zoom / Teams / WeChat)</option>
+          ) : (
+            apps.map((app) => (
+              <option key={app.pid} value={app.pid}>
+                {app.hasActiveAudio ? '🔊 ' : ''}
+                {app.title} ({app.name})
+              </option>
+            ))
+          )}
+        </select>
+
+        <button
+          type="button"
+          onClick={onRefreshApps}
+          disabled={isScanning || isCapturing || isTranslating}
+          title="실행 중인 앱 목록 새로고침"
+          className="h-9 w-9 shrink-0 bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl disabled:opacity-50 transition-colors flex items-center justify-center"
+        >
+          {isScanning ? '…' : '↻'}
+        </button>
+
+        {!isTranslating && !isConnecting ? (
+          <button
+            type="button"
+            onClick={onStartTranslate}
+            disabled={!canStartTranslate}
+            className="h-9 px-4 shrink-0 bg-emerald-600 hover:bg-emerald-700 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs font-semibold rounded-xl transition-colors"
+          >
+            {!apiKeyReady ? authMissingLabel : hasSelection ? '통역 시작' : '앱 선택'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onStopTranslate}
+            disabled={isStopping}
+            className="h-9 px-4 shrink-0 bg-red-500 hover:bg-red-600 disabled:bg-zinc-300 text-white text-xs font-semibold rounded-xl transition-colors"
+          >
+            {isConnecting ? '연결 중...' : isStopping ? '정리 중...' : '중지'}
+          </button>
+        )}
+      </div>
+
       {error && (
-        <div className="mt-3 px-3 py-2 bg-white border border-red-200 rounded-xl text-[11px] text-red-700">
+        <div className="px-3 py-1.5 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-700">
           {error}
         </div>
       )}

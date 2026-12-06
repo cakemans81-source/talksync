@@ -2,7 +2,6 @@
 
 import { type AudioDevice } from '@/hooks/useAudioRouter';
 import { isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
-import { VIRTUAL_AUDIO_DRIVER_URL } from '@/lib/release';
 
 type Props = {
   label: string;
@@ -38,16 +37,10 @@ export function DeviceSelector({ label, devices, value, onChange, hint, requires
           <span className="text-amber-500 text-sm mt-0.5">⚠</span>
           <div className="text-xs text-amber-700 leading-relaxed">
             <p className="font-medium mb-0.5">가상 오디오 드라이버 미설치</p>
-            <p>Discord/Teams 마이크 연결에 필요해요.</p>
-            <a
-              href={VIRTUAL_AUDIO_DRIVER_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 mt-1.5 text-amber-800 font-medium underline underline-offset-2 hover:text-amber-900"
-            >
-              무료 설치하기 →
-            </a>
-            <span className="text-amber-400 ml-2">(설치 후 PC 재시작)</span>
+            <p>
+              Discord/Teams 마이크 송출에는 TalkSync 전용 가상 오디오 드라이버(출시 예정)가 필요해요.
+              상대방 음성 수신 통역(Rx)은 드라이버 없이 바로 사용할 수 있습니다.
+            </p>
           </div>
         </div>
       )}

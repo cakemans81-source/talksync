@@ -3,8 +3,6 @@
 import { useState, type ReactNode } from 'react';
 import type { AutoAudioResult } from '@/hooks/useAutoAudioSetup';
 import { DeviceBadge } from './DeviceBadge';
-import { VIRTUAL_AUDIO_DRIVER_URL } from './constants';
-import { openExternal } from './openExternal';
 
 // ── 오디오 자동 설정 패널 (scanning / ready / manual-review / no-cable·error) ──
 // manualSelectors: <ManualDeviceSelectors /> — ready 고급 설정과 manual-review에서 공용
@@ -99,15 +97,11 @@ export function AudioSetupPanel({
             <span className="text-amber-500 text-base">⚠️</span>
             <div className="flex-1">
               <p className="text-sm font-medium text-amber-800">가상 오디오 드라이버 설치가 필요합니다</p>
-              <p className="text-[11px] text-amber-600 mt-0.5">Discord/Teams로 번역 음성을 전달하려면 TalkSync 가상 오디오 드라이버가 필요해요</p>
+              <p className="text-[11px] text-amber-600 mt-0.5">
+                Discord/Teams로 번역 음성을 전달하려면 TalkSync 전용 가상 오디오 드라이버가 필요해요 (상대방 음성 통역 Rx는 드라이버 없이 바로 사용 가능)
+              </p>
             </div>
             <div className="flex gap-2 shrink-0">
-              <button
-                onClick={() => openExternal(VIRTUAL_AUDIO_DRIVER_URL)}
-                className="text-xs px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-colors font-medium"
-              >
-                설치하기
-              </button>
               <button
                 onClick={autoAudio.rescan}
                 className="text-xs px-3 py-1.5 bg-white border border-amber-300 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"

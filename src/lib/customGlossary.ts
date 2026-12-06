@@ -14,7 +14,7 @@ export const MAX_GLOSSARY_ENTRIES = 30;
 export const MAX_TERM_LENGTH = 60;
 
 export const PARTSTREAM_SAMPLE_GLOSSARY: readonly { source: string; target?: string }[] = [
-  { source: 'PartStream' },
+  { source: '견적온', target: 'Eston' },
   { source: 'AL6061-T6' },
   { source: 'SUS304' },
   { source: '초도품 샘플', target: 'First Article Sample (FAI)' },

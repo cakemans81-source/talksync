@@ -160,13 +160,13 @@ export function GlossaryModal({
           {bulkOpen && (
             <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-3 space-y-2">
               <p className="text-[11px] text-zinc-500">
-                한 줄에 하나씩 입력하세요. 예: <code className="font-mono">PartStream</code> 또는 <code className="font-mono">금형 수정 = Tooling Modification</code>
+                한 줄에 하나씩 입력하세요. 예: <code className="font-mono">견적온 = Eston</code> 또는 <code className="font-mono">금형 수정 = Tooling Modification</code>
               </p>
               <textarea
                 rows={4}
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
-                placeholder={'PartStream\nSUS304\n금형 수정 = Tooling Modification'}
+                placeholder={'견적온 = Eston\nSUS304\n금형 수정 = Tooling Modification'}
                 className="w-full p-2.5 text-xs bg-white border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
               <div className="flex justify-end">
