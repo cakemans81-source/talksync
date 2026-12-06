@@ -238,6 +238,7 @@ Deno.serve(async (req: Request) => {
           graceMs: Number(cfg.grace_ms ?? 5000),
           managedEnabled: cfg.managed_enabled !== false,
           tossClientKey: String(cfg.toss_client_key ?? ''),
+          minDesktopVersion: String(cfg.min_desktop_version ?? '0.2.8'),
           updatedAt: cfg.updated_at ? String(cfg.updated_at) : null,
         },
         secrets: {
@@ -405,9 +406,16 @@ Deno.serve(async (req: Request) => {
       const holdSeconds = Math.floor(Number(body.holdSeconds));
       const graceMs = Math.floor(Number(body.graceMs));
       const managedEnabled = Boolean(body.managedEnabled);
+      const minDesktopVersion =
+        typeof body.minDesktopVersion === 'string' && body.minDesktopVersion.trim()
+          ? body.minDesktopVersion.trim()
+          : '0.2.8';
 
       if (!liveModel || liveModel.length > 120) {
         return reply({ ok: false, error: '유효한 Live 모델명을 입력해 주세요.' }, 400);
+      }
+      if (!/^\d+\.\d+\.\d+$/.test(minDesktopVersion)) {
+        return reply({ ok: false, error: '최소 데스크톱 버전은 x.y.z 형식(예: 0.2.8)이어야 합니다.' }, 400);
       }
       if (!Number.isFinite(trialGrantSeconds) || trialGrantSeconds < 0 || trialGrantSeconds > 36000) {
         return reply({ ok: false, error: '무료 체험 시간은 0~36000초(600분) 사이여야 합니다.' }, 400);
@@ -427,6 +435,7 @@ Deno.serve(async (req: Request) => {
           hold_seconds: holdSeconds,
           grace_ms: graceMs,
           managed_enabled: managedEnabled,
+          min_desktop_version: minDesktopVersion,
           updated_at: new Date().toISOString(),
         })
         .eq('id', 1);

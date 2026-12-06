@@ -58,6 +58,7 @@ export default function AdminPage() {
   const [holdMinutesInput, setHoldMinutesInput] = useState('5');
   const [graceSecondsInput, setGraceSecondsInput] = useState('5');
   const [managedEnabledInput, setManagedEnabledInput] = useState(true);
+  const [minDesktopVersionInput, setMinDesktopVersionInput] = useState('0.2.8');
 
   // 탭 3: 회원 검색 & 서버 페이지네이션 & 수동 조정 입력
   const [userSearch, setUserSearch] = useState('');
@@ -130,6 +131,7 @@ export default function AdminPage() {
     setHoldMinutesInput(String(Math.round(res.config.holdSeconds / 60)));
     setGraceSecondsInput(String(Math.round(res.config.graceMs / 1000)));
     setManagedEnabledInput(res.config.managedEnabled);
+    setMinDesktopVersionInput(res.config.minDesktopVersion ?? '0.2.8');
     setLoading(false);
     setRefreshing(false);
   }, [appliedSearch, userPage]);
@@ -245,6 +247,7 @@ export default function AdminPage() {
       holdSeconds: holdSec,
       graceMs,
       managedEnabled: managedEnabledInput,
+      minDesktopVersion: minDesktopVersionInput.trim() || '0.2.8',
     });
     setBusy(false);
 
@@ -702,6 +705,18 @@ export default function AdminPage() {
                       value={graceSecondsInput}
                       onChange={(e) => setGraceSecondsInput(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-zinc-700">
+                      최소 데스크톱 버전 (강제 업데이트 기준)
+                    </label>
+                    <input
+                      type="text"
+                      value={minDesktopVersionInput}
+                      onChange={(e) => setMinDesktopVersionInput(e.target.value)}
+                      placeholder="0.2.8"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm font-mono"
                     />
                   </div>
                 </div>

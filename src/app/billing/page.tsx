@@ -22,7 +22,9 @@ import {
   fetchMyBillingHistory,
   fetchOrInitWallet,
   getWebBillingUrl,
+  requestSelfRefund,
   type BillingHistoryResult,
+  type PaymentHistoryItem,
   type WalletSnapshot,
 } from '@/lib/walletClient';
 
@@ -60,6 +62,9 @@ export default function BillingPage() {
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [confirmRefundId, setConfirmRefundId] = useState<string | null>(null);
+  const [refundingId, setRefundingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [history, setHistory] = useState<BillingHistoryResult>({ payments: [], ledger: [] });
   const lastFocusRefreshRef = useRef(0);
@@ -253,6 +258,25 @@ export default function BillingPage() {
     }
   }
 
+  async function handleSelfRefund(item: PaymentHistoryItem) {
+    setError(null);
+    setSuccessMessage(null);
+    setRefundingId(item.id);
+    const res = await requestSelfRefund(item.id);
+    setRefundingId(null);
+    setConfirmRefundId(null);
+
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+
+    setSuccessMessage(
+      `결제 취소가 완료되어 ${item.amountKrw.toLocaleString('ko-KR')}원 전액 환불 처리되었습니다.`
+    );
+    await reloadWalletAndHistory();
+  }
+
   const selectedPlan = TIME_PASS_PLANS.find((p) => p.id === selectedPlanId) ?? TIME_PASS_PLANS[1];
 
   return (
@@ -305,6 +329,12 @@ export default function BillingPage() {
             월 구독 부담 없이 실제 사용한 통역 시간만 1초 단위로 정밀 차감됩니다. 5초 미만 연결 시 자동 전액 환불됩니다.
           </p>
         </div>
+
+        {successMessage && (
+          <div className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
+            {successMessage}
+          </div>
+        )}
 
         {error && (
           <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-sm text-red-700">
@@ -567,6 +597,36 @@ export default function BillingPage() {
                               >
                                 매출전표 ↗
                               </a>
+                            )}
+                            {item.canSelfRefund && (
+                              confirmRefundId === item.id ? (
+                                <div className="flex items-center gap-1 mt-1">
+                                  <button
+                                    type="button"
+                                    disabled={refundingId === item.id}
+                                    onClick={() => void handleSelfRefund(item)}
+                                    className="px-2 py-0.5 rounded-md bg-red-600 hover:bg-red-700 disabled:bg-zinc-300 text-white text-[10px] font-semibold"
+                                  >
+                                    {refundingId === item.id ? '처리 중...' : '환불 확정'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={refundingId === item.id}
+                                    onClick={() => setConfirmRefundId(null)}
+                                    className="px-2 py-0.5 rounded-md border border-zinc-200 text-zinc-600 text-[10px] hover:bg-zinc-50"
+                                  >
+                                    취소
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRefundId(item.id)}
+                                  className="text-[11px] font-medium text-red-600 hover:underline mt-0.5"
+                                >
+                                  청약철회(전액환불)
+                                </button>
+                              )
                             )}
                           </div>
                         </li>

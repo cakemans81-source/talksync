@@ -24,6 +24,7 @@ import {
 import {
   buildLiveSetupMessage,
   buildLiveWebSocketUrl,
+  createHandoverAudioBuffer,
   createLiveMessageProcessor,
   type LiveServerMessage,
   type LiveTranscriptEvent,
@@ -255,6 +256,8 @@ export function useGeminiLive() {
   const connectPromiseRef = useRef<Promise<void> | null>(null);
   // BidiGenerateContentSetupComplete 수신 전에는 realtimeInput 전송 금지
   const setupReadyRef = useRef<boolean>(false);
+  // 5분 토큰 교체 / GoAway 핸드오버 중 오디오 드롭 방지 링 버퍼 (~3초)
+  const handoverBufferRef = useRef(createHandoverAudioBuffer(75));
 
   const earphoneSinkReadyRef = useRef<boolean>(true);
 
@@ -412,6 +415,7 @@ export function useGeminiLive() {
         handoverTimerRef.current = setTimeout(() => {
           handoverTimerRef.current = null;
           if (!isCurrent() || intentionalDisconnectRef.current) return;
+          handoverBufferRef.current.startBuffering();
           handoverPendingRef.current = true;
           ws.close(1000, 'goAway handover');
         }, dispatch.goAwayDelayMs);
@@ -422,6 +426,22 @@ export function useGeminiLive() {
         console.log('[GeminiLive] setupComplete ✓ — 오디오 스트리밍 준비 완료');
         setupReadyRef.current = true;
         reconnectCountRef.current = 0; // 실제 세션 setup 완료 시점에만 재시도 카운터 초기화
+        const bufferedChunks = handoverBufferRef.current.drain();
+        if (bufferedChunks.length > 0 && ws.readyState === WebSocket.OPEN) {
+          for (const chunk of bufferedChunks) {
+            ws.send(
+              JSON.stringify({
+                realtimeInput: {
+                  audio: {
+                    data: chunk.base64,
+                    mimeType: `audio/pcm;rate=${chunk.rate}`,
+                  },
+                },
+              })
+            );
+          }
+          console.log(`[GeminiLive] 핸드오버 버퍼 ${bufferedChunks.length}개 오디오 청크 무손실 재전송`);
+        }
         onSetupComplete?.();
         setState('ready');
         return;
@@ -621,6 +641,7 @@ export function useGeminiLive() {
         if (intentionalDisconnectRef.current) {
           intentionalDisconnectRef.current = false;
           handoverPendingRef.current = false;
+          handoverBufferRef.current.stopAndClear();
           sessionResumptionHandleRef.current = null;
           setState('disconnected');
           return;
@@ -632,6 +653,7 @@ export function useGeminiLive() {
           setState('connecting');
           resumeConnectRef.current?.(configRef.current).catch((e) => {
             console.error('[GeminiLive] GoAway 핸드오버 재연결 실패:', e);
+            handoverBufferRef.current.stopAndClear();
             setError(GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE);
             setState('error');
           });
@@ -667,6 +689,7 @@ export function useGeminiLive() {
         } else {
           reconnectCountRef.current = 0;
           sessionResumptionHandleRef.current = null;
+          handoverBufferRef.current.stopAndClear();
           if (didError || ev.code !== 1000) {
             const reason = ev.reason ? ` (${ev.reason})` : '';
             const closeDetail = ev.code !== 1000 ? ` [close ${ev.code}${reason}]` : '';
@@ -748,10 +771,15 @@ export function useGeminiLive() {
       for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
       wavInputAccRef.current.pushInt16Bytes(bytes);
     }
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN || !setupReadyRef.current) return;
-
     const rate = inputSampleRate ?? configRef.current?.inputSampleRate ?? 16000;
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !setupReadyRef.current) {
+      if (handoverBufferRef.current.isBuffering()) {
+        handoverBufferRef.current.push({ base64, rate });
+      }
+      return;
+    }
+
     ws.send(
       JSON.stringify({
         realtimeInput: {
@@ -847,6 +875,7 @@ export function useGeminiLive() {
   const disconnect = useCallback(() => {
     intentionalDisconnectRef.current = true;
     handoverPendingRef.current = false;
+    handoverBufferRef.current.stopAndClear();
     setupReadyRef.current = false;
     sessionResumptionHandleRef.current = null;
     connectSeqRef.current += 1;
@@ -900,6 +929,7 @@ export function useGeminiLive() {
     }
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
+      handoverBufferRef.current.startBuffering();
       handoverPendingRef.current = true;
       ws.close(1000, 'token rotation handover');
     }
@@ -920,9 +950,11 @@ export function useGeminiLive() {
   useEffect(() => {
     const headphoneSources = activeSourcesRef.current;
     const vbSources = activeVbSourcesRef.current;
+    const handoverBuf = handoverBufferRef.current;
     return () => {
       intentionalDisconnectRef.current = true;
       handoverPendingRef.current = false;
+      handoverBuf.stopAndClear();
       connectSeqRef.current += 1;
       connectPromiseRef.current = null;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);

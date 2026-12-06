@@ -292,3 +292,47 @@ export function createLiveMessageProcessor(turnPrefix = 'turn') {
     getResumptionHandle: () => latestResumptionHandle,
   };
 }
+
+export type HandoverAudioChunk = {
+  base64: string;
+  rate: number;
+};
+
+/**
+ * Bounded ring buffer (~3s of PCM chunks at ~40ms/chunk) that captures live audio
+ * while the Gemini WebSocket rotates during token renewal or goAway handover.
+ */
+export function createHandoverAudioBuffer(maxChunks = 75) {
+  const cap = Math.max(1, Math.floor(maxChunks));
+  let buffering = false;
+  let queue: HandoverAudioChunk[] = [];
+
+  return {
+    startBuffering(): void {
+      buffering = true;
+    },
+    stopAndClear(): void {
+      buffering = false;
+      queue = [];
+    },
+    isBuffering(): boolean {
+      return buffering;
+    },
+    push(chunk: HandoverAudioChunk): void {
+      if (!buffering || !chunk.base64) return;
+      if (queue.length >= cap) {
+        queue.shift();
+      }
+      queue.push(chunk);
+    },
+    drain(): HandoverAudioChunk[] {
+      buffering = false;
+      const out = queue;
+      queue = [];
+      return out;
+    },
+    size(): number {
+      return queue.length;
+    },
+  };
+}

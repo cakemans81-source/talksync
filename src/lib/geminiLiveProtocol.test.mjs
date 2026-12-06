@@ -63,6 +63,7 @@ try {
     buildLiveSetupMessage,
     parseGoAwayDelayMs,
     createLiveMessageProcessor,
+    createHandoverAudioBuffer,
   } = proto;
 
   // 1. WebSocket URL builder (API key vs Ephemeral token)
@@ -306,6 +307,36 @@ try {
       toGeminiLiveTranslateLanguageCode('fil') === 'fil' &&
       toGeminiLiveTranslateLanguageCode('nb') === 'no'
   );
+
+  // Handover audio buffer
+  const hbuf = createHandoverAudioBuffer(3);
+  hbuf.push({ base64: 'IGNORED', rate: 16000 });
+  assert('handover buffer ignores push when inactive', hbuf.size() === 0 && !hbuf.isBuffering());
+
+  hbuf.startBuffering();
+  assert('handover buffer activates buffering', hbuf.isBuffering());
+  hbuf.push({ base64: 'C1', rate: 16000 });
+  hbuf.push({ base64: 'C2', rate: 16000 });
+  hbuf.push({ base64: 'C3', rate: 24000 });
+  hbuf.push({ base64: 'C4', rate: 16000 });
+  assert('handover buffer enforces ring cap by dropping oldest chunk', hbuf.size() === 3);
+
+  const drained = hbuf.drain();
+  assert(
+    'drain returns bounded chunks in FIFO order and resets buffering',
+    drained.length === 3 &&
+      drained[0].base64 === 'C2' &&
+      drained[1].base64 === 'C3' &&
+      drained[1].rate === 24000 &&
+      drained[2].base64 === 'C4' &&
+      !hbuf.isBuffering() &&
+      hbuf.size() === 0
+  );
+
+  hbuf.startBuffering();
+  hbuf.push({ base64: 'C5', rate: 16000 });
+  hbuf.stopAndClear();
+  assert('stopAndClear empties buffer and disables buffering', hbuf.size() === 0 && !hbuf.isBuffering());
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

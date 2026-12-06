@@ -266,7 +266,8 @@ export function useManagedLiveSession({
         renewTimerRef.current = null;
       }
 
-      const delayMs = Math.max(10_000, targetCtx.heldSeconds * 1000);
+      const renewLeadSec = targetCtx.heldSeconds >= 60 ? 15 : 0;
+      const delayMs = Math.max(10_000, (targetCtx.heldSeconds - renewLeadSec) * 1000);
       renewTimerRef.current = setTimeout(async () => {
         if (activeRef.current !== targetCtx) return;
 

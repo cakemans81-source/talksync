@@ -23,6 +23,7 @@ export type WalletSnapshot = {
   holdSeconds: number;
   managedEnabled: boolean;
   tossClientKey?: string;
+  minDesktopVersion?: string;
   isAdmin?: boolean;
   trialBlockedByGuard?: boolean;
 };
@@ -92,6 +93,7 @@ export type PaymentHistoryItem = {
   approvedAt: string | null;
   createdAt: string;
   receiptUrl: string | null;
+  canSelfRefund?: boolean;
 };
 
 export type LedgerHistoryItem = {
@@ -166,6 +168,8 @@ export async function fetchOrInitWallet(): Promise<FetchWalletResult> {
         holdSeconds: Number(payload.holdSeconds ?? 300),
         managedEnabled: payload.managedEnabled !== false,
         tossClientKey: typeof payload.tossClientKey === 'string' ? payload.tossClientKey : '',
+        minDesktopVersion:
+          typeof payload.minDesktopVersion === 'string' ? payload.minDesktopVersion : undefined,
         isAdmin: Boolean(payload.isAdmin),
         trialBlockedByGuard: Boolean(payload.trialBlockedByGuard),
       },
@@ -372,32 +376,77 @@ export async function fetchMyBillingHistory(limit = 10): Promise<BillingHistoryR
       return { payments: [], ledger: [] };
     }
 
-    const [{ data: paymentsData }, { data: ledgerData }] = await Promise.all([
-      supabase
-        .from('payments')
-        .select('id, order_id, plan_id, amount_krw, credited_seconds, status, method, approved_at, created_at, raw_response')
-        .order('created_at', { ascending: false })
-        .limit(limit),
-      supabase
-        .from('usage_ledger')
-        .select('id, entry_type, delta_seconds, balance_after_seconds, created_at')
-        .order('created_at', { ascending: false })
-        .limit(limit),
-    ]);
+    const [{ data: paymentsData }, { data: ledgerData }, { data: walletRow }, { data: holdsData }] =
+      await Promise.all([
+        supabase
+          .from('payments')
+          .select(
+            'id, order_id, plan_id, amount_krw, credited_seconds, status, method, approved_at, created_at, raw_response'
+          )
+          .order('created_at', { ascending: false })
+          .limit(limit),
+        supabase
+          .from('usage_ledger')
+          .select('id, entry_type, delta_seconds, balance_after_seconds, created_at')
+          .order('created_at', { ascending: false })
+          .limit(limit),
+        supabase
+          .from('wallets')
+          .select('balance_seconds')
+          .eq('user_id', session.user.id)
+          .maybeSingle(),
+        supabase
+          .from('live_session_holds')
+          .select('started_at, status, charged_seconds')
+          .eq('user_id', session.user.id)
+          .order('started_at', { ascending: false })
+          .limit(50),
+      ]);
+
+    const walletBalance = Number(walletRow?.balance_seconds ?? 0);
+    const holdRows = Array.isArray(holdsData)
+      ? (holdsData as Array<Record<string, unknown>>)
+      : [];
+    const hasActiveHold = holdRows.some((h) => String(h.status ?? '') === 'held');
+    const nowMs = Date.now();
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
     const payments: PaymentHistoryItem[] = Array.isArray(paymentsData)
-      ? paymentsData.map((row: Record<string, unknown>) => ({
-          id: String(row.id ?? ''),
-          orderId: String(row.order_id ?? ''),
-          planId: String(row.plan_id ?? ''),
-          amountKrw: Number(row.amount_krw ?? 0),
-          creditedSeconds: Number(row.credited_seconds ?? 0),
-          status: String(row.status ?? ''),
-          method: typeof row.method === 'string' ? row.method : null,
-          approvedAt: typeof row.approved_at === 'string' ? row.approved_at : null,
-          createdAt: String(row.created_at ?? ''),
-          receiptUrl: extractReceiptUrl(row.raw_response),
-        }))
+      ? paymentsData.map((row: Record<string, unknown>) => {
+          const status = String(row.status ?? '');
+          const creditedSeconds = Number(row.credited_seconds ?? 0);
+          const approvedAt = typeof row.approved_at === 'string' ? row.approved_at : null;
+          const createdAt = String(row.created_at ?? '');
+          const paidAtMs = Date.parse(approvedAt || createdAt);
+          const within7Days =
+            Number.isFinite(paidAtMs) && nowMs - paidAtMs >= 0 && nowMs - paidAtMs <= sevenDaysMs;
+          const usedAfterPayment =
+            Number.isFinite(paidAtMs) &&
+            holdRows.some((h) => {
+              const charged = Number(h.charged_seconds ?? 0);
+              const startedMs = Date.parse(String(h.started_at ?? ''));
+              return charged > 0 && Number.isFinite(startedMs) && startedMs >= paidAtMs;
+            });
+
+          return {
+            id: String(row.id ?? ''),
+            orderId: String(row.order_id ?? ''),
+            planId: String(row.plan_id ?? ''),
+            amountKrw: Number(row.amount_krw ?? 0),
+            creditedSeconds,
+            status,
+            method: typeof row.method === 'string' ? row.method : null,
+            approvedAt,
+            createdAt,
+            receiptUrl: extractReceiptUrl(row.raw_response),
+            canSelfRefund:
+              status === 'DONE' &&
+              within7Days &&
+              !hasActiveHold &&
+              !usedAfterPayment &&
+              walletBalance >= creditedSeconds,
+          };
+        })
       : [];
 
     const ledger: LedgerHistoryItem[] = Array.isArray(ledgerData)
@@ -414,4 +463,27 @@ export async function fetchMyBillingHistory(limit = 10): Promise<BillingHistoryR
   } catch {
     return { payments: [], ledger: [] };
   }
+}
+
+export async function requestSelfRefund(
+  paymentId: string
+): Promise<
+  | {
+      ok: true;
+      orderId: string;
+      refundedAmountKrw: number;
+      debitedSeconds: number;
+      balanceSeconds: number;
+    }
+  | { ok: false; code: string; error: string }
+> {
+  const res = await callEdgeFunction<{
+    ok: true;
+    orderId: string;
+    refundedAmountKrw: number;
+    debitedSeconds: number;
+    balanceSeconds: number;
+  }>('toss-refund', { paymentId });
+  if (!res.ok) return res;
+  return res.data;
 }

@@ -14,6 +14,7 @@ export type AdminServiceConfig = {
   graceMs: number;
   managedEnabled: boolean;
   tossClientKey: string;
+  minDesktopVersion?: string;
   updatedAt: string | null;
 };
 
@@ -184,6 +185,7 @@ export function updateAdminConfig(params: {
   holdSeconds: number;
   graceMs: number;
   managedEnabled: boolean;
+  minDesktopVersion?: string;
 }) {
   return invokeAdminConsole<{ ok: true }>('update_config', params);
 }

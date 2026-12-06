@@ -8,7 +8,12 @@ import { getDomainPreset, type DomainPresetId } from '@/lib/domainPresets';
 import { sanitizeGlossaryEntries, type GlossaryEntry } from '@/lib/customGlossary';
 import { formatTranscriptMarkdown, type TranscriptTurnInput } from '@/lib/meetingMinutes';
 import { requestMeetingSummary } from '@/lib/meetingSummaryClient';
-import { WINDOWS_INSTALLER_URL } from '@/lib/release';
+import {
+  APP_VERSION,
+  WINDOWS_INSTALLER_URL,
+  buildInstallerUrlForVersion,
+  isSemverOlder,
+} from '@/lib/release';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { decryptApiKey, cacheApiKeyInSession, getCachedApiKey, clearCachedApiKey, saveKeyLocally, loadKeyLocally } from '@/lib/crypto';
 import { getSupabaseClient, getCurrentUser, loadEncryptedKey } from '@/lib/supabase';
@@ -126,6 +131,7 @@ export default function StudioPage() {
     message?: string;
   } | null>(null);
   const [dismissedUpdate, setDismissedUpdate] = useState(false);
+  const [desktopCurrentVersion, setDesktopCurrentVersion] = useState<string>(APP_VERSION);
 
   // ── Gemini Live Translate V2 파이프라인 상태 ────────────
   const [liveActive, setLiveActive] = useState(false);
@@ -303,6 +309,9 @@ export default function StudioPage() {
     const unsubUpdateProgress = api.onAppUpdateProgress?.((progress) => setUpdateProgress(progress));
     void api.checkForAppUpdate?.()
       .then((info) => {
+        if (info?.currentVersion) {
+          setDesktopCurrentVersion(info.currentVersion);
+        }
         if (info?.hasUpdate && info.latestVersion) {
           setAppUpdateInfo({
             currentVersion: info.currentVersion,
@@ -318,11 +327,12 @@ export default function StudioPage() {
     };
   }, []);
 
-  const handleInstallAppUpdate = useCallback(async () => {
-    if (!appUpdateInfo || !window.electronAPI?.installAppUpdate) return;
+  const handleInstallAppUpdate = useCallback(async (overrideUrl?: string) => {
+    const targetUrl = overrideUrl ?? appUpdateInfo?.downloadUrl;
+    if (!targetUrl || !window.electronAPI?.installAppUpdate) return;
     setUpdateProgress({ stage: 'downloading', percent: 0 });
     try {
-      const res = await window.electronAPI.installAppUpdate(appUpdateInfo.downloadUrl);
+      const res = await window.electronAPI.installAppUpdate(targetUrl);
       if (res && !res.ok && res.reason) {
         setUpdateProgress({ stage: 'error', message: res.reason });
       }
@@ -333,6 +343,18 @@ export default function StudioPage() {
       });
     }
   }, [appUpdateInfo]);
+
+  const minRequiredDesktopVersion = managed.wallet?.minDesktopVersion;
+  const forceDesktopUpdate =
+    isElectron === true &&
+    Boolean(
+      minRequiredDesktopVersion &&
+        isSemverOlder(desktopCurrentVersion, minRequiredDesktopVersion)
+    );
+  const forcedUpdateTargetVersion =
+    appUpdateInfo?.latestVersion ?? minRequiredDesktopVersion ?? APP_VERSION;
+  const forcedUpdateDownloadUrl =
+    appUpdateInfo?.downloadUrl ?? buildInstallerUrlForVersion(forcedUpdateTargetVersion);
 
   useEffect(() => {
     micLangRef.current = micLang;
@@ -1170,6 +1192,78 @@ export default function StudioPage() {
           onSave={(key) => { setApiKey(key); setShowApiModal(false); }}
           onClose={() => setShowApiModal(false)}
         />
+      )}
+
+      {/* 최소 버전 미달 데스크톱 앱 필수 업데이트 모달 */}
+      {forceDesktopUpdate && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="force-update-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <DownloadIcon size={20} />
+              </div>
+              <div>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-600 text-white mb-1.5">
+                  Required Update
+                </span>
+                <h2 id="force-update-title" className="text-base font-bold text-slate-900">
+                  최신 버전(v{forcedUpdateTargetVersion}) 업데이트가 필요합니다
+                </h2>
+                <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                  현재 실행 중인 앱(<strong>v{desktopCurrentVersion}</strong>)은 보안 및 서버 프로토콜 최소 요구 버전(
+                  <strong>v{minRequiredDesktopVersion}</strong>)보다 낮아 안전하게 계속 사용하려면 업데이트가 필요합니다.
+                </p>
+              </div>
+            </div>
+
+            {updateProgress?.stage === 'error' && updateProgress.message && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                {updateProgress.message}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 pt-1">
+              {(() => {
+                const isUpdating =
+                  updateProgress?.stage === 'downloading' ||
+                  updateProgress?.stage === 'verifying' ||
+                  updateProgress?.stage === 'installing';
+                const label =
+                  updateProgress?.stage === 'downloading'
+                    ? `업데이트 다운로드 중...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
+                    : updateProgress?.stage === 'verifying'
+                      ? '전자서명 검증 중...'
+                      : updateProgress?.stage === 'installing'
+                        ? '설치 및 재시작 중...'
+                        : `v${forcedUpdateTargetVersion} 지금 바로 자동 업데이트`;
+                return (
+                  <button
+                    type="button"
+                    disabled={isUpdating}
+                    onClick={() => void handleInstallAppUpdate(forcedUpdateDownloadUrl)}
+                    className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white text-sm font-semibold flex items-center justify-center gap-2 transition"
+                  >
+                    <DownloadIcon size={15} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })()}
+              <button
+                type="button"
+                onClick={() => openExternal(forcedUpdateDownloadUrl)}
+                className="w-full py-2.5 rounded-2xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+              >
+                <span>설치 파일 직접 다운로드 (.exe)</span>
+                <ExternalLinkIcon size={12} />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 최초 1회 실시간 AI 통역 동의 모달 */}
