@@ -1,5 +1,5 @@
 import { type DomainPresetId } from '@/lib/domainPresets';
-import { SUPPORTED_LANGUAGES } from '@/lib/stt';
+import LanguageSelectPopover from './LanguageSelectPopover';
 import {
   evaluateBalanceAlert,
   formatCountdownMmSs,
@@ -98,36 +98,24 @@ export function StudioHeader({
       <div className="flex items-center gap-2 flex-wrap">
         <div className="flex items-center gap-1.5 bg-emerald-50/60 border border-emerald-200/80 rounded-xl pl-2.5 pr-1.5 py-1">
           <span className="text-[11px] font-semibold text-emerald-800 whitespace-nowrap">🎧 자동감지 →</span>
-          <select
+          <LanguageSelectPopover
             value={micLang}
-            onChange={(e) => onMicLangChange(e.target.value)}
+            onChange={onMicLangChange}
             disabled={active}
+            variant="rx"
             title="상대방 언어를 자동 감지하여 번역해 들려줄 언어"
-            className="text-xs font-medium bg-white border border-emerald-200/80 rounded-lg px-2 py-1 text-zinc-800 focus:outline-none disabled:opacity-50"
-          >
-            {SUPPORTED_LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.flag} {l.label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
 
         <div className="flex items-center gap-1.5 bg-violet-50/60 border border-violet-200/80 rounded-xl pl-2.5 pr-1.5 py-1">
           <span className="text-[11px] font-semibold text-violet-800 whitespace-nowrap">🎙 송출 →</span>
-          <select
+          <LanguageSelectPopover
             value={sysLang}
-            onChange={(e) => onSysLangChange(e.target.value)}
+            onChange={onSysLangChange}
             disabled={active}
+            variant="tx"
             title="내 말을 변환하여 회의방 상대방에게 보낼 언어"
-            className="text-xs font-medium bg-white border border-violet-200/80 rounded-lg px-2 py-1 text-zinc-800 focus:outline-none disabled:opacity-50"
-          >
-            {SUPPORTED_LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.flag} {l.label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
       </div>
 

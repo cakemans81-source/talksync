@@ -31,6 +31,7 @@ try {
     [
       require.resolve('typescript/bin/tsc'),
       join(__dirname, 'geminiModels.ts'),
+      join(__dirname, 'stt.ts'),
       join(__dirname, 'geminiLiveProtocol.ts'),
       join(__dirname, 'domainPresets.ts'),
       join(__dirname, 'customGlossary.ts'),
@@ -51,6 +52,7 @@ try {
 
   // tsc emits nested src/ subdirs when compiling files from multiple directories
   const modelsMod = require(join(outDir, 'lib', 'geminiModels.js'));
+  const sttMod = require(join(outDir, 'lib', 'stt.js'));
   const proto = require(join(outDir, 'lib', 'geminiLiveProtocol.js'));
   const instMod = require(join(outDir, 'components', 'studio', 'liveInstructions.js'));
   const { toGeminiLiveTranslateLanguageCode, GEMINI_SUMMARY_MODEL_ID } = modelsMod;
@@ -246,6 +248,32 @@ try {
   assert(
     'general preset omits domain hint suffix',
     !generalInst.includes('CNC machining') && generalInst.includes('natural, accurate Korean')
+  );
+
+  // Official 78 Gemini 4 Live Translate language codes
+  const OFFICIAL_GEMINI_78_CODES = [
+    'af', 'ak', 'sq', 'am', 'ar', 'hy', 'az', 'eu', 'be', 'bn', 'bg', 'my', 'ca',
+    'zh-Hans', 'zh-Hant', 'hr', 'cs', 'da', 'nl', 'en', 'et', 'fil', 'fi', 'fr',
+    'gl', 'ka', 'de', 'el', 'gu', 'ha', 'he', 'hi', 'hu', 'is', 'id', 'it', 'ja',
+    'jv', 'kn', 'kk', 'km', 'rw', 'ko', 'lo', 'lv', 'lt', 'mk', 'ms', 'ml', 'mr',
+    'mn', 'ne', 'no', 'fa', 'pl', 'pt-BR', 'pt-PT', 'pa', 'ro', 'ru', 'sr', 'sd',
+    'si', 'sk', 'sl', 'es', 'su', 'sw', 'sv', 'ta', 'te', 'th', 'tr', 'uk', 'ur',
+    'uz', 'vi', 'zu',
+  ];
+  const supportedList = sttMod.SUPPORTED_LANGUAGES;
+  const mappedCodes = new Set(supportedList.map((item) => toGeminiLiveTranslateLanguageCode(item.code)));
+  assert(
+    'SUPPORTED_LANGUAGES contains all 78 official Gemini Live Translate languages without duplicates',
+    supportedList.length === 78 &&
+      mappedCodes.size === 78 &&
+      OFFICIAL_GEMINI_78_CODES.every((code) => mappedCodes.has(code))
+  );
+  assert(
+    'pt-BR, pt-PT, fil, nb map accurately in toGeminiLiveTranslateLanguageCode',
+    toGeminiLiveTranslateLanguageCode('pt-BR') === 'pt-BR' &&
+      toGeminiLiveTranslateLanguageCode('pt-PT') === 'pt-PT' &&
+      toGeminiLiveTranslateLanguageCode('fil') === 'fil' &&
+      toGeminiLiveTranslateLanguageCode('nb') === 'no'
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

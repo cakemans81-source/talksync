@@ -17,10 +17,10 @@
     "electron:compile": "node scripts/build-electron.mjs",
     "electron:launch": "node -e \"const e={...process.env};delete e.ELECTRON_RUN_AS_NODE;require('child_process').execFileSync(require('electron'),['.'],{stdio:'inherit',env:e})\"",
     "electron:dev": "concurrently -n NEXT,ELECTRON -c cyan,yellow \"npm run dev\" \"wait-on http://localhost:3000 && npm run electron:compile && npm run electron:launch\"",
-    "electron:build": "cross-env ELECTRON_BUILD=true next build && npm run electron:compile && electron-builder",
-    "electron:build:win": "cross-env ELECTRON_BUILD=true next build && npm run electron:compile && electron-builder --win",
+    "electron:build": "cross-env ELECTRON_BUILD=true next build && npm run electron:compile && electron-builder --win dir && node scripts/build-inno.mjs",
+    "electron:build:win": "cross-env ELECTRON_BUILD=true next build && npm run electron:compile && electron-builder --win dir && node scripts/build-inno.mjs",
     "build:app": "cross-env ELECTRON_BUILD=true next build && npm run electron:compile",
-    "package": "cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish never --config.win.signExecutable=false",
+    "package": "cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win dir --publish never --config.win.signExecutable=false && node scripts/build-inno.mjs",
     "package:all": "npm run build:app && npm run package",
     "sign:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-win.ps1",
     "verify:win-signatures": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-win-signatures.ps1",
@@ -102,14 +102,13 @@
     "win": {
       "target": [
         {
-          "target": "nsis",
+          "target": "dir",
           "arch": [
             "x64"
           ]
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "TalkSync-Setup.exe",
       "signtoolOptions": {
         "sign": "./scripts/electron-builder-sign-win.cjs",
         "signingHashAlgorithms": [
@@ -117,16 +116,6 @@
         ],
         "rfc3161TimeStampServer": "http://timestamp.digicert.com"
       }
-    },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "TalkSync",
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "deleteAppDataOnUninstall": false
     },
     "mac": {
       "target": "dmg",

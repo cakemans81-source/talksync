@@ -78,8 +78,8 @@ Write-Host "Repo: $RepoRoot"
 Write-Host "Timestamp URL: $TimestampUrl"
 Write-Host "Mode: $(if ($DryRun) { 'dry-run' } else { 'real build/sign/verify' })"
 Write-Host ""
-Write-Host "Important: electron-builder's custom Windows signer signs the app, NSIS helper,"
-Write-Host "generated uninstaller, and installer during the NSIS build flow."
+Write-Host "Important: electron-builder signs the unpacked Electron app & helpers, and"
+Write-Host "Inno Setup 6 (ISCC.exe) builds & EV-signs the uninstaller and TalkSync-Setup.exe."
 Write-Host ""
 
 Push-Location $RepoRoot
@@ -93,9 +93,10 @@ try {
   Invoke-External "npm" @("run", "build:app")
 
   if ($DryRun) {
-    Write-Host "[DRY-RUN] would set TALKSYNC_WIN_CERT_THUMBPRINT for electron-builder custom signing"
+    Write-Host "[DRY-RUN] would set TALKSYNC_WIN_CERT_THUMBPRINT for electron-builder & Inno Setup signing"
     Write-Host "[DRY-RUN] would set TALKSYNC_WIN_TIMESTAMP_URL=$TimestampUrl"
-    Write-Host "[DRY-RUN] npx electron-builder --win --publish never"
+    Write-Host "[DRY-RUN] npx electron-builder --win dir --publish never"
+    Invoke-External "node" @("scripts/build-inno.mjs", "--dry-run")
   } else {
     $env:TALKSYNC_WIN_CERT_THUMBPRINT = $Thumbprint
     $env:TALKSYNC_WIN_TIMESTAMP_URL = $TimestampUrl
@@ -106,9 +107,12 @@ try {
     Invoke-External "npx" @(
       "electron-builder",
       "--win",
+      "dir",
       "--publish",
       "never"
     )
+
+    Invoke-External "node" @("scripts/build-inno.mjs")
   }
 
   if ($DryRun) {

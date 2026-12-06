@@ -106,6 +106,11 @@ export default function StudioPage() {
     latestVersion: string;
     downloadUrl: string;
   } | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<{
+    stage: 'downloading' | 'verifying' | 'installing' | 'error';
+    percent?: number;
+    message?: string;
+  } | null>(null);
   const [dismissedUpdate, setDismissedUpdate] = useState(false);
 
   // ── Gemini Live Translate V2 파이프라인 상태 ────────────
@@ -252,6 +257,7 @@ export default function StudioPage() {
 
     void api.getOverlayState?.().then((s) => setOverlayState(s)).catch(() => {});
     const unsub = api.onOverlayStateChange?.((s) => setOverlayState(s));
+    const unsubUpdateProgress = api.onAppUpdateProgress?.((progress) => setUpdateProgress(progress));
     void api.checkForAppUpdate?.()
       .then((info) => {
         if (info?.hasUpdate && info.latestVersion) {
@@ -265,8 +271,25 @@ export default function StudioPage() {
       .catch(() => {});
     return () => {
       unsub?.();
+      unsubUpdateProgress?.();
     };
   }, []);
+
+  const handleInstallAppUpdate = useCallback(async () => {
+    if (!appUpdateInfo || !window.electronAPI?.installAppUpdate) return;
+    setUpdateProgress({ stage: 'downloading', percent: 0 });
+    try {
+      const res = await window.electronAPI.installAppUpdate(appUpdateInfo.downloadUrl);
+      if (res && !res.ok && res.reason) {
+        setUpdateProgress({ stage: 'error', message: res.reason });
+      }
+    } catch (err) {
+      setUpdateProgress({
+        stage: 'error',
+        message: err instanceof Error ? err.message : '업데이트 중 오류가 발생했습니다.',
+      });
+    }
+  }, [appUpdateInfo]);
 
   useEffect(() => {
     micLangRef.current = micLang;
@@ -1083,24 +1106,59 @@ export default function StudioPage() {
         {/* 데스크톱 앱 새 버전 알림 배너 */}
         {isElectron === true && appUpdateInfo && !dismissedUpdate && (
           <div className="px-5 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-3 flex-wrap text-xs text-emerald-900">
-            <span>
-              🚀 새 버전 <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> 이 출시되었습니다. (현재 v{appUpdateInfo.currentVersion})
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span>
+                🚀 새 버전 <strong>TalkSync v{appUpdateInfo.latestVersion}</strong> 이 출시되었습니다. (현재 v{appUpdateInfo.currentVersion})
+              </span>
+              {updateProgress?.stage === 'error' && updateProgress.message && (
+                <span className="text-red-700 font-medium">· {updateProgress.message}</span>
+              )}
+            </div>
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => window.electronAPI?.openExternal(appUpdateInfo.downloadUrl)}
-                className="font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition"
-              >
-                설치파일 다운로드 ↗
-              </button>
-              <button
-                type="button"
-                onClick={() => setDismissedUpdate(true)}
-                className="text-emerald-700 hover:text-emerald-950 px-2 py-1 rounded-lg hover:bg-emerald-100 transition"
-              >
-                닫기
-              </button>
+              {(() => {
+                const isUpdating =
+                  updateProgress?.stage === 'downloading' ||
+                  updateProgress?.stage === 'verifying' ||
+                  updateProgress?.stage === 'installing';
+                const buttonLabel =
+                  updateProgress?.stage === 'downloading'
+                    ? `다운로드 중...${typeof updateProgress.percent === 'number' ? ` ${updateProgress.percent}%` : ''}`
+                    : updateProgress?.stage === 'verifying'
+                      ? '전자서명 검증 중...'
+                      : updateProgress?.stage === 'installing'
+                        ? '설치 및 재시작 중...'
+                        : '지금 바로 업데이트';
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isUpdating}
+                      onClick={() => void handleInstallAppUpdate()}
+                      className="font-semibold px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition disabled:opacity-70 disabled:cursor-wait"
+                    >
+                      {buttonLabel}
+                    </button>
+                    {!isUpdating && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => window.electronAPI?.openExternal(appUpdateInfo.downloadUrl)}
+                          className="font-medium px-2 py-1 rounded-lg text-emerald-800 hover:bg-emerald-100 transition"
+                        >
+                          수동 다운로드 ↗
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDismissedUpdate(true)}
+                          className="text-emerald-700 hover:text-emerald-950 px-2 py-1 rounded-lg hover:bg-emerald-100 transition"
+                        >
+                          닫기
+                        </button>
+                      </>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
         )}

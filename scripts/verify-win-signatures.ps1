@@ -57,8 +57,6 @@ if (Test-Path -LiteralPath $appExe -PathType Leaf) {
 $elevateExe = Join-Path $distPath "win-unpacked\resources\elevate.exe"
 if (Test-Path -LiteralPath $elevateExe -PathType Leaf) {
   Add-Target -Targets $targets -PathValue $elevateExe
-} else {
-  Write-Host "WARN missing helper exe: $elevateExe" -ForegroundColor Yellow
 }
 
 $winUnpackedPath = Join-Path $distPath "win-unpacked"

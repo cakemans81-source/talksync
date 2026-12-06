@@ -31,6 +31,12 @@ export type AppUpdateCheckResult = {
   downloadUrl: string;
 };
 
+export type AppUpdateProgressPayload = {
+  stage: 'downloading' | 'verifying' | 'installing' | 'error';
+  percent?: number;
+  message?: string;
+};
+
 interface ElectronAPI {
   isElectron: true;
   getSystemAudioSourceId: () => Promise<string | null>;
@@ -50,6 +56,8 @@ interface ElectronAPI {
   onOAuthCallback: (callback: (url: string) => void) => () => void;
   consumePendingDeepLink: () => Promise<string | null>;
   checkForAppUpdate: () => Promise<AppUpdateCheckResult>;
+  installAppUpdate: (downloadUrl?: string) => Promise<{ ok: boolean; reason?: string }>;
+  onAppUpdateProgress: (callback: (progress: AppUpdateProgressPayload) => void) => () => void;
   /** WAV 파일을 Downloads/TalkSync/ 에 저장 (main 프로세스) */
   saveWav: (buffer: ArrayBuffer, filename: string) => Promise<{ ok: boolean; path?: string; reason?: string }>;
 }

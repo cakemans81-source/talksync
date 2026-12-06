@@ -24,6 +24,8 @@ const GEMINI_LIVE_TRANSLATE_LANGUAGE_CODE_MAP: Record<string, string> = {
   'ja-JP': 'ja',
   'zh-CN': 'zh-Hans',
   'zh-TW': 'zh-Hant',
+  'zh-Hans': 'zh-Hans',
+  'zh-Hant': 'zh-Hant',
   'es-ES': 'es',
   'fr-FR': 'fr',
   'de-DE': 'de',
@@ -32,6 +34,9 @@ const GEMINI_LIVE_TRANSLATE_LANGUAGE_CODE_MAP: Record<string, string> = {
   'id-ID': 'id',
   'ru-RU': 'ru',
   'pt-BR': 'pt-BR',
+  'pt-PT': 'pt-PT',
+  'fil': 'fil',
+  'nb': 'no',
 };
 
 export function toGeminiLiveTranslateLanguageCode(languageCode: string): string {

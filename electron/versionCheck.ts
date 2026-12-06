@@ -11,6 +11,40 @@ export type AppUpdateCheckResult = {
   downloadUrl: string;
 };
 
+export type AppUpdateProgressPayload = {
+  stage: 'downloading' | 'verifying' | 'installing' | 'error';
+  percent?: number;
+  message?: string;
+};
+
+export function isAllowedInstallerDownloadUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(String(rawUrl ?? '').trim());
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.hostname !== 'github.com') return false;
+    const lowerPath = parsed.pathname.toLowerCase();
+    if (!lowerPath.endsWith('.exe')) return false;
+    return (
+      parsed.pathname.startsWith('/cakemans81-source/talksync/releases/download/') ||
+      parsed.pathname === '/cakemans81-source/talksync/releases/latest/download/TalkSync-Setup.exe'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function buildSilentInnoUpdateArgs(): string[] {
+  return [
+    '/VERYSILENT',
+    '/SUPPRESSMSGBOXES',
+    '/NORESTART',
+    '/CLOSEAPPLICATIONS',
+    '/SP-',
+    '/AUTOLAUNCH=1',
+  ];
+}
+
 const ALLOWED_DOWNLOAD_PREFIX = 'https://github.com/cakemans81-source/talksync/releases/download/';
 
 export function parseSemverTriplet(raw: string): [number, number, number] | null {

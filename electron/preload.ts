@@ -100,13 +100,35 @@ contextBridge.exposeInMainWorld('electronAPI', {
   consumePendingDeepLink: (): Promise<string | null> =>
     ipcRenderer.invoke('auth:consume-pending-deeplink'),
 
-  // 데스크톱 앱 신규 버전 확인
+  // 데스크톱 앱 신규 버전 확인 및 원클릭 업데이트
   checkForAppUpdate: (): Promise<{
     hasUpdate: boolean;
     currentVersion: string;
     latestVersion: string | null;
     downloadUrl: string;
   }> => ipcRenderer.invoke('app:check-update'),
+
+  installAppUpdate: (downloadUrl?: string): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke('app:install-update', downloadUrl),
+
+  onAppUpdateProgress: (
+    callback: (progress: {
+      stage: 'downloading' | 'verifying' | 'installing' | 'error';
+      percent?: number;
+      message?: string;
+    }) => void
+  ): (() => void) => {
+    const handler = (
+      _: IpcRendererEvent,
+      progress: {
+        stage: 'downloading' | 'verifying' | 'installing' | 'error';
+        percent?: number;
+        message?: string;
+      }
+    ) => callback(progress);
+    ipcRenderer.on('app:update-progress', handler);
+    return () => ipcRenderer.removeListener('app:update-progress', handler);
+  },
 
   // WAV 파일 저장 (wavExporter.ts → main 프로세스 → Downloads/TalkSync/)
   saveWav: (buffer: ArrayBuffer, filename: string): Promise<{ ok: boolean; path?: string; reason?: string }> =>

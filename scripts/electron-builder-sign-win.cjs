@@ -97,3 +97,11 @@ exports.sign = async function sign(configuration) {
   console.log(`TalkSync custom signer: ${file}`);
   execFileSync(signTool, args, { stdio: "inherit" });
 };
+
+if (require.main === module) {
+  const targetPath = process.argv[2];
+  exports.sign({ path: targetPath }).catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}

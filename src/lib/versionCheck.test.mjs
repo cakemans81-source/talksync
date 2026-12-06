@@ -50,6 +50,8 @@ try {
     parseSemverTriplet,
     isNewerSemver,
     evaluateGitHubReleasePayload,
+    isAllowedInstallerDownloadUrl,
+    buildSilentInnoUpdateArgs,
   } = mod;
 
   assert('parseSemverTriplet parses v0.2.2 cleanly', JSON.stringify(parseSemverTriplet('v0.2.2')) === '[0,2,2]');
@@ -104,6 +106,55 @@ try {
   assert(
     'untrusted asset URL falls back to fixed GitHub default URL',
     spoofedRes.hasUpdate === true && spoofedRes.downloadUrl === DEFAULT_WINDOWS_INSTALLER_URL
+  );
+
+  // isAllowedInstallerDownloadUrl
+  assert(
+    'accepts GitHub release asset exe URL',
+    isAllowedInstallerDownloadUrl(
+      'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup.exe'
+    ) === true
+  );
+  assert(
+    'accepts GitHub latest TalkSync-Setup.exe URL',
+    isAllowedInstallerDownloadUrl(DEFAULT_WINDOWS_INSTALLER_URL) === true
+  );
+  assert(
+    'rejects plain http installer URL',
+    isAllowedInstallerDownloadUrl(
+      'http://github.com/cakemans81-source/talksync/releases/latest/download/TalkSync-Setup.exe'
+    ) === false
+  );
+  assert(
+    'rejects URL with embedded credentials',
+    isAllowedInstallerDownloadUrl(
+      'https://user:pass@github.com/cakemans81-source/talksync/releases/latest/download/TalkSync-Setup.exe'
+    ) === false
+  );
+  assert(
+    'rejects non-GitHub origin and other repositories',
+    isAllowedInstallerDownloadUrl('https://evil.example.com/TalkSync-Setup.exe') === false &&
+      isAllowedInstallerDownloadUrl(
+        'https://github.com/other/repo/releases/download/v0.2.3/TalkSync-Setup.exe'
+      ) === false
+  );
+  assert(
+    'rejects non-exe installer URL',
+    isAllowedInstallerDownloadUrl(
+      'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync.zip'
+    ) === false
+  );
+
+  // buildSilentInnoUpdateArgs
+  const silentArgs = buildSilentInnoUpdateArgs();
+  assert(
+    'buildSilentInnoUpdateArgs includes Inno silent update flags and AUTOLAUNCH=1',
+    silentArgs.includes('/VERYSILENT') &&
+      silentArgs.includes('/SUPPRESSMSGBOXES') &&
+      silentArgs.includes('/NORESTART') &&
+      silentArgs.includes('/CLOSEAPPLICATIONS') &&
+      silentArgs.includes('/SP-') &&
+      silentArgs.includes('/AUTOLAUNCH=1')
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

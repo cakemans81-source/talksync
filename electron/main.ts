@@ -4,6 +4,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import fs from 'fs';
 import inspector from 'inspector';
+import { execFile, spawn } from 'child_process';
 import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
 import {
   buildAppContentSecurityPolicy,
@@ -14,10 +15,13 @@ import {
   sanitizeWavFilename,
 } from './securityPolicy';
 import {
+  buildSilentInnoUpdateArgs,
   DEFAULT_WINDOWS_INSTALLER_URL,
   evaluateGitHubReleasePayload,
   GITHUB_LATEST_RELEASE_API,
+  isAllowedInstallerDownloadUrl,
   type AppUpdateCheckResult,
+  type AppUpdateProgressPayload,
 } from './versionCheck';
 
 const PROTOCOL = 'talksync';
@@ -61,6 +65,61 @@ let overlayWindow: BrowserWindowType | null = null;
 let overlayClickThrough = false;
 let pendingDeepLink: string | null = extractDeepLinkFromArgv(process.argv);
 let cachedUpdateResult: AppUpdateCheckResult | null = null;
+let updateInProgress = false;
+const MAX_INSTALLER_BYTES = 500 * 1024 * 1024;
+
+function sendUpdateProgress(payload: AppUpdateProgressPayload): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('app:update-progress', payload);
+  }
+}
+
+function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boolean; reason?: string }> {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$target = $env:TALKSYNC_VERIFY_TARGET",
+    "$self = $env:TALKSYNC_SELF_EXE",
+    "$sig = Get-AuthenticodeSignature -LiteralPath $target",
+    "if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) {",
+    "  Write-Error ('설치 파일 전자서명이 유효하지 않습니다: ' + $sig.Status)",
+    "  exit 1",
+    "}",
+    "$selfSig = Get-AuthenticodeSignature -LiteralPath $self",
+    "if ($selfSig.Status -eq 'Valid' -and $null -ne $selfSig.SignerCertificate) {",
+    "  if ($sig.SignerCertificate.Thumbprint -ne $selfSig.SignerCertificate.Thumbprint -and $sig.SignerCertificate.Subject -ne $selfSig.SignerCertificate.Subject) {",
+    "    Write-Error '설치 파일 서명자가 현재 앱과 일치하지 않습니다.'",
+    "    exit 1",
+    "  }",
+    "} elseif ($sig.SignerCertificate.Subject -notmatch 'IRU Inc\\.') {",
+    "  Write-Error '허용되지 않은 게시자 서명입니다.'",
+    "  exit 1",
+    "}",
+  ].join('\n');
+
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      {
+        env: {
+          ...process.env,
+          TALKSYNC_VERIFY_TARGET: installerPath,
+          TALKSYNC_SELF_EXE: process.execPath,
+        },
+        timeout: 20000,
+        windowsHide: true,
+      },
+      (error, _stdout, stderr) => {
+        if (error) {
+          const detail = stderr?.trim() || error.message;
+          resolve({ ok: false, reason: detail });
+          return;
+        }
+        resolve({ ok: true });
+      }
+    );
+  });
+}
 
 type OverlaySubtitleItem = {
   id: string;
@@ -551,6 +610,131 @@ ipcMain.handle('app:check-update', async (event): Promise<AppUpdateCheckResult> 
     return fallback;
   }
 });
+
+// ── 데스크톱 앱 원클릭 다운로드 → EV 서명 검증 → Inno Setup 자동 업데이트 ──
+ipcMain.handle(
+  'app:install-update',
+  async (event, requestedUrl?: string): Promise<{ ok: boolean; reason?: string }> => {
+    if (!assertTrustedSender(event)) {
+      return { ok: false, reason: 'Untrusted IPC sender' };
+    }
+    if (process.platform !== 'win32') {
+      return { ok: false, reason: 'Windows 환경에서만 자동 업데이트를 지원합니다.' };
+    }
+    if (updateInProgress) {
+      return { ok: false, reason: '이미 업데이트를 진행 중입니다.' };
+    }
+
+    const candidateUrl =
+      typeof requestedUrl === 'string' && isAllowedInstallerDownloadUrl(requestedUrl)
+        ? requestedUrl
+        : cachedUpdateResult?.downloadUrl && isAllowedInstallerDownloadUrl(cachedUpdateResult.downloadUrl)
+          ? cachedUpdateResult.downloadUrl
+          : DEFAULT_WINDOWS_INSTALLER_URL;
+
+    updateInProgress = true;
+    const updaterDir = path.join(app.getPath('temp'), 'talksync-updater');
+    const tempPath = path.join(updaterDir, `TalkSync-Setup-${Date.now()}.exe`);
+
+    const failUpdate = async (reason: string): Promise<{ ok: boolean; reason: string }> => {
+      await fs.promises.unlink(tempPath).catch(() => {});
+      updateInProgress = false;
+      sendUpdateProgress({ stage: 'error', message: reason });
+      return { ok: false, reason };
+    };
+
+    try {
+      await fs.promises.mkdir(updaterDir, { recursive: true });
+      sendUpdateProgress({ stage: 'downloading', percent: 0 });
+
+      const res = await net.fetch(candidateUrl, {
+        headers: { 'User-Agent': `TalkSync/${app.getVersion()}` },
+        signal: AbortSignal.timeout(120000),
+      });
+      if (!res.ok) {
+        return await failUpdate(`설치 파일 다운로드 실패 (HTTP ${res.status})`);
+      }
+
+      const contentLength = Number(res.headers.get('content-length') || 0);
+      if (contentLength > MAX_INSTALLER_BYTES) {
+        return await failUpdate('설치 파일 크기가 허용 한도를 초과했습니다.');
+      }
+
+      if (!res.body) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength === 0 || buf.byteLength > MAX_INSTALLER_BYTES) {
+          return await failUpdate('설치 파일 크기 검증에 실패했습니다.');
+        }
+        await fs.promises.writeFile(tempPath, buf);
+      } else {
+        const reader = res.body.getReader();
+        const writeStream = fs.createWriteStream(tempPath);
+        let receivedBytes = 0;
+        let lastProgressEmit = 0;
+
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+
+            receivedBytes += value.byteLength;
+            if (receivedBytes > MAX_INSTALLER_BYTES) {
+              throw new Error('설치 파일 크기가 허용 한도를 초과했습니다.');
+            }
+
+            if (!writeStream.write(Buffer.from(value.buffer, value.byteOffset, value.byteLength))) {
+              await new Promise<void>((resolve, reject) => {
+                writeStream.once('drain', resolve);
+                writeStream.once('error', reject);
+              });
+            }
+
+            const now = Date.now();
+            if (now - lastProgressEmit >= 200) {
+              lastProgressEmit = now;
+              const percent =
+                contentLength > 0 ? Math.min(99, Math.round((receivedBytes / contentLength) * 100)) : undefined;
+              sendUpdateProgress({ stage: 'downloading', percent });
+            }
+          }
+
+          await new Promise<void>((resolve, reject) => {
+            writeStream.once('error', reject);
+            writeStream.end(resolve);
+          });
+        } catch (streamErr) {
+          writeStream.destroy();
+          throw streamErr;
+        }
+      }
+
+      sendUpdateProgress({ stage: 'verifying', percent: 100 });
+      const verifyResult = await verifyInstallerAuthenticode(tempPath);
+      if (!verifyResult.ok) {
+        return await failUpdate(verifyResult.reason || '설치 파일 전자서명 검증에 실패했습니다.');
+      }
+
+      sendUpdateProgress({ stage: 'installing', percent: 100 });
+      appAudioManager.stop();
+
+      const child = spawn(tempPath, buildSilentInnoUpdateArgs(), {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+
+      setTimeout(() => {
+        app.quit();
+      }, 150);
+
+      return { ok: true };
+    } catch (err) {
+      return await failUpdate(err instanceof Error ? err.message : String(err));
+    }
+  }
+);
 
 // ── OAuth / 결제 딥링크 처리: Windows / Linux (second-instance) ───
 app.on('second-instance', (_event, argv) => {
