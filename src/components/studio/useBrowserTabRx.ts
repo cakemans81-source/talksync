@@ -18,11 +18,15 @@ import { buildBrowserTabRxInstruction } from './liveInstructions';
 // Browser Tab Live Translate Rx — 탭/창 오디오 무손실 100ms 스트리밍 + 전용 Gemini Live 세션
 // ─────────────────────────────────────────────
 export function useBrowserTabRx({
+  sourceVolumePercent = 20,
+  earphoneDeviceId = 'default',
   onSubtitle,
   onTranscript,
   onSessionStart,
   onMissingApiKey,
 }: {
+  sourceVolumePercent?: number;
+  earphoneDeviceId?: string;
   onSubtitle?: (text: string) => void;
   onTranscript?: (ev: LiveTranscriptEvent) => void;
   onSessionStart: () => void;
@@ -177,11 +181,24 @@ export function useBrowserTabRx({
   }, [disconnectBrowserTabLive]);
 
   const { setMonitorOutput } = browserTabGeminiLive;
+  const { setMonitorGain, setMonitorSinkId } = browserTabAudio;
   const setDubbingEnabled = useCallback((enabled: boolean) => {
     dubbingEnabledRef.current = enabled;
     setDubbingState(enabled);
     setMonitorOutput(enabled);
   }, [setMonitorOutput]);
+
+  // 더빙 활성화 + 번역 진행 중에만 원음 볼륨 덕킹/음소거 적용 (중지·자막만 모드 시 100% 원복)
+  useEffect(() => {
+    const shouldControl =
+      (browserTabRxState === 'translating' || browserTabRxState === 'connecting') && dubbingEnabled;
+    const clamped = Math.max(0, Math.min(100, sourceVolumePercent));
+    setMonitorGain(shouldControl ? clamped / 100 : 1);
+  }, [browserTabRxState, dubbingEnabled, sourceVolumePercent, setMonitorGain]);
+
+  useEffect(() => {
+    setMonitorSinkId(earphoneDeviceId);
+  }, [earphoneDeviceId, setMonitorSinkId]);
 
   async function start({
     apiKey,

@@ -116,6 +116,28 @@ export default function StudioPage() {
   const [liveActive, setLiveActive] = useState(false);
   const [liveVoice, setLiveVoice] = useState('auto');
   const [txVoice, setTxVoice] = useState('auto');
+  const [sourceVolumePercent, setSourceVolumePercent] = useState(20);
+  const [sourceMuted, setSourceMuted] = useState(false);
+  const effectiveSourceVolume = sourceMuted ? 0 : sourceVolumePercent;
+
+  const handleToggleSourceMute = useCallback(() => {
+    setSourceMuted((prev) => {
+      if (prev && sourceVolumePercent <= 0) {
+        setSourceVolumePercent(20);
+      }
+      return !prev;
+    });
+  }, [sourceVolumePercent]);
+
+  const handleSourceVolumeChange = useCallback((nextPercent: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextPercent)));
+    if (clamped <= 0) {
+      setSourceMuted(true);
+    } else {
+      setSourceMuted(false);
+      setSourceVolumePercent(clamped);
+    }
+  }, []);
   const [liveToast, setLiveToast] = useState<string | null>(null);
   const [showConsentModal, setShowConsentModal] = useState(false);
   const pendingConsentActionRef = useRef<(() => void) | null>(null);
@@ -227,6 +249,8 @@ export default function StudioPage() {
 
   // Browser Tab Live Translate Rx — 탭 오디오 캡처 + 전용 Gemini Live 세션
   const browserTabRx = useBrowserTabRx({
+    sourceVolumePercent: effectiveSourceVolume,
+    earphoneDeviceId,
     onTranscript: upsertTranscript,
     onSessionStart: clearSubtitles,
     onMissingApiKey: openApiKeyModal,
@@ -235,6 +259,7 @@ export default function StudioPage() {
 
   // Target App Live Translate Rx — Windows WASAPI 앱별(PID) 분리 캡처 + 전용 Gemini Live 세션
   const targetAppRx = useTargetAppRx({
+    sourceVolumePercent: effectiveSourceVolume,
     onTranscript: upsertTranscript,
     onSessionStart: clearSubtitles,
     onMissingApiKey: openApiKeyModal,
@@ -1035,8 +1060,13 @@ export default function StudioPage() {
                   authMissingLabel={authMissingLabel}
                   dubbingEnabled={browserTabRx.dubbingEnabled}
                   liveVoice={liveVoice}
+                  sourceVolumePercent={sourceVolumePercent}
+                  sourceMuted={sourceMuted}
+                  canControlSourceVolume={browserTabAudio.canControlSourceVolume}
                   onVoiceChange={setLiveVoice}
                   onToggleDubbing={browserTabRx.setDubbingEnabled}
+                  onToggleSourceMute={handleToggleSourceMute}
+                  onSourceVolumeChange={handleSourceVolumeChange}
                   onStartCapture={browserTabRx.startCapture}
                   onStopCapture={browserTabRx.stopCapture}
                   onStartTranslate={handleStartBrowserTab}
@@ -1228,8 +1258,12 @@ export default function StudioPage() {
                   authMissingLabel={authMissingLabel}
                   dubbingEnabled={targetAppRx.dubbingEnabled}
                   liveVoice={liveVoice}
+                  sourceVolumePercent={sourceVolumePercent}
+                  sourceMuted={sourceMuted}
                   onVoiceChange={setLiveVoice}
                   onToggleDubbing={targetAppRx.setDubbingEnabled}
+                  onToggleSourceMute={handleToggleSourceMute}
+                  onSourceVolumeChange={handleSourceVolumeChange}
                   onSelectPid={targetAppCapture.setSelectedPid}
                   onRefreshApps={() => void targetAppCapture.refreshApps()}
                   onStartCapture={() => void targetAppCapture.startCapture()}
@@ -1252,8 +1286,13 @@ export default function StudioPage() {
                   authMissingLabel={authMissingLabel}
                   dubbingEnabled={browserTabRx.dubbingEnabled}
                   liveVoice={liveVoice}
+                  sourceVolumePercent={sourceVolumePercent}
+                  sourceMuted={sourceMuted}
+                  canControlSourceVolume={browserTabAudio.canControlSourceVolume}
                   onVoiceChange={setLiveVoice}
                   onToggleDubbing={browserTabRx.setDubbingEnabled}
+                  onToggleSourceMute={handleToggleSourceMute}
+                  onSourceVolumeChange={handleSourceVolumeChange}
                   onStartCapture={browserTabRx.startCapture}
                   onStopCapture={browserTabRx.stopCapture}
                   onStartTranslate={handleStartBrowserTab}

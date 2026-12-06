@@ -22,11 +22,13 @@ export type TargetAppLiveState =
   | 'error';
 
 export function useTargetAppRx({
+  sourceVolumePercent = 20,
   onSubtitle,
   onTranscript,
   onSessionStart,
   onMissingApiKey,
 }: {
+  sourceVolumePercent?: number;
   onSubtitle?: (text: string) => void;
   onTranscript?: (ev: LiveTranscriptEvent) => void;
   onSessionStart: () => void;
@@ -42,7 +44,7 @@ export function useTargetAppRx({
     setSubtitleCallback,
     setTranscriptCallback,
   } = geminiLive;
-  const { setChunkHandler, startCapture, stopCapture } = appAudio;
+  const { setChunkHandler, startCapture, stopCapture, setDuckVolume } = appAudio;
 
   const [rxState, setRxState] = useState<TargetAppLiveState>('idle');
   const [rxError, setRxError] = useState<string | null>(null);
@@ -66,13 +68,14 @@ export function useTargetAppRx({
       setRxState(nextState === 'error' ? 'error' : 'stopping');
 
       setChunkHandler(null);
+      setDuckVolume(100);
       disconnectLive();
       disableCustomTTS();
 
       setRxState(nextState);
       setRxError(message ?? null);
     },
-    [disconnectLive, disableCustomTTS, setChunkHandler]
+    [disconnectLive, disableCustomTTS, setChunkHandler, setDuckVolume]
   );
 
   // Gemini Live WS 상태 변화 감지
@@ -126,6 +129,13 @@ export function useTargetAppRx({
     setDubbingState(enabled);
     geminiLive.setMonitorOutput(enabled);
   }, [geminiLive]);
+
+  // 더빙 활성화 + 번역 중에만 대상 앱 원음 볼륨 덕킹/음소거 적용 (중지·자막만 모드 시 100% 원복)
+  useEffect(() => {
+    const shouldDuck = (rxState === 'translating' || rxState === 'connecting') && dubbingEnabled;
+    const clamped = Math.max(0, Math.min(100, sourceVolumePercent));
+    setDuckVolume(shouldDuck ? clamped : 100);
+  }, [rxState, dubbingEnabled, sourceVolumePercent, setDuckVolume]);
 
   async function start({
     apiKey,

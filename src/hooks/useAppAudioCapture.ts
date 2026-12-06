@@ -120,9 +120,15 @@ export function useAppAudioCapture() {
 
   const stopCapture = useCallback(async () => {
     const api = window.electronAPI;
+    await api?.setAppAudioDuckVolume?.(100);
     await api?.stopAppAudioCapture();
     setLevel(0);
     setState('ended');
+  }, []);
+
+  const setDuckVolume = useCallback((percent: number) => {
+    const api = window.electronAPI;
+    void api?.setAppAudioDuckVolume?.(percent);
   }, []);
 
   const setChunkHandler = useCallback(
@@ -146,6 +152,7 @@ export function useAppAudioCapture() {
     refreshApps,
     startCapture,
     stopCapture,
+    setDuckVolume,
     setChunkHandler,
   };
 }

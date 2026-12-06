@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isPhysicalOutputDevice, isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
 
 export type BrowserTabAudioCaptureState =
   | 'idle'
@@ -11,6 +12,44 @@ export type BrowserTabAudioCaptureState =
   | 'error';
 
 type DisplayMediaError = Error & { name?: string };
+type AudioContextWithSink = AudioContext & {
+  setSinkId?: (id: string) => Promise<void>;
+};
+
+async function applySinkToMonitorCtx(ctx: AudioContextWithSink, requestedSinkId: string): Promise<void> {
+  if (typeof ctx.setSinkId !== 'function') return;
+  let targetSinkId: string | undefined = requestedSinkId;
+
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const outputs = all.filter((d) => d.kind === 'audiooutput');
+
+    if (!targetSinkId || targetSinkId === 'default') {
+      const physical = outputs.find(isPhysicalOutputDevice);
+      if (physical) {
+        targetSinkId = physical.deviceId;
+      } else {
+        const hasAnyVirtualOut = outputs.some(isVirtualAudioDevice);
+        const defaultOut = outputs.find((d) => d.deviceId === 'default');
+        if (hasAnyVirtualOut || (defaultOut && isVirtualAudioDevice(defaultOut))) {
+          return;
+        }
+        targetSinkId = undefined;
+      }
+    } else {
+      const matched = outputs.find((d) => d.deviceId === targetSinkId);
+      if (matched && isVirtualAudioDevice(matched)) {
+        return;
+      }
+    }
+
+    if (targetSinkId) {
+      await ctx.setSinkId(targetSinkId);
+    }
+  } catch {
+    // 브라우저 권한 또는 장치 전환 중 일시 오류는 무시
+  }
+}
 
 export function useBrowserTabAudioCapture() {
   const [state, setState] = useState<BrowserTabAudioCaptureState>('idle');
@@ -18,13 +57,17 @@ export function useBrowserTabAudioCapture() {
   const [audioTrack, setAudioTrack] = useState<MediaStreamTrack | null>(null);
   const [sourceLabel, setSourceLabel] = useState('');
   const [isSystemLoopback, setIsSystemLoopback] = useState(false);
+  const [canControlSourceVolume, setCanControlSourceVolume] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState(0);
 
   const streamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioCtxRef = useRef<AudioContextWithSink | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const monitorGainNodeRef = useRef<GainNode | null>(null);
+  const desiredMonitorGainRef = useRef<number>(1);
+  const desiredSinkIdRef = useRef<string>('default');
   const levelRafRef = useRef<number | null>(null);
 
   const stopLevelMeter = useCallback(() => {
@@ -33,8 +76,10 @@ export function useBrowserTabAudioCapture() {
       levelRafRef.current = null;
     }
     try { sourceRef.current?.disconnect(); } catch { /* already disconnected */ }
+    try { monitorGainNodeRef.current?.disconnect(); } catch { /* already disconnected */ }
     sourceRef.current = null;
     analyserRef.current = null;
+    monitorGainNodeRef.current = null;
     audioCtxRef.current?.close().catch(() => {});
     audioCtxRef.current = null;
     setLevel(0);
@@ -53,25 +98,34 @@ export function useBrowserTabAudioCapture() {
     setAudioTrack(null);
     setSourceLabel('');
     setIsSystemLoopback(false);
+    setCanControlSourceVolume(false);
     setState(nextState);
   }, [stopLevelMeter]);
 
-  const startLevelMeter = useCallback((track: MediaStreamTrack) => {
+  const startLevelMeter = useCallback((track: MediaStreamTrack, enableLocalMonitor: boolean) => {
     stopLevelMeter();
 
     const audioStream = new MediaStream([track]);
-    const ctx = new AudioContext();
+    const ctx = new AudioContext({ latencyHint: 'interactive' }) as AudioContextWithSink;
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
     const source = ctx.createMediaStreamSource(audioStream);
     source.connect(analyser);
+
+    if (enableLocalMonitor) {
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = desiredMonitorGainRef.current;
+      source.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      monitorGainNodeRef.current = gainNode;
+      void applySinkToMonitorCtx(ctx, desiredSinkIdRef.current);
+    }
 
     audioCtxRef.current = ctx;
     analyserRef.current = analyser;
     sourceRef.current = source;
 
     const samples = new Float32Array(analyser.fftSize);
-    // 소비자 리렌더 억제: 최대 ~15회/초, 그리고 의미 있는 변화(≥0.02)일 때만 setLevel
     const LEVEL_MIN_INTERVAL_MS = 66;
     const LEVEL_MIN_DELTA = 0.02;
     let lastEmitted = 0;
@@ -97,6 +151,24 @@ export function useBrowserTabAudioCapture() {
     tick();
   }, [stopLevelMeter]);
 
+  const setMonitorGain = useCallback((gain: number) => {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(gain) ? gain : 1));
+    desiredMonitorGainRef.current = clamped;
+    const ctx = audioCtxRef.current;
+    const gainNode = monitorGainNodeRef.current;
+    if (ctx && ctx.state !== 'closed' && gainNode) {
+      gainNode.gain.setTargetAtTime(clamped, ctx.currentTime, 0.025);
+    }
+  }, []);
+
+  const setMonitorSinkId = useCallback((deviceId: string) => {
+    desiredSinkIdRef.current = deviceId || 'default';
+    const ctx = audioCtxRef.current;
+    if (ctx && ctx.state !== 'closed' && monitorGainNodeRef.current) {
+      void applySinkToMonitorCtx(ctx, desiredSinkIdRef.current);
+    }
+  }, []);
+
   const startCapture = useCallback(async () => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       setState('error');
@@ -109,14 +181,16 @@ export function useBrowserTabAudioCapture() {
     setError(null);
 
     try {
-      // video 트랙은 세션 동안 의도적으로 유지 — Chrome에서 video를 stop하면 공유가 끝나며 탭 오디오도 함께 끊길 수 있음
+      // suppressLocalAudioPlayback: Chrome 탭 공유 시 브라우저 자체 스피커 출력을 억제하고
+      // Web Audio monitorGainNode를 통해 원음 음소거(0%)·볼륨 조절(0~100%)을 제어한다.
       const captured = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: {
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
-        },
+          suppressLocalAudioPlayback: true,
+        } as MediaTrackConstraints,
       } as DisplayMediaStreamOptions);
 
       const track = captured.getAudioTracks()[0] ?? null;
@@ -127,6 +201,7 @@ export function useBrowserTabAudioCapture() {
         setAudioTrack(null);
         setSourceLabel('');
         setIsSystemLoopback(false);
+        setCanControlSourceVolume(false);
         setLevel(0);
         setError('오디오 트랙이 없습니다. [Chrome 탭](탭 오디오 공유 체크) 또는 [전체 화면 + 시스템 오디오 공유]를 선택해 주세요. (Discord·WeChat PC 앱은 TalkSync 데스크톱 앱에서 바로 잡힙니다)');
         setState('no-audio');
@@ -144,16 +219,22 @@ export function useBrowserTabAudioCapture() {
       const videoSettings = captured.getVideoTracks()[0]?.getSettings() as
         | (MediaTrackSettings & { displaySurface?: string })
         | undefined;
+      const trackSettings = track.getSettings() as MediaTrackSettings & {
+        suppressLocalAudioPlayback?: boolean;
+      };
       const loopback = isElectronEnv || videoSettings?.displaySurface !== 'browser';
+      const localMonitorControlled = !loopback && trackSettings.suppressLocalAudioPlayback === true;
 
       streamRef.current = captured;
+      desiredMonitorGainRef.current = 1;
       setStream(captured);
       setAudioTrack(track);
       setIsSystemLoopback(loopback);
+      setCanControlSourceVolume(localMonitorControlled);
       setSourceLabel(isElectronEnv ? 'Windows 시스템 오디오 (루프백)' : (track.label || '선택한 탭/창 오디오'));
       setError(null);
       setState('sharing');
-      startLevelMeter(track);
+      startLevelMeter(track, localMonitorControlled);
     } catch (captureError) {
       const displayError = captureError as DisplayMediaError;
       const message =
@@ -175,9 +256,12 @@ export function useBrowserTabAudioCapture() {
     audioTrack,
     sourceLabel,
     isSystemLoopback,
+    canControlSourceVolume,
     error,
     level,
     hasAudioTrack: Boolean(audioTrack),
+    setMonitorGain,
+    setMonitorSinkId,
     startCapture,
     stopCapture,
   };

@@ -3,6 +3,7 @@
 import type { AppAudioCaptureState } from '@/hooks/useAppAudioCapture';
 import type { TargetAppLiveState } from '@/components/studio/useTargetAppRx';
 import { LIVE_VOICES } from '@/components/studio/GeminiLivePanel';
+import { SourceVolumeControlBar } from '@/components/audio/SourceVolumeControlBar';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
 
 type TargetAppTranslatePanelProps = {
@@ -18,8 +19,12 @@ type TargetAppTranslatePanelProps = {
   authMissingLabel?: string;
   dubbingEnabled?: boolean;
   liveVoice?: string;
+  sourceVolumePercent?: number;
+  sourceMuted?: boolean;
   onVoiceChange?: (voice: string) => void;
   onToggleDubbing?: (enabled: boolean) => void;
+  onToggleSourceMute?: () => void;
+  onSourceVolumeChange?: (percent: number) => void;
   onSelectPid: (pid: number | null) => void;
   onRefreshApps: () => void;
   onStartCapture?: () => void;
@@ -41,8 +46,12 @@ export function TargetAppTranslatePanel({
   authMissingLabel = 'API 키 필요',
   dubbingEnabled = true,
   liveVoice = 'auto',
+  sourceVolumePercent = 20,
+  sourceMuted = false,
   onVoiceChange,
   onToggleDubbing,
+  onToggleSourceMute,
+  onSourceVolumeChange,
   onSelectPid,
   onRefreshApps,
   onStartTranslate,
@@ -176,6 +185,16 @@ export function TargetAppTranslatePanel({
           </button>
         )}
       </div>
+
+      {dubbingEnabled && onToggleSourceMute && onSourceVolumeChange && (
+        <SourceVolumeControlBar
+          volumePercent={sourceVolumePercent}
+          muted={sourceMuted}
+          accent="emerald"
+          onToggleMute={onToggleSourceMute}
+          onChangeVolume={onSourceVolumeChange}
+        />
+      )}
 
       {error && (
         <div className="px-3 py-1.5 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-700">

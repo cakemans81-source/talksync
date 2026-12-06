@@ -534,6 +534,11 @@ ipcMain.handle('app-audio:stop', async (event) => {
   appAudioManager.stop();
 });
 
+ipcMain.handle('app-audio:set-duck', async (event, percent: number) => {
+  if (!assertTrustedSender(event)) return;
+  appAudioManager.setDuckPercent(percent);
+});
+
 // ── 플로팅 자막 오버레이 IPC ────────────────────────────────────
 ipcMain.handle('overlay:toggle', async (event) => {
   if (!assertTrustedSender(event)) return getOverlayState();

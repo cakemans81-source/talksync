@@ -427,6 +427,8 @@ private:
 };
 
 HANDLE g_stopEvent = nullptr;
+HANDLE g_duckEvent = nullptr;
+std::atomic<int> g_duckPercent{ 100 };
 
 BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
     if (ctrlType == CTRL_C_EVENT || ctrlType == CTRL_BREAK_EVENT || ctrlType == CTRL_CLOSE_EVENT) {
@@ -440,15 +442,161 @@ DWORD WINAPI StdinWatchThread(LPVOID param) {
     HANDLE stopEvent = static_cast<HANDLE>(param);
     HANDLE hStdin = GetStdHandle(STD_INPUT_HANDLE);
     if (hStdin != INVALID_HANDLE_VALUE && hStdin != nullptr) {
-        char buf[64];
+        char buf[128];
+        std::string pending;
         DWORD readBytes = 0;
         while (ReadFile(hStdin, buf, sizeof(buf), &readBytes, nullptr) && readBytes > 0) {
-            // Drain stdin until parent closes pipe
+            pending.append(buf, buf + readBytes);
+            size_t nl = std::string::npos;
+            while ((nl = pending.find('\n')) != std::string::npos) {
+                std::string line = pending.substr(0, nl);
+                pending.erase(0, nl + 1);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.rfind("VOL ", 0) == 0) {
+                    int val = std::atoi(line.c_str() + 4);
+                    if (val < 0) val = 0;
+                    if (val > 100) val = 100;
+                    g_duckPercent.store(val);
+                    if (g_duckEvent) SetEvent(g_duckEvent);
+                }
+            }
+            if (pending.size() > 512) pending.clear();
         }
     }
     if (stopEvent) SetEvent(stopEvent);
     return 0;
 }
+
+float ComputeEffectiveDuckScale(int percent) {
+    if (percent >= 99) return 1.0f;
+    if (percent <= 0) return 0.004f; // -48dB virtually silent locally while retaining 32-bit float waveform
+    return std::max(0.015f, static_cast<float>(percent) / 100.0f);
+}
+
+class SessionVolumeDuckManager {
+public:
+    void Apply(DWORD targetPid, int duckPercent) {
+        if (duckPercent >= 99) {
+            if (!saved_.empty()) RestoreAll();
+            return;
+        }
+
+        auto procs = SnapshotProcesses();
+        const DWORD selfPid = GetCurrentProcessId();
+        const float scale = ComputeEffectiveDuckScale(duckPercent);
+
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(enumerator.Put())))) {
+            return;
+        }
+
+        const ERole roles[] = { eMultimedia, eCommunications };
+        for (ERole role : roles) {
+            ComPtr<IMMDevice> device;
+            if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, role, device.Put()))) continue;
+
+            ComPtr<IAudioSessionManager2> mgr;
+            if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
+
+            ComPtr<IAudioSessionEnumerator> sessionEnum;
+            if (FAILED(mgr->GetSessionEnumerator(sessionEnum.Put()))) continue;
+
+            int count = 0;
+            if (FAILED(sessionEnum->GetCount(&count))) continue;
+
+            for (int i = 0; i < count; ++i) {
+                ComPtr<IAudioSessionControl> ctrl;
+                if (FAILED(sessionEnum->GetSession(i, ctrl.Put()))) continue;
+
+                ComPtr<IAudioSessionControl2> ctrl2;
+                if (FAILED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), reinterpret_cast<void**>(ctrl2.Put())))) continue;
+
+                DWORD sessionPid = 0;
+                if (FAILED(ctrl2->GetProcessId(&sessionPid)) || sessionPid == 0 || sessionPid == selfPid) continue;
+                if (sessionPid != targetPid && !IsDescendantOf(sessionPid, targetPid, procs)) continue;
+
+                ComPtr<ISimpleAudioVolume> simpleVol;
+                if (FAILED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(simpleVol.Put())))) continue;
+
+                std::wstring key;
+                LPWSTR rawId = nullptr;
+                if (SUCCEEDED(ctrl2->GetSessionInstanceIdentifier(&rawId)) && rawId != nullptr) {
+                    key = rawId;
+                    CoTaskMemFree(rawId);
+                } else {
+                    key = L"pid:" + std::to_wstring(sessionPid);
+                }
+
+                auto it = saved_.find(key);
+                if (it == saved_.end()) {
+                    float orig = 1.0f;
+                    if (FAILED(simpleVol->GetMasterVolume(&orig))) orig = 1.0f;
+                    it = saved_.emplace(key, orig).first;
+                }
+
+                float desired = std::max(0.0f, std::min(1.0f, it->second * scale));
+                simpleVol->SetMasterVolume(desired, nullptr);
+            }
+        }
+    }
+
+    void RestoreAll() {
+        if (saved_.empty()) return;
+
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(enumerator.Put())))) {
+            saved_.clear();
+            return;
+        }
+
+        const ERole roles[] = { eMultimedia, eCommunications };
+        for (ERole role : roles) {
+            ComPtr<IMMDevice> device;
+            if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, role, device.Put()))) continue;
+
+            ComPtr<IAudioSessionManager2> mgr;
+            if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
+
+            ComPtr<IAudioSessionEnumerator> sessionEnum;
+            if (FAILED(mgr->GetSessionEnumerator(sessionEnum.Put()))) continue;
+
+            int count = 0;
+            if (FAILED(sessionEnum->GetCount(&count))) continue;
+
+            for (int i = 0; i < count; ++i) {
+                ComPtr<IAudioSessionControl> ctrl;
+                if (FAILED(sessionEnum->GetSession(i, ctrl.Put()))) continue;
+
+                ComPtr<IAudioSessionControl2> ctrl2;
+                if (FAILED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), reinterpret_cast<void**>(ctrl2.Put())))) continue;
+
+                DWORD sessionPid = 0;
+                if (FAILED(ctrl2->GetProcessId(&sessionPid)) || sessionPid == 0) continue;
+
+                std::wstring key;
+                LPWSTR rawId = nullptr;
+                if (SUCCEEDED(ctrl2->GetSessionInstanceIdentifier(&rawId)) && rawId != nullptr) {
+                    key = rawId;
+                    CoTaskMemFree(rawId);
+                } else {
+                    key = L"pid:" + std::to_wstring(sessionPid);
+                }
+
+                auto it = saved_.find(key);
+                if (it == saved_.end()) continue;
+
+                ComPtr<ISimpleAudioVolume> simpleVol;
+                if (SUCCEEDED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(simpleVol.Put())))) {
+                    simpleVol->SetMasterVolume(it->second, nullptr);
+                }
+            }
+        }
+        saved_.clear();
+    }
+
+private:
+    std::map<std::wstring, float> saved_;
+};
 
 bool IsProcessAlive(DWORD pid) {
     HANDLE hProc = OpenProcess(SYNCHRONIZE, FALSE, pid);
@@ -488,17 +636,20 @@ int RunCaptureMode(DWORD targetPid) {
     HANDLE stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     HANDLE doneEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     HANDLE sampleReadyEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!stopEvent || !doneEvent || !sampleReadyEvent) {
+    HANDLE duckEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!stopEvent || !doneEvent || !sampleReadyEvent || !duckEvent) {
         std::fprintf(stderr, "{\"event\":\"error\",\"message\":\"CreateEvent failed\"}\n");
         std::fflush(stderr);
         if (stopEvent) CloseHandle(stopEvent);
         if (doneEvent) CloseHandle(doneEvent);
         if (sampleReadyEvent) CloseHandle(sampleReadyEvent);
+        if (duckEvent) CloseHandle(duckEvent);
         CoUninitialize();
         return 1;
     }
 
     g_stopEvent = stopEvent;
+    g_duckEvent = duckEvent;
     SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
     HANDLE watchThread = CreateThread(nullptr, 0, StdinWatchThread, stopEvent, 0, nullptr);
 
@@ -545,18 +696,19 @@ int RunCaptureMode(DWORD targetPid) {
         CloseHandle(stopEvent);
         CloseHandle(doneEvent);
         CloseHandle(sampleReadyEvent);
+        CloseHandle(duckEvent);
         CoUninitialize();
         return 1;
     }
 
-    // Format 1 (preferred): 16kHz mono PCM16 via WASAPI autoconvert
-    WAVEFORMATEX pcm16Fmt = {};
-    pcm16Fmt.wFormatTag = WAVE_FORMAT_PCM;
-    pcm16Fmt.nChannels = 1;
-    pcm16Fmt.nSamplesPerSec = 16000;
-    pcm16Fmt.wBitsPerSample = 16;
-    pcm16Fmt.nBlockAlign = 2;
-    pcm16Fmt.nAvgBytesPerSec = 32000;
+    // Format 1 (preferred): 16kHz mono 32-bit IEEE Float (preserves resolution under per-app ducking)
+    WAVEFORMATEX float16kFmt = {};
+    float16kFmt.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+    float16kFmt.nChannels = 1;
+    float16kFmt.nSamplesPerSec = 16000;
+    float16kFmt.wBitsPerSample = 32;
+    float16kFmt.nBlockAlign = 4;
+    float16kFmt.nAvgBytesPerSec = 64000;
 
     // Format 2 (fallback): 48kHz stereo Float32 -> manual downmix & 3:1 decimation to 16kHz mono PCM16
     WAVEFORMATEX float48Fmt = {};
@@ -567,7 +719,18 @@ int RunCaptureMode(DWORD targetPid) {
     float48Fmt.nBlockAlign = 8;
     float48Fmt.nAvgBytesPerSec = 384000;
 
-    bool usingFloat48 = false;
+    // Format 3 (last-resort fallback): 16kHz mono PCM16
+    WAVEFORMATEX pcm16Fmt = {};
+    pcm16Fmt.wFormatTag = WAVE_FORMAT_PCM;
+    pcm16Fmt.nChannels = 1;
+    pcm16Fmt.nSamplesPerSec = 16000;
+    pcm16Fmt.wBitsPerSample = 16;
+    pcm16Fmt.nBlockAlign = 2;
+    pcm16Fmt.nAvgBytesPerSec = 32000;
+
+    enum class CaptureFmt { Float16k, Float48k, Pcm16k };
+    CaptureFmt captureFmt = CaptureFmt::Float16k;
+
     const DWORD autoConvertFlags =
         AUDCLNT_STREAMFLAGS_LOOPBACK |
         AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
@@ -577,12 +740,16 @@ int RunCaptureMode(DWORD targetPid) {
         AUDCLNT_STREAMFLAGS_LOOPBACK |
         AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
 
-    hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, autoConvertFlags, 200000, 0, &pcm16Fmt, nullptr);
+    hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, autoConvertFlags, 200000, 0, &float16kFmt, nullptr);
     if (FAILED(hr)) {
-        usingFloat48 = true;
+        captureFmt = CaptureFmt::Float48k;
         hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, autoConvertFlags, 200000, 0, &float48Fmt, nullptr);
         if (FAILED(hr)) {
             hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, rawLoopbackFlags, 200000, 0, &float48Fmt, nullptr);
+        }
+        if (FAILED(hr)) {
+            captureFmt = CaptureFmt::Pcm16k;
+            hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, autoConvertFlags, 200000, 0, &pcm16Fmt, nullptr);
         }
     }
 
@@ -598,6 +765,7 @@ int RunCaptureMode(DWORD targetPid) {
         CloseHandle(stopEvent);
         CloseHandle(doneEvent);
         CloseHandle(sampleReadyEvent);
+        CloseHandle(duckEvent);
         CoUninitialize();
         return 1;
     }
@@ -623,12 +791,19 @@ int RunCaptureMode(DWORD targetPid) {
         CloseHandle(stopEvent);
         CloseHandle(doneEvent);
         CloseHandle(sampleReadyEvent);
+        CloseHandle(duckEvent);
         CoUninitialize();
         return 1;
     }
 
     DWORD taskIndex = 0;
     HANDLE mmcssHandle = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
+
+    SessionVolumeDuckManager duckManager;
+    int initialDuck = g_duckPercent.load();
+    if (initialDuck < 99) {
+        duckManager.Apply(targetPid, initialDuck);
+    }
 
     std::fprintf(stderr, "{\"event\":\"ready\",\"pid\":%lu}\n", static_cast<unsigned long>(targetPid));
     std::fflush(stderr);
@@ -637,15 +812,56 @@ int RunCaptureMode(DWORD targetPid) {
     std::vector<int16_t> outBuf;
     float accum48k = 0.0f;
     int accum48kCount = 0;
+    float envPeak = 0.0f;
     int timeoutCount = 0;
+    int lastAppliedDuck = initialDuck;
+    int duckRefreshCounter = 0;
 
-    HANDLE waitHandles[2] = { stopEvent, sampleReadyEvent };
+    auto applyFloatSampleWithMakeup = [&](float rawSample, int duckPercent) -> int16_t {
+        if (duckPercent >= 99) {
+            return FloatToInt16(rawSample);
+        }
+        const float scale = ComputeEffectiveDuckScale(duckPercent);
+        const float nominalMakeup = 1.0f / scale;
+        const float absVal = std::fabs(rawSample);
+        if (absVal > envPeak) {
+            envPeak = absVal;
+        } else {
+            envPeak = envPeak * 0.9997f + absVal * 0.0003f;
+        }
+        float gain = nominalMakeup;
+        if (envPeak * nominalMakeup > 0.85f && envPeak > 1e-5f) {
+            gain = 0.85f / envPeak;
+        }
+        if (envPeak < 0.0008f * scale) {
+            return FloatToInt16(rawSample);
+        }
+        return FloatToInt16(std::tanh(rawSample * gain));
+    };
+
+    HANDLE waitHandles[3] = { stopEvent, duckEvent, sampleReadyEvent };
     bool running = true;
 
     while (running) {
-        DWORD waitResult = WaitForMultipleObjects(2, waitHandles, FALSE, 100);
+        DWORD waitResult = WaitForMultipleObjects(3, waitHandles, FALSE, 100);
         if (waitResult == WAIT_OBJECT_0) {
             break;
+        }
+
+        const int desiredDuck = g_duckPercent.load();
+        if (waitResult == WAIT_OBJECT_0 + 1 || desiredDuck != lastAppliedDuck) {
+            duckManager.Apply(targetPid, desiredDuck);
+            lastAppliedDuck = desiredDuck;
+            duckRefreshCounter = 0;
+            if (waitResult == WAIT_OBJECT_0 + 1) {
+                continue;
+            }
+        }
+
+        duckRefreshCounter += 1;
+        if (desiredDuck < 99 && duckRefreshCounter >= 20) {
+            duckRefreshCounter = 0;
+            duckManager.Apply(targetPid, desiredDuck);
         }
 
         if (waitResult == WAIT_TIMEOUT) {
@@ -663,7 +879,7 @@ int RunCaptureMode(DWORD targetPid) {
             continue;
         }
 
-        if (waitResult != WAIT_OBJECT_0 + 1) {
+        if (waitResult != WAIT_OBJECT_0 + 2) {
             break;
         }
 
@@ -681,12 +897,24 @@ int RunCaptureMode(DWORD targetPid) {
 
             if (numFrames > 0) {
                 const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || pData == nullptr;
-                if (!usingFloat48) {
+                const int activeDuck = g_duckPercent.load();
+                if (captureFmt == CaptureFmt::Pcm16k) {
                     if (silent) {
                         outBuf.assign(numFrames, 0);
                         std::fwrite(outBuf.data(), sizeof(int16_t), outBuf.size(), stdout);
                     } else {
                         std::fwrite(pData, sizeof(int16_t), numFrames, stdout);
+                    }
+                } else if (captureFmt == CaptureFmt::Float16k) {
+                    outBuf.clear();
+                    outBuf.reserve(numFrames);
+                    const float* fData = reinterpret_cast<const float*>(pData);
+                    for (UINT32 i = 0; i < numFrames; ++i) {
+                        float sample = silent ? 0.0f : fData[i];
+                        outBuf.push_back(applyFloatSampleWithMakeup(sample, activeDuck));
+                    }
+                    if (!outBuf.empty()) {
+                        std::fwrite(outBuf.data(), sizeof(int16_t), outBuf.size(), stdout);
                     }
                 } else {
                     outBuf.clear();
@@ -697,7 +925,7 @@ int RunCaptureMode(DWORD targetPid) {
                         accum48k += mono;
                         accum48kCount += 1;
                         if (accum48kCount == 3) {
-                            outBuf.push_back(FloatToInt16(accum48k / 3.0f));
+                            outBuf.push_back(applyFloatSampleWithMakeup(accum48k / 3.0f, activeDuck));
                             accum48k = 0.0f;
                             accum48kCount = 0;
                         }
@@ -713,6 +941,7 @@ int RunCaptureMode(DWORD targetPid) {
         }
     }
 
+    duckManager.RestoreAll();
     audioClient->Stop();
     if (mmcssHandle) AvRevertMmThreadCharacteristics(mmcssHandle);
     SetEvent(stopEvent);
@@ -723,6 +952,7 @@ int RunCaptureMode(DWORD targetPid) {
     CloseHandle(stopEvent);
     CloseHandle(doneEvent);
     CloseHandle(sampleReadyEvent);
+    CloseHandle(duckEvent);
     CoUninitialize();
     return 0;
 }
@@ -741,6 +971,11 @@ int main(int argc, char* argv[]) {
             excludePid = static_cast<DWORD>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--pid") == 0 && i + 1 < argc) {
             targetPid = static_cast<DWORD>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (std::strcmp(argv[i], "--duck") == 0 && i + 1 < argc) {
+            int val = std::atoi(argv[++i]);
+            if (val < 0) val = 0;
+            if (val > 100) val = 100;
+            g_duckPercent.store(val);
         }
     }
 

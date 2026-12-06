@@ -42,6 +42,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   stopAppAudioCapture: (): Promise<void> =>
     ipcRenderer.invoke('app-audio:stop'),
 
+  setAppAudioDuckVolume: (percent: number): Promise<void> =>
+    ipcRenderer.invoke('app-audio:set-duck', percent),
+
   onAppAudioChunk: (callback: (chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void): (() => void) => {
     const handler = (_: IpcRendererEvent, chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => callback(chunk);
     ipcRenderer.on('app-audio:chunk', handler);

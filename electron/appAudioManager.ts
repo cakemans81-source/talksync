@@ -130,6 +130,19 @@ export async function listCaptureApps(
 export class AppAudioCaptureManager {
   private child: ChildProcessWithoutNullStreams | null = null;
   private stopping = false;
+  private duckPercent = 100;
+
+  setDuckPercent(percent: number): void {
+    const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(percent) ? percent : 100)));
+    this.duckPercent = clamped;
+    if (this.child && !this.stopping && this.child.stdin.writable) {
+      try {
+        this.child.stdin.write(`VOL ${clamped}\n`);
+      } catch {
+        // ignore pipe write race during teardown
+      }
+    }
+  }
 
   stop(): void {
     const proc = this.child;
@@ -141,11 +154,15 @@ export class AppAudioCaptureManager {
     } catch {
       // ignore
     }
-    try {
-      proc.kill();
-    } catch {
-      // ignore
-    }
+    setTimeout(() => {
+      try {
+        if (proc.exitCode === null) {
+          proc.kill();
+        }
+      } catch {
+        // ignore
+      }
+    }, 400).unref();
   }
 
   async start(
@@ -167,7 +184,7 @@ export class AppAudioCaptureManager {
     }
 
     return new Promise((resolve) => {
-      const proc = spawn(exePath, ['--pid', String(pid)], {
+      const proc = spawn(exePath, ['--pid', String(pid), '--duck', String(this.duckPercent)], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });

@@ -2,6 +2,7 @@
 
 import type { BrowserTabAudioCaptureState } from '@/hooks/useBrowserTabAudioCapture';
 import { LIVE_VOICES } from '@/components/studio/GeminiLivePanel';
+import { SourceVolumeControlBar } from '@/components/audio/SourceVolumeControlBar';
 
 export type BrowserTabLiveTranslateState =
   | 'idle'
@@ -26,8 +27,13 @@ type BrowserTabTranslatePanelProps = {
   authMissingLabel?: string;
   dubbingEnabled?: boolean;
   liveVoice?: string;
+  sourceVolumePercent?: number;
+  sourceMuted?: boolean;
+  canControlSourceVolume?: boolean;
   onVoiceChange?: (voice: string) => void;
   onToggleDubbing?: (enabled: boolean) => void;
+  onToggleSourceMute?: () => void;
+  onSourceVolumeChange?: (percent: number) => void;
   onStartCapture: () => void;
   onStopCapture: () => void;
   onStartTranslate: () => void;
@@ -47,8 +53,13 @@ export function BrowserTabTranslatePanel({
   authMissingLabel = 'API 키 필요',
   dubbingEnabled = true,
   liveVoice = 'auto',
+  sourceVolumePercent = 20,
+  sourceMuted = false,
+  canControlSourceVolume,
   onVoiceChange,
   onToggleDubbing,
+  onToggleSourceMute,
+  onSourceVolumeChange,
   onStartCapture,
   onStopCapture,
   onStartTranslate,
@@ -172,6 +183,21 @@ export function BrowserTabTranslatePanel({
           </button>
         )}
       </div>
+
+      {dubbingEnabled && onToggleSourceMute && onSourceVolumeChange && (
+        <SourceVolumeControlBar
+          volumePercent={sourceVolumePercent}
+          muted={sourceMuted}
+          accent="blue"
+          unsupportedHint={
+            isSharing && canControlSourceVolume === false
+              ? '[Chrome 탭] 단위로 공유하면 원음 음소거·볼륨 조절을 사용할 수 있습니다.'
+              : undefined
+          }
+          onToggleMute={onToggleSourceMute}
+          onChangeVolume={onSourceVolumeChange}
+        />
+      )}
 
       {error && (
         <div className="px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
