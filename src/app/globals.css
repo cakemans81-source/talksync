@@ -52,10 +52,6 @@
   --font-label: var(--font-be-vietnam-pro), sans-serif;
 }
 
-.material-symbols-outlined {
-  font-variation-settings: 'FILL' 0, 'wght' 200, 'GRAD' 0, 'opsz' 24;
-}
-
 .text-kern-tight { letter-spacing: -0.05em; }
 .text-kern-wide { letter-spacing: 0.1em; }
 

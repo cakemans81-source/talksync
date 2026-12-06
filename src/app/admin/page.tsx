@@ -27,8 +27,11 @@ type ForbiddenState = {
   hasAnyAdmin: boolean;
 };
 
+const ADMIN_USERS_PER_PAGE = 25;
+
 export default function AdminPage() {
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [unauthenticated, setUnauthenticated] = useState(false);
   const [forbidden, setForbidden] = useState<ForbiddenState | null>(null);
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
@@ -37,6 +40,7 @@ export default function AdminPage() {
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const hasOverviewRef = useRef(false);
   const lastFocusRefreshRef = useRef(0);
 
   useEffect(() => {
@@ -55,13 +59,28 @@ export default function AdminPage() {
   const [graceSecondsInput, setGraceSecondsInput] = useState('5');
   const [managedEnabledInput, setManagedEnabledInput] = useState(true);
 
-  // 탭 3: 회원 검색 & 수동 조정 입력
+  // 탭 3: 회원 검색 & 서버 페이지네이션 & 수동 조정 입력
   const [userSearch, setUserSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [userPage, setUserPage] = useState(1);
   const [customMinutesMap, setCustomMinutesMap] = useState<Record<string, string>>({});
   const [customReason, setCustomReason] = useState('관리자 보너스 지급');
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const trimmed = userSearch.trim();
+      setAppliedSearch((prev) => (prev === trimmed ? prev : trimmed));
+      setUserPage(1);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [userSearch]);
+
   const loadOverview = useCallback(async () => {
-    setLoading(true);
+    if (!hasOverviewRef.current) {
+      setLoading(true);
+    } else {
+      setRefreshing(true);
+    }
     setUnauthenticated(false);
     setForbidden(null);
 
@@ -71,14 +90,21 @@ export default function AdminPage() {
     } = await supabase.auth.getUser();
 
     if (!user) {
+      hasOverviewRef.current = false;
       setUnauthenticated(true);
       setOverview(null);
       setLoading(false);
+      setRefreshing(false);
       return;
     }
 
-    const res = await fetchAdminOverview();
+    const res = await fetchAdminOverview({
+      search: appliedSearch,
+      page: userPage,
+      perPage: ADMIN_USERS_PER_PAGE,
+    });
     if (!res.ok) {
+      hasOverviewRef.current = false;
       if (res.code === 'UNAUTHORIZED') {
         setUnauthenticated(true);
       } else if (res.code === 'NOT_ADMIN') {
@@ -92,9 +118,11 @@ export default function AdminPage() {
       }
       setOverview(null);
       setLoading(false);
+      setRefreshing(false);
       return;
     }
 
+    hasOverviewRef.current = true;
     setOverview(res);
     setTossClientInput(res.config.tossClientKey);
     setLiveModelInput(res.config.liveModel);
@@ -103,7 +131,8 @@ export default function AdminPage() {
     setGraceSecondsInput(String(Math.round(res.config.graceMs / 1000)));
     setManagedEnabledInput(res.config.managedEnabled);
     setLoading(false);
-  }, []);
+    setRefreshing(false);
+  }, [appliedSearch, userPage]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -274,14 +303,7 @@ export default function AdminPage() {
     await loadOverview();
   }
 
-  const filteredUsers = useMemo(() => {
-    const rows = overview?.users ?? [];
-    const q = userSearch.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (u) => u.email.toLowerCase().includes(q) || u.id.toLowerCase().includes(q)
-    );
-  }, [overview?.users, userSearch]);
+  const filteredUsers = useMemo(() => overview?.users ?? [], [overview?.users]);
 
   const bootstrapSql = forbidden
     ? `insert into public.admin_users (user_id, email, role)\nvalues ('${forbidden.userId}', '${forbidden.email}', 'super_admin')\non conflict (user_id) do update set role = 'super_admin';`
@@ -811,6 +833,38 @@ export default function AdminPage() {
                     </tbody>
                   </table>
                 </div>
+
+                {overview.pagination && (
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-zinc-100 text-xs text-zinc-500 flex-wrap">
+                    <span>
+                      {overview.pagination.page} / {overview.pagination.totalPages} 페이지 · 총{' '}
+                      {overview.pagination.matchedUsers.toLocaleString('ko-KR')}명 검색됨
+                      {refreshing ? ' (불러오는 중...)' : ''}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy || refreshing || overview.pagination.page <= 1}
+                        onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 font-medium"
+                      >
+                        이전
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || refreshing || overview.pagination.page >= overview.pagination.totalPages}
+                        onClick={() =>
+                          setUserPage((p) =>
+                            Math.min(overview.pagination?.totalPages ?? p + 1, p + 1)
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 font-medium"
+                      >
+                        다음
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

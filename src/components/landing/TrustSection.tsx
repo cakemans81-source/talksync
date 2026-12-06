@@ -1,4 +1,5 @@
 import type { Dict } from '@/app/[locale]/dictionaries';
+import { LandingIcon } from '@/components/landing/LandingIcon';
 
 // ── 다국어 dict를 받아 렌더링하는 버전 (i18n 랜딩 페이지용) ──
 export function LocalizedTrustSection({ dict }: { dict: Dict['trust'] }) {
@@ -25,7 +26,7 @@ export function LocalizedTrustSection({ dict }: { dict: Dict['trust'] }) {
             className="p-10 border-b md:border-b-0 border-r-0 md:border-r border-[#E5E5E5] last:border-r-0 last:border-b-0 flex flex-col gap-5 group hover:bg-[#fafafa] transition-colors duration-300"
           >
             <div className="flex items-start justify-between">
-              <span className="material-symbols-outlined text-primary text-3xl">{card.icon}</span>
+              <LandingIcon name={card.icon} className="w-8 h-8 text-primary" />
               <span className="font-label text-[9px] tracking-widest uppercase bg-primary/10 text-primary px-2 py-1 leading-none">
                 {card.badge}
               </span>
@@ -115,9 +116,7 @@ export function TrustSection() {
           >
             {/* 아이콘 + 배지 */}
             <div className="flex items-start justify-between">
-              <span className="material-symbols-outlined text-primary text-3xl">
-                {card.icon}
-              </span>
+              <LandingIcon name={card.icon} className="w-8 h-8 text-primary" />
               <span className="font-label text-[9px] tracking-widest uppercase bg-primary/10 text-primary px-2 py-1 leading-none">
                 {card.badge}
               </span>

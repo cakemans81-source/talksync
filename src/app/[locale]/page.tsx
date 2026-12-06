@@ -1,12 +1,90 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getDictionary, hasLocale, type Locale } from './dictionaries';
 import { LanguageSwitcher } from '@/components/landing/LanguageSwitcher';
 import { DesktopLaunchButton } from '@/components/landing/DesktopLaunchButton';
+import { LandingIcon } from '@/components/landing/LandingIcon';
 import { LocalizedTrustSection } from '@/components/landing/TrustSection';
 
 import { BUSINESS_INFO } from '@/lib/businessInfo';
 import { WINDOWS_INSTALLER_URL as DOWNLOAD_URL } from '@/lib/release';
+
+const LOCALE_META: Record<
+  Locale,
+  { title: string; description: string; ogLocale: string }
+> = {
+  ko: {
+    title: 'TalkSync | 실시간 AI 양방향 음성 통역 · 목소리 복제',
+    description:
+      '언어의 경계 없이, 대화하다. 70개 이상 언어를 2초 미만 지연과 본인 음색 복제로 통역하는 WeChat·Teams·Zoom·웹 동시통역 스튜디오.',
+    ogLocale: 'ko_KR',
+  },
+  en: {
+    title: 'TalkSync | Real-time AI Bidirectional Voice Translation',
+    description:
+      'Converse beyond language. Sub-2s real-time speech-to-speech translation with instant voice replication for WeChat, Teams, Zoom, and Web.',
+    ogLocale: 'en_US',
+  },
+  zh: {
+    title: 'TalkSync | 实时 AI 双向语音同声传译 · 音色复刻',
+    description:
+      '跨越语言，自由对话。支持 70+ 种语言的 2 秒内超低延迟实时语音互译与本人音色还原，适用于 WeChat、Teams 与 Zoom。',
+    ogLocale: 'zh_CN',
+  },
+  de: {
+    title: 'TalkSync | KI-Echtzeit-Sprachübersetzung & Stimmreplikation',
+    description:
+      'Reden ohne Sprachgrenzen. Bidirektionale Live-Sprachübersetzung unter 2 Sekunden mit Echtzeit-Stimmreplikation für WeChat, Teams und Zoom.',
+    ogLocale: 'de_DE',
+  },
+};
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  if (!hasLocale(locale)) return {};
+  const meta = LOCALE_META[locale];
+  return {
+    title: { absolute: meta.title },
+    description: meta.description,
+    alternates: {
+      canonical: `/${locale}`,
+      languages: {
+        ko: '/ko',
+        en: '/en',
+        zh: '/zh',
+        de: '/de',
+        'x-default': '/ko',
+      },
+    },
+    openGraph: {
+      type: 'website',
+      siteName: 'TalkSync',
+      locale: meta.ogLocale,
+      url: `/${locale}`,
+      title: meta.title,
+      description: meta.description,
+      images: [
+        {
+          url: '/og-image.png',
+          width: 1200,
+          height: 630,
+          alt: 'TalkSync — Real-time AI Voice Translation',
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: meta.title,
+      description: meta.description,
+      images: ['/og-image.png'],
+    },
+  };
+}
 
 export default async function LocalePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -73,7 +151,9 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
             <img
               alt="Two high-fashion figures in silhouette facing each other"
               className="w-full h-full object-cover grayscale contrast-125 opacity-90 group-hover:scale-105 transition-transform duration-1000"
-              src="https://lh3.googleusercontent.com/aida-public/AB6AXuBA6SWA9pkAZlfPT2HfgH8dui9JbUTdjAFhqw0pugFvWPHs8vXW0lb1vJbD7XXWaZEwNW15gwx2XzIXTdWULyiK9ZixZC4CVfJfDmiWIE5O5ViYNYykNlOI7_msfejEgy1SX7wxXSNrgFpLFIgVhcmPq-HzbGeS_Ki44EOuNRdUs7tR9RnmaN_U__jbvunUCch9aCt9xxlyNRtNVPl6GwT1eb8mT-UP37rkAUegdu1eNuWNNHZZ2TSQjCULeoB3tE46tds_GZuXAeM"
+              src="/images/hero-editorial.png"
+              loading="eager"
+              decoding="async"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent opacity-40" />
             <div className="absolute bottom-8 left-8 flex items-end gap-1">
@@ -88,7 +168,7 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
         <section id="features" className="py-24 px-8 max-w-[1440px] mx-auto grid grid-cols-1 md:grid-cols-4 gap-0 border-t border-[#E5E5E5]">
           {d.features.map((card, i) => (
             <div key={i} className="p-10 border-r border-[#E5E5E5] last:border-r-0 hover:bg-white transition-colors">
-              <span className="material-symbols-outlined text-primary mb-8 block">{card.icon}</span>
+              <LandingIcon name={card.icon} className="w-6 h-6 text-primary mb-8 block" />
               <h3 className="font-headline text-lg font-normal mb-4">{card.title}</h3>
               <p className="font-body text-sm text-outline leading-relaxed">{card.desc}</p>
             </div>
@@ -105,7 +185,7 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
             {d.process.steps.map((step) => (
               <div key={step.num} className="flex flex-col gap-6">
                 <span className="font-headline text-6xl text-outline-variant opacity-20 font-extralight">{step.num}</span>
-                <span className="material-symbols-outlined text-3xl">{step.icon}</span>
+                <LandingIcon name={step.icon} className="w-8 h-8 text-on-background" />
                 <h4 className="font-headline text-xl font-light">{step.title}</h4>
                 <p className="text-sm text-outline leading-relaxed max-w-xs">{step.desc}</p>
               </div>
@@ -125,7 +205,7 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
           <div className="grid grid-cols-1 md:grid-cols-3 gap-0 border border-[#E5E5E5] mb-20">
             {d.free.items.map((item, i) => (
               <div key={i} className="p-10 border-r border-[#E5E5E5] last:border-r-0 flex flex-col gap-4">
-                <span className="material-symbols-outlined text-primary text-3xl">{item.icon}</span>
+                <LandingIcon name={item.icon} className="w-8 h-8 text-primary" />
                 <h3 className="font-headline text-lg font-normal">{item.title}</h3>
                 <p className="font-body text-sm text-outline leading-relaxed">{item.desc}</p>
               </div>

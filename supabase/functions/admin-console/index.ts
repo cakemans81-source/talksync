@@ -174,62 +174,53 @@ Deno.serve(async (req: Request) => {
 
     // ── 1. overview ────────────────────────────────────────────────
     if (action === 'overview') {
+      const search = typeof body.search === 'string' ? body.search.trim().slice(0, 120) : '';
+      const page = Math.max(1, Math.floor(Number(body.page) || 1));
+      const perPage = Math.min(100, Math.max(1, Math.floor(Number(body.perPage) || 25)));
+
       const [
         cfgRes,
         geminiStatus,
         tossSecretStatus,
-        usersPage,
-        walletsRes,
-        adminsRes,
+        dashboardRes,
         paymentsRes,
         ledgerRes,
-        activeHoldsRes,
       ] = await Promise.all([
         supabaseAdmin.from('service_config').select('*').eq('id', 1).maybeSingle(),
         getSecretStatus(supabaseAdmin, 'GEMINI_API_KEY'),
         getSecretStatus(supabaseAdmin, 'TOSS_SECRET_KEY'),
-        supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 50 }),
-        supabaseAdmin.from('wallets').select('*'),
-        supabaseAdmin.from('admin_users').select('*'),
-        supabaseAdmin.from('payments').select('*').order('created_at', { ascending: false }).limit(25),
-        supabaseAdmin.from('usage_ledger').select('*').order('created_at', { ascending: false }).limit(40),
-        supabaseAdmin.from('live_session_holds').select('id', { count: 'exact', head: true }).eq('status', 'held'),
+        supabaseAdmin.rpc('admin_query_dashboard', {
+          p_search: search,
+          p_page: page,
+          p_per_page: perPage,
+        }),
+        supabaseAdmin.from('payments').select('*').order('created_at', { ascending: false }).limit(50),
+        supabaseAdmin.from('usage_ledger').select('*').order('created_at', { ascending: false }).limit(50),
       ]);
 
-      const walletMap = new Map<string, Record<string, unknown>>();
-      for (const w of walletsRes.data ?? []) {
-        walletMap.set(String(w.user_id), w as Record<string, unknown>);
+      if (dashboardRes.error) {
+        console.error('[admin-console] admin_query_dashboard error:', dashboardRes.error);
+        return reply(
+          { ok: false, code: 'DASHBOARD_QUERY_FAILED', error: dashboardRes.error.message },
+          500
+        );
       }
 
-      const adminMap = new Map<string, Record<string, unknown>>();
-      for (const a of adminsRes.data ?? []) {
-        adminMap.set(String(a.user_id), a as Record<string, unknown>);
-      }
-
-      const users = (usersPage.data?.users ?? []).map((u) => {
-        const w = walletMap.get(u.id);
-        const a = adminMap.get(u.id);
-        return {
-          id: u.id,
-          email: u.email ?? '',
-          provider: String(u.app_metadata?.provider ?? 'email'),
-          createdAt: u.created_at,
-          lastSignInAt: u.last_sign_in_at ?? null,
-          balanceSeconds: Number(w?.balance_seconds ?? 0),
-          trialGranted: Boolean(w?.trial_granted ?? false),
-          totalPurchasedSeconds: Number(w?.total_purchased_seconds ?? 0),
-          totalUsedSeconds: Number(w?.total_used_seconds ?? 0),
-          isAdmin: Boolean(a),
-          adminRole: a?.role ? String(a.role) : null,
+      const dashboard = (dashboardRes.data ?? {}) as {
+        stats?: {
+          totalUsers?: number;
+          totalRevenueKrw?: number;
+          totalUsedMinutes?: number;
+          activeHoldsCount?: number;
         };
-      });
-
-      const donePayments = (paymentsRes.data ?? []).filter((p) => p.status === 'DONE');
-      const totalRevenueKrw = donePayments.reduce((acc, p) => acc + Number(p.amount_krw ?? 0), 0);
-      const totalUsedSeconds = Array.from(walletMap.values()).reduce(
-        (acc, w) => acc + Number(w.total_used_seconds ?? 0),
-        0
-      );
+        pagination?: {
+          page?: number;
+          perPage?: number;
+          matchedUsers?: number;
+          totalPages?: number;
+        };
+        users?: unknown[];
+      };
 
       const cfg = (cfgRes.data ?? {}) as Record<string, unknown>;
 
@@ -254,12 +245,18 @@ Deno.serve(async (req: Request) => {
           tossSecretKey: tossSecretStatus,
         },
         stats: {
-          totalUsers: users.length,
-          totalRevenueKrw,
-          totalUsedMinutes: Math.round(totalUsedSeconds / 60),
-          activeHoldsCount: activeHoldsRes.count ?? 0,
+          totalUsers: Number(dashboard.stats?.totalUsers ?? 0),
+          totalRevenueKrw: Number(dashboard.stats?.totalRevenueKrw ?? 0),
+          totalUsedMinutes: Number(dashboard.stats?.totalUsedMinutes ?? 0),
+          activeHoldsCount: Number(dashboard.stats?.activeHoldsCount ?? 0),
         },
-        users,
+        pagination: {
+          page: Number(dashboard.pagination?.page ?? page),
+          perPage: Number(dashboard.pagination?.perPage ?? perPage),
+          matchedUsers: Number(dashboard.pagination?.matchedUsers ?? 0),
+          totalPages: Number(dashboard.pagination?.totalPages ?? 1),
+        },
+        users: Array.isArray(dashboard.users) ? dashboard.users : [],
         payments: (paymentsRes.data ?? []).map((p) => ({
           id: p.id,
           userId: p.user_id,

@@ -55,6 +55,13 @@ export type AdminLedgerRow = {
   createdAt: string;
 };
 
+export type AdminPagination = {
+  page: number;
+  perPage: number;
+  matchedUsers: number;
+  totalPages: number;
+};
+
 export type AdminOverviewResponse = {
   ok: true;
   admin: {
@@ -73,6 +80,7 @@ export type AdminOverviewResponse = {
     totalUsedMinutes: number;
     activeHoldsCount: number;
   };
+  pagination?: AdminPagination;
   users: AdminUserRow[];
   payments: AdminPaymentRow[];
   ledger: AdminLedgerRow[];
@@ -150,8 +158,12 @@ async function invokeAdminConsole<T>(
   }
 }
 
-export function fetchAdminOverview() {
-  return invokeAdminConsole<AdminOverviewResponse>('overview');
+export function fetchAdminOverview(params?: {
+  search?: string;
+  page?: number;
+  perPage?: number;
+}) {
+  return invokeAdminConsole<AdminOverviewResponse>('overview', params ?? {});
 }
 
 export function saveAdminSecrets(params: {

@@ -15,8 +15,48 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "TalkSync | Real-time AI Voice Translation",
-  description: "언어의 경계 없이, 대화하다. Real-time AI Voice Translation.",
+  metadataBase: new URL("https://talksync-nu.vercel.app"),
+  applicationName: "TalkSync",
+  title: {
+    default: "TalkSync | 실시간 AI 양방향 음성 통역 · 목소리 복제",
+    template: "%s | TalkSync",
+  },
+  description:
+    "언어의 경계 없이, 대화하다. WeChat · Teams · Zoom · 웹을 위한 실시간 AI 양방향 동시통역 & 본인 목소리 복제 스튜디오.",
+  alternates: {
+    canonical: "/",
+    languages: {
+      ko: "/ko",
+      en: "/en",
+      zh: "/zh",
+      de: "/de",
+      "x-default": "/ko",
+    },
+  },
+  openGraph: {
+    type: "website",
+    siteName: "TalkSync",
+    locale: "ko_KR",
+    url: "/",
+    title: "TalkSync | 실시간 AI 양방향 음성 통역 · 목소리 복제",
+    description:
+      "언어의 경계 없이, 대화하다. 70개 이상 언어를 2초 미만 지연과 본인 음색 복제로 통역합니다.",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "TalkSync — Real-time AI Voice Translation",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "TalkSync | 실시간 AI 양방향 음성 통역 · 목소리 복제",
+    description:
+      "WeChat · Teams · Zoom · 웹을 위한 실시간 AI 양방향 동시통역 & 본인 목소리 복제 스튜디오.",
+    images: ["/og-image.png"],
+  },
 };
 
 export default function RootLayout({
@@ -29,14 +69,6 @@ export default function RootLayout({
       lang="ko"
       className={`${manrope.variable} ${beVietnamPro.variable} h-full antialiased`}
     >
-      <head>
-        {/* Material Symbols 아이콘 폰트 — App Router 루트 레이아웃이라 전 페이지 공통 적용됨 (Pages Router 전용 규칙 오탐) */}
-        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
-        />
-      </head>
       <body className="min-h-full flex flex-col bg-surface text-on-background font-body">
         {children}
       </body>

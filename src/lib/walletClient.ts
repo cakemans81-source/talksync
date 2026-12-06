@@ -7,6 +7,12 @@ import { PRODUCTION_WEB_URL } from './release';
 import { normalizeGeminiLiveTranslateModelId } from './geminiModels';
 import { getSupabaseClient } from './supabase';
 
+let cachedAccessToken: string | null = null;
+
+export function syncWalletAccessToken(token: string | null): void {
+  cachedAccessToken = token;
+}
+
 export type WalletSnapshot = {
   userId: string;
   balanceSeconds: number;
@@ -124,6 +130,7 @@ export async function fetchOrInitWallet(): Promise<FetchWalletResult> {
       data: { session },
     } = await supabase.auth.getSession();
 
+    cachedAccessToken = session?.access_token ?? null;
     if (!session) {
       return { status: 'unauthenticated' };
     }
@@ -173,13 +180,15 @@ export async function fetchOrInitWallet(): Promise<FetchWalletResult> {
 
 async function callEdgeFunction<T>(
   functionName: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  options?: { keepalive?: boolean }
 ): Promise<{ ok: true; data: T } | { ok: false; code: string; error: string }> {
   const supabase = getSupabaseClient();
   const {
     data: { session },
   } = await supabase.auth.getSession();
 
+  cachedAccessToken = session?.access_token ?? null;
   if (!session?.access_token) {
     return { ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' };
   }
@@ -193,6 +202,7 @@ async function callEdgeFunction<T>(
   try {
     const res = await fetch(`${supabaseUrl}/functions/v1/${functionName}`, {
       method: 'POST',
+      keepalive: options?.keepalive,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${session.access_token}`,
@@ -267,10 +277,35 @@ export async function settleLiveSessionHold(
     chargedSeconds: number;
     refundedSeconds: number;
     balanceSeconds: number;
-  }>('settle-live-session', { holdId, forceFullRefund });
+  }>('settle-live-session', { holdId, forceFullRefund }, { keepalive: true });
 
   if (!res.ok) return res;
   return res.data;
+}
+
+export function settleLiveSessionHoldKeepalive(
+  holdId: string,
+  forceFullRefund = false
+): void {
+  const token = cachedAccessToken;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!holdId || !token || !supabaseUrl || !anonKey) return;
+
+  try {
+    void fetch(`${supabaseUrl}/functions/v1/settle-live-session`, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        apikey: anonKey,
+      },
+      body: JSON.stringify({ holdId, forceFullRefund }),
+    }).catch(() => {});
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function confirmTossPayment(params: {

@@ -12,6 +12,8 @@ import {
   getWebBillingUrl,
   mintLiveSessionToken,
   settleLiveSessionHold,
+  settleLiveSessionHoldKeepalive,
+  syncWalletAccessToken,
   type WalletSnapshot,
 } from '@/lib/walletClient';
 import { extractUserAuthProfile, type UserAuthProfile } from '@/lib/authSafeguards';
@@ -130,6 +132,9 @@ export function useManagedLiveSession({
     void refreshWallet();
 
     const supabase = getSupabaseClient();
+    void supabase.auth.getSession().then(({ data }) => {
+      syncWalletAccessToken(data.session?.access_token ?? null);
+    });
     void supabase.auth.getUser().then(({ data }) => {
       if (data.user) {
         setAuthProfile(extractUserAuthProfile(data.user));
@@ -139,6 +144,7 @@ export function useManagedLiveSession({
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
+      syncWalletAccessToken(session?.access_token ?? null);
       if (session?.user) {
         setAuthProfile(extractUserAuthProfile(session.user));
       } else if (event === 'SIGNED_OUT') {
@@ -558,6 +564,23 @@ export function useManagedLiveSession({
     async (handlers: ChannelHandler) => acquireChannelSession('rx', handlers),
     [acquireChannelSession]
   );
+
+  // 탭/앱 비정상 종료(pagehide / beforeunload) 시 동기 keepalive 정산 호출
+  useEffect(() => {
+    const handleUnload = () => {
+      const ctx = activeRef.current;
+      if (ctx && !settlingRef.current) {
+        settleLiveSessionHoldKeepalive(ctx.holdId, !ctx.everReady);
+      }
+    };
+
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, []);
 
   // 언마운트 시 활성 홀드 정리
   useEffect(() => {
