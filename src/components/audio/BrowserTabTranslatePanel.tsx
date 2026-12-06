@@ -100,29 +100,13 @@ export function BrowserTabTranslatePanel({
                   : 'bg-zinc-300'
             }`}
           />
-          <span className="text-xs font-bold text-zinc-900 truncate">브라우저 탭 듣기</span>
-          <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full shrink-0">
+          <span className="text-xs font-bold text-zinc-900 whitespace-nowrap">브라우저 탭 듣기</span>
+          <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full truncate">
             자동감지 → {targetLanguageLabel}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {onVoiceChange && dubbingEnabled && (
-            <select
-              value={liveVoice}
-              onChange={(e) => onVoiceChange(e.target.value)}
-              disabled={isLiveConnecting || isLiveTranslating || isLiveStopping}
-              title="더빙 목소리 선택"
-              aria-label="더빙 목소리 선택"
-              className="ts-select h-7 max-w-[140px] px-2 text-[11px] rounded-lg text-zinc-700 font-medium"
-            >
-              {LIVE_VOICES.map((v) => (
-                <option key={v.name} value={v.name}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
           {onToggleDubbing && (
             <DubbingModeToggle
               enabled={dubbingEnabled}
@@ -138,10 +122,12 @@ export function BrowserTabTranslatePanel({
 
       {/* Row 2: 공유 상태 + 공유/통역 버튼 */}
       <div className="flex items-center gap-2">
-        <div className="ts-well flex-1 min-w-0 h-9 px-3 rounded-xl flex items-center text-xs text-zinc-600 font-medium truncate">
-          {isSharing && hasAudioTrack
-            ? sourceLabel || '브라우저/탭 오디오 연결됨'
-            : 'Meet · Teams 웹 · YouTube 탭을 공유해 주세요'}
+        <div className="ts-well flex-1 min-w-0 h-9 px-3 rounded-xl flex items-center text-xs text-zinc-600 font-medium">
+          <span className="truncate">
+            {isSharing && hasAudioTrack
+              ? sourceLabel || '브라우저/탭 오디오 연결됨'
+              : 'Meet · Teams 웹 · YouTube 탭을 공유해 주세요'}
+          </span>
         </div>
 
         {!isSharing ? (
@@ -192,19 +178,45 @@ export function BrowserTabTranslatePanel({
         )}
       </div>
 
-      {dubbingEnabled && onToggleSourceMute && onSourceVolumeChange && (
-        <SourceVolumeControlBar
-          volumePercent={sourceVolumePercent}
-          muted={sourceMuted}
-          accent="blue"
-          unsupportedHint={
-            isSharing && canControlSourceVolume === false
-              ? '[Chrome 탭] 단위로 공유하면 원음 음소거·볼륨 조절을 사용할 수 있습니다.'
-              : undefined
-          }
-          onToggleMute={onToggleSourceMute}
-          onChangeVolume={onSourceVolumeChange}
-        />
+      {dubbingEnabled && (onVoiceChange || (onToggleSourceMute && onSourceVolumeChange)) && (
+        <div className="ts-well rounded-xl px-2.5 py-2 space-y-1.5">
+          {onVoiceChange && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-zinc-500 whitespace-nowrap shrink-0">
+                더빙 음성
+              </span>
+              <select
+                value={liveVoice}
+                onChange={(e) => onVoiceChange(e.target.value)}
+                disabled={isLiveConnecting || isLiveTranslating || isLiveStopping}
+                title="더빙 목소리 선택"
+                aria-label="더빙 목소리 선택"
+                className="ts-select flex-1 min-w-0 h-7 px-2.5 text-[11px] rounded-lg text-zinc-800 font-medium"
+              >
+                {LIVE_VOICES.map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {onToggleSourceMute && onSourceVolumeChange && (
+            <SourceVolumeControlBar
+              embedded={Boolean(onVoiceChange)}
+              volumePercent={sourceVolumePercent}
+              muted={sourceMuted}
+              accent="blue"
+              unsupportedHint={
+                isSharing && canControlSourceVolume === false
+                  ? '[Chrome 탭] 단위로 공유하면 원음 음소거·볼륨 조절을 사용할 수 있습니다.'
+                  : undefined
+              }
+              onToggleMute={onToggleSourceMute}
+              onChangeVolume={onSourceVolumeChange}
+            />
+          )}
+        </div>
       )}
 
       {error && (

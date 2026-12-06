@@ -94,29 +94,13 @@ export function TargetAppTranslatePanel({
                   : 'bg-zinc-300'
             }`}
           />
-          <span className="text-xs font-bold text-zinc-900 truncate">상대방 듣기</span>
-          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full shrink-0">
+          <span className="text-xs font-bold text-zinc-900 whitespace-nowrap">상대방 듣기</span>
+          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full truncate">
             자동감지 → {targetLanguageLabel}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {onVoiceChange && dubbingEnabled && (
-            <select
-              value={liveVoice}
-              onChange={(e) => onVoiceChange(e.target.value)}
-              disabled={isConnecting || isTranslating || isStopping}
-              title="더빙 목소리 선택"
-              aria-label="더빙 목소리 선택"
-              className="ts-select h-7 max-w-[140px] px-2 text-[11px] rounded-lg text-zinc-700 font-medium"
-            >
-              {LIVE_VOICES.map((v) => (
-                <option key={v.name} value={v.name}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
           {onToggleDubbing && (
             <DubbingModeToggle
               enabled={dubbingEnabled}
@@ -191,14 +175,40 @@ export function TargetAppTranslatePanel({
         )}
       </div>
 
-      {dubbingEnabled && onToggleSourceMute && onSourceVolumeChange && (
-        <SourceVolumeControlBar
-          volumePercent={sourceVolumePercent}
-          muted={sourceMuted}
-          accent="emerald"
-          onToggleMute={onToggleSourceMute}
-          onChangeVolume={onSourceVolumeChange}
-        />
+      {dubbingEnabled && (onVoiceChange || (onToggleSourceMute && onSourceVolumeChange)) && (
+        <div className="ts-well rounded-xl px-2.5 py-2 space-y-1.5">
+          {onVoiceChange && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-zinc-500 whitespace-nowrap shrink-0">
+                더빙 음성
+              </span>
+              <select
+                value={liveVoice}
+                onChange={(e) => onVoiceChange(e.target.value)}
+                disabled={isConnecting || isTranslating || isStopping}
+                title="더빙 목소리 선택"
+                aria-label="더빙 목소리 선택"
+                className="ts-select flex-1 min-w-0 h-7 px-2.5 text-[11px] rounded-lg text-zinc-800 font-medium"
+              >
+                {LIVE_VOICES.map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {onToggleSourceMute && onSourceVolumeChange && (
+            <SourceVolumeControlBar
+              embedded={Boolean(onVoiceChange)}
+              volumePercent={sourceVolumePercent}
+              muted={sourceMuted}
+              accent="emerald"
+              onToggleMute={onToggleSourceMute}
+              onChangeVolume={onSourceVolumeChange}
+            />
+          )}
+        </div>
       )}
 
       {error && (

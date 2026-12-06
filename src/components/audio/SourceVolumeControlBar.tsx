@@ -10,6 +10,7 @@ export function SourceVolumeControlBar({
   volumePercent,
   muted,
   accent,
+  embedded = false,
   unsupportedHint,
   onToggleMute,
   onChangeVolume,
@@ -17,13 +18,20 @@ export function SourceVolumeControlBar({
   volumePercent: number;
   muted: boolean;
   accent: 'blue' | 'emerald';
+  embedded?: boolean;
   unsupportedHint?: string;
   onToggleMute: () => void;
   onChangeVolume: (percent: number) => void;
 }) {
   if (unsupportedHint) {
     return (
-      <div className="ts-well px-3 py-1.5 rounded-xl flex items-center gap-2 text-[11px] text-zinc-500">
+      <div
+        className={
+          embedded
+            ? 'flex items-center gap-1.5 text-[11px] text-zinc-500 pt-1 border-t border-zinc-200/70'
+            : 'ts-well px-3 py-1.5 rounded-xl flex items-center gap-2 text-[11px] text-zinc-500'
+        }
+      >
         <AlertIcon size={13} className="text-zinc-400" />
         <span>{unsupportedHint}</span>
       </div>
@@ -36,7 +44,13 @@ export function SourceVolumeControlBar({
   const muteActiveCls = accent === 'blue' ? 'ts-btn-blue' : 'ts-btn-emerald';
 
   return (
-    <div className="ts-well flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl">
+    <div
+      className={
+        embedded
+          ? 'flex items-center gap-2.5 pt-1.5 border-t border-zinc-200/70'
+          : 'ts-well flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl'
+      }
+    >
       <button
         type="button"
         onClick={onToggleMute}
