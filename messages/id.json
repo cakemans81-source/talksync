@@ -1,0 +1,123 @@
+{
+  "nav": {
+    "studio": "Studio Web",
+    "pricing": "Paket Waktu",
+    "download": "Unduh untuk Windows"
+  },
+  "hero": {
+    "headline": "Bicara Melampaui Batas Bahasa",
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "Unduh Aplikasi Windows",
+    "webCta": "Mulai di Browser (Gratis 10 Menit)"
+  },
+  "features": [
+    {
+      "icon": "translate",
+      "title": "Terjemahan Dua Arah Super Cepat",
+      "desc": "Penerjemahan suara simultan kurang dari 2 detik menjaga rapat WeChat, Teams, dan Zoom tetap lancar."
+    },
+    {
+      "icon": "public",
+      "title": "Deteksi Otomatis 70+ Bahasa",
+      "desc": "Mendeteksi bahasa Indonesia, Inggris, Korea, Mandarin, Jepang, dan 70+ bahasa dunia secara otomatis."
+    },
+    {
+      "icon": "settings_voice",
+      "title": "Replikasi Suara Secara Instan",
+      "desc": "Tanpa perlu rekaman awal, Gemini 4 meniru warna suara, intonasi, dan tempo bicara Anda secara langsung."
+    },
+    {
+      "icon": "verified_user",
+      "title": "Sulih Suara & Teks Tanpa Driver",
+      "desc": "Penangkapan audio per-aplikasi Windows WASAPI dan overlay takarir transparan langsung siap pakai."
+    }
+  ],
+  "process": {
+    "label": "PROCESS",
+    "steps": [
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "Input Suara",
+        "desc": "Berbicaralah secara alami dalam bahasa Anda sementara TalkSync memisahkan audio mikrofon dan aplikasi rapat."
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Terjemahan Langsung Gemini 4",
+        "desc": "Memadukan glosarium khusus dan konteks percakapan untuk terjemahan simultan akurat berlatensi sangat rendah."
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "Sulih Suara Asli & Takarir",
+        "desc": "Dengarkan suara terjemahan di headset Anda sementara lawan bicara mendengar terjemahan dengan timbre suara Anda."
+      }
+    ]
+  },
+  "free": {
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "Gratis 10 Menit saat Daftar, Bayar Sesuai Pemakaian",
+    "desc": "Tanpa langganan bulanan wajib — isi saldo waktu sesuai kebutuhan Anda.\nKoneksi di bawah 5 detik dikembalikan otomatis dan mode BYOK tetap tersedia.",
+    "items": [
+      {
+        "icon": "redeem",
+        "title": "Uji Coba Gratis 10 Menit",
+        "desc": "Masuk dengan Kakao atau Google untuk langsung mendapatkan 10 menit penerjemahan suara AI real-time."
+      },
+      {
+        "icon": "schedule",
+        "title": "Paket Waktu Fleksibel",
+        "desc": "Mulai dari paket 2 jam (9.900 KRW), dihitung presisi per detik setelah sesi berakhir dan berlaku selama 1 tahun."
+      },
+      {
+        "icon": "key",
+        "title": "Mendukung Mode BYOK",
+        "desc": "Punya Google Gemini API Key sendiri? Enkripsi secara lokal di perangkat Anda dan sambungkan langsung kapan saja."
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "Buka Studio Web untuk uji coba gratis 10 menit atau lihat pilihan Paket Waktu.",
+    "ctaStudio": "Buka Studio Web",
+    "ctaBilling": "Lihat Paket Waktu"
+  },
+  "trust": {
+    "eyebrow": "Trust & Security",
+    "headline": "Data Anda. Kami tidak mengetahuinya.",
+    "subDesc": "TalkSync mengutamakan privasi sejak tahap perancangan. Audio percakapan tidak pernah direkam di server kami.",
+    "cards": [
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "Isolasi Kunci Ketat",
+        "desc": "Kunci BYOK pribadi dienkripsi di penyimpanan lokal perangkat, sedangkan sesi berbayar hanya memakai token sementara.",
+        "detail": "AES-256 + Ephemeral Auth Token"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "Keamanan Desktop Terverifikasi",
+        "desc": "Pengemasan ASAR dan penandatanganan kode EV menjaga integritas aplikasi desktop dari modifikasi pihak ketiga.",
+        "detail": "asar + EV Code Signing"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "Tanpa Penyimpanan Audio",
+        "desc": "Audio yang ditangkap langsung dihapus dari memori sesaat setelah diterjemahkan — tidak pernah disimpan atau dilatih.",
+        "detail": "Memori dibersihkan seketika"
+      }
+    ],
+    "bannerLabel": "Zero-Knowledge Architecture",
+    "bannerSlogan": "Server tidak dapat mengetahui apa yang Anda bicarakan.",
+    "tags": ["Terenkripsi E2E", "Instant Voice Replication", "Tanpa Log Audio", "Terlindungi ASAR", "Penyimpanan Lokal"]
+  },
+  "interstitial": {
+    "headline": "GLOBAL DISCOURSE\nARCHIVED.",
+    "sub": "Beyond the Language Barrier"
+  },
+  "footer": {
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "견적온"]
+  }
+}

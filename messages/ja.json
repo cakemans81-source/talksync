@@ -1,0 +1,123 @@
+{
+  "nav": {
+    "studio": "Webスタジオ",
+    "pricing": "利用パス",
+    "download": "Windows版ダウンロード"
+  },
+  "hero": {
+    "headline": "言葉の壁を越えて、語り合う",
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "Windowsアプリをダウンロード",
+    "webCta": "ブラウザで今すぐ開始（10分無料）"
+  },
+  "features": [
+    {
+      "icon": "translate",
+      "title": "超低遅延の双方向同時通訳",
+      "desc": "話した瞬間、2秒未満の遅延で相手の言語へリアルタイム通訳。WeChat・Teams・Zoomの会議が途切れません。"
+    },
+    {
+      "icon": "public",
+      "title": "70以上の言語を自動認識",
+      "desc": "日本語・韓国語・英語・中国語など世界70以上の言語をリアルタイムで自動判別し、双方向に通訳します。"
+    },
+    {
+      "icon": "settings_voice",
+      "title": "ご自身の声質を即座に再現",
+      "desc": "事前録音なしでGemini 4が話者の声色・抑揚・話す速度をミラーリングし、あなたの声のまま外国語で届けます。"
+    },
+    {
+      "icon": "verified_user",
+      "title": "ドライバー不要の会議吹替・字幕",
+      "desc": "Windowsアプリ別WASAPIループバック録音と最前面の透過字幕オーバーレイで、複雑な設定なしにすぐ使えます。"
+    }
+  ],
+  "process": {
+    "label": "PROCESS",
+    "steps": [
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "音声入力",
+        "desc": "自分の言語で自然に話してください。TalkSyncがマイク音声と会議アプリの音声をリアルタイムで分離取得します。"
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Gemini 4 ライブ翻訳",
+        "desc": "製造・ビジネス専門用語プリセットと会話の文脈を反映し、超低遅延で正確な同時通訳を実行します。"
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "声質再現吹替・字幕出力",
+        "desc": "相手の発言はイヤホンへ日本語吹替・字幕で届き、あなたの発言は自分の声質のまま相手へ送信されます。"
+      }
+    ]
+  },
+  "free": {
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "登録後10分無料体験、その後は使った分だけ",
+    "desc": "月額サブスクリプションの縛りなく、必要な時間だけチャージして利用できます。\n5秒未満の接続は自動返金され、ご自身のAPIキー（BYOK）モードも併用可能です。",
+    "items": [
+      {
+        "icon": "redeem",
+        "title": "新規登録10分無料体験",
+        "desc": "KakaoまたはGoogleでログインすると、リアルタイムAI音声通訳10分が即時付与されます。"
+      },
+      {
+        "icon": "schedule",
+        "title": "柔軟な時間利用パス",
+        "desc": "2時間パス（9,900ウォン）から必要な分だけチャージし、1秒単位の精算・有効期間1年間で利用できます。"
+      },
+      {
+        "icon": "key",
+        "title": "BYOKモード対応",
+        "desc": "ご自身のGoogle Gemini APIキーをお持ちの場合、端末内に暗号化保存して直接接続することも可能です。"
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "今すぐWebスタジオで10分間の無料通訳を体験するか、時間利用パスをご確認ください。",
+    "ctaStudio": "Webスタジオを開く",
+    "ctaBilling": "時間パスを見る"
+  },
+  "trust": {
+    "eyebrow": "Trust & Security",
+    "headline": "あなたのデータに、私たちは触れません。",
+    "subDesc": "TalkSyncは設計段階からプライバシー保護を最優先としています。ユーザー音声をサーバーに記録することは一切ありません。",
+    "cards": [
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "厳格なキー分離",
+        "desc": "個人BYOKキーは端末内のローカルストレージに暗号化保存され、時間パス利用時は短命のエフェメラルトークンのみ発行します。",
+        "detail": "AES-256 + Ephemeral Auth Token"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "検証済みデスクトップセキュリティ",
+        "desc": "ASARアーカイブ梱包とEVコード署名済みバイナリにより、外部改ざんを防止した安全な実行環境を提供します。",
+        "detail": "asar梱包 + EVコード署名"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "音声データ即時破棄",
+        "desc": "取得された音声は通訳処理後ただちにメモリから解放され、録音・無断収集・AI学習には一切使用されません。",
+        "detail": "通訳後ただちにメモリ解放"
+      }
+    ],
+    "bannerLabel": "Zero-Knowledge Architecture",
+    "bannerSlogan": "サーバーはあなたの会話内容を知るすべがありません。",
+    "tags": ["E2E暗号化", "Instant Voice Replication", "音声ログ保存なし", "ASAR保護", "端末内ローカル保存"]
+  },
+  "interstitial": {
+    "headline": "GLOBAL DISCOURSE\nARCHIVED.",
+    "sub": "Beyond the Language Barrier"
+  },
+  "footer": {
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "견적온"]
+  }
+}

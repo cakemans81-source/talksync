@@ -1,0 +1,123 @@
+{
+  "nav": {
+    "studio": "Web Studio",
+    "pricing": "Gói Thời Gian",
+    "download": "Tải bản Windows"
+  },
+  "hero": {
+    "headline": "Trò chuyện vượt rào cản ngôn ngữ",
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "Tải ứng dụng Windows",
+    "webCta": "Dùng thử trên Web (Miễn phí 10 phút)"
+  },
+  "features": [
+    {
+      "icon": "translate",
+      "title": "Thông dịch hai chiều siêu nhanh",
+      "desc": "Phản hồi dịch giọng nói dưới 2 giây giúp cuộc họp WeChat, Teams và Zoom diễn ra tự nhiên không ngắt quãng."
+    },
+    {
+      "icon": "public",
+      "title": "Tự động nhận diện 70+ ngôn ngữ",
+      "desc": "Tự động phát hiện và thông dịch song phương theo thời gian thực hơn 70 ngôn ngữ toàn cầu."
+    },
+    {
+      "icon": "settings_voice",
+      "title": "Sao chép chất giọng tức thì",
+      "desc": "Không cần thu âm trước, Gemini 4 tái hiện âm sắc, ngữ điệu và tốc độ nói của chính bạn bằng ngoại ngữ."
+    },
+    {
+      "icon": "verified_user",
+      "title": "Lồng tiếng & Phụ đề không cần driver",
+      "desc": "Tách âm thanh từng ứng dụng Windows WASAPI cùng cửa sổ phụ đề trong suốt luôn nổi trên màn hình."
+    }
+  ],
+  "process": {
+    "label": "PROCESS",
+    "steps": [
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "Thu âm giọng nói",
+        "desc": "Nói tự nhiên bằng ngôn ngữ của bạn trong khi TalkSync tách riêng micro và âm thanh ứng dụng họp."
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Dịch trực tiếp Gemini 4",
+        "desc": "Kết hợp từ điển chuyên ngành và ngữ cảnh hội thoại để dịch song song chính xác với độ trễ tối thiểu."
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "Lồng tiếng giọng thật & Phụ đề",
+        "desc": "Tai nghe phát giọng dịch rõ ràng của đối phương còn phía bên kia nghe giọng dịch mang âm sắc của bạn."
+      }
+    ]
+  },
+  "free": {
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "Tặng 10 phút khi đăng ký, chỉ trả theo thời gian dùng",
+    "desc": "Không ép buộc gói thuê bao hàng tháng — chỉ nạp đúng số giờ bạn cần.\nCuộc gọi dưới 5 giây được hoàn tự động và hỗ trợ dùng API key cá nhân (BYOK).",
+    "items": [
+      {
+        "icon": "redeem",
+        "title": "10 phút trải nghiệm miễn phí",
+        "desc": "Đăng nhập bằng Kakao hoặc Google để nhận ngay 10 phút thông dịch AI theo thời gian thực."
+      },
+      {
+        "icon": "schedule",
+        "title": "Gói thời gian linh hoạt",
+        "desc": "Nạp từ gói 2 giờ (9.900 KRW), trừ chính xác từng giây sau mỗi phiên và có hạn sử dụng 1 năm."
+      },
+      {
+        "icon": "key",
+        "title": "Hỗ trợ chế độ BYOK",
+        "desc": "Bạn có sẵn Google Gemini API key? Mã hóa lưu trữ ngay trên thiết bị và kết nối trực tiếp bất cứ lúc nào."
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "Mở Web Studio để trải nghiệm 10 phút miễn phí hoặc xem bảng giá gói thời gian.",
+    "ctaStudio": "Mở Web Studio",
+    "ctaBilling": "Xem Gói Thời Gian"
+  },
+  "trust": {
+    "eyebrow": "Trust & Security",
+    "headline": "Dữ liệu của bạn, chúng tôi không lưu giữ.",
+    "subDesc": "TalkSync đặt quyền riêng tư làm nền tảng ngay từ thiết kế. Âm thanh hội thoại không bao giờ bị ghi lại trên máy chủ.",
+    "cards": [
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "Cô lập khóa nghiêm ngặt",
+        "desc": "Khóa BYOK cá nhân được mã hóa cục bộ trên thiết bị, còn phiên trả phí chỉ cấp Ephemeral token ngắn hạn.",
+        "detail": "AES-256 + Ephemeral Auth Token"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "Bảo mật ứng dụng chuẩn doanh nghiệp",
+        "desc": "Đóng gói ASAR cùng chứng chỉ EV Code Signing ngăn chặn mọi chỉnh sửa trái phép đối với bản cài đặt.",
+        "detail": "asar + EV Code Signing"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "Xử lý bộ nhớ không lưu vết",
+        "desc": "Dữ liệu âm thanh được giải phóng khỏi RAM ngay sau khi dịch, không ghi âm và không dùng để huấn luyện AI.",
+        "detail": "Giải phóng RAM ngay lập tức"
+      }
+    ],
+    "bannerLabel": "Zero-Knowledge Architecture",
+    "bannerSlogan": "Máy chủ hoàn toàn không thể biết bạn đã nói gì.",
+    "tags": ["Mã hóa E2E", "Instant Voice Replication", "Không lưu log âm thanh", "Bảo vệ ASAR", "Lưu trữ cục bộ"]
+  },
+  "interstitial": {
+    "headline": "GLOBAL DISCOURSE\nARCHIVED.",
+    "sub": "Beyond the Language Barrier"
+  },
+  "footer": {
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "견적온"]
+  }
+}

@@ -4,13 +4,13 @@ import "./globals.css";
 
 const manrope = Manrope({
   variable: "--font-manrope",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext", "vietnamese", "cyrillic"],
   weight: ["200", "300", "400", "500", "600", "700", "800"],
 });
 
 const beVietnamPro = Be_Vietnam_Pro({
   variable: "--font-be-vietnam-pro",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext", "vietnamese"],
   weight: ["100", "300", "400", "500", "700"],
 });
 
@@ -28,9 +28,18 @@ export const metadata: Metadata = {
     languages: {
       ko: "/ko",
       en: "/en",
+      ja: "/ja",
       zh: "/zh",
+      "zh-TW": "/zh-TW",
+      vi: "/vi",
+      th: "/th",
+      id: "/id",
+      es: "/es",
+      fr: "/fr",
       de: "/de",
-      "x-default": "/ko",
+      pt: "/pt",
+      ru: "/ru",
+      "x-default": "/en",
     },
   },
   openGraph: {

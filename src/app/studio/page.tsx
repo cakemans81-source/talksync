@@ -14,6 +14,10 @@ import {
   buildInstallerUrlForVersion,
   isSemverOlder,
 } from '@/lib/release';
+import {
+  loadInitialStudioLanguagePair,
+  saveStudioLanguagePair,
+} from '@/lib/localeAutoDetect';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { decryptApiKey, cacheApiKeyInSession, getCachedApiKey, clearCachedApiKey, saveKeyLocally, loadKeyLocally } from '@/lib/crypto';
 import { getSupabaseClient, getCurrentUser, loadEncryptedKey } from '@/lib/supabase';
@@ -355,6 +359,38 @@ export default function StudioPage() {
     appUpdateInfo?.latestVersion ?? minRequiredDesktopVersion ?? APP_VERSION;
   const forcedUpdateDownloadUrl =
     appUpdateInfo?.downloadUrl ?? buildInstallerUrlForVersion(forcedUpdateTargetVersion);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      const initial = loadInitialStudioLanguagePair();
+      setMicLang(initial.micLang);
+      setSysLang(initial.sysLang);
+    });
+  }, []);
+
+  const handleMicLangChange = useCallback(
+    (nextMic: string) => {
+      const nextSys = nextMic === sysLang ? micLang : sysLang;
+      setMicLang(nextMic);
+      if (nextSys !== sysLang) {
+        setSysLang(nextSys);
+      }
+      saveStudioLanguagePair(nextMic, nextSys);
+    },
+    [micLang, sysLang]
+  );
+
+  const handleSysLangChange = useCallback(
+    (nextSys: string) => {
+      const nextMic = nextSys === micLang ? sysLang : micLang;
+      setSysLang(nextSys);
+      if (nextMic !== micLang) {
+        setMicLang(nextMic);
+      }
+      saveStudioLanguagePair(nextMic, nextSys);
+    },
+    [micLang, sysLang]
+  );
 
   useEffect(() => {
     micLangRef.current = micLang;
@@ -1421,8 +1457,8 @@ export default function StudioPage() {
           overlayOpen={overlayState.open}
           overlayClickThrough={overlayState.clickThrough}
           overlayTranscriptOpen={Boolean(overlayState.transcriptOpen)}
-          onMicLangChange={setMicLang}
-          onSysLangChange={setSysLang}
+          onMicLangChange={handleMicLangChange}
+          onSysLangChange={handleSysLangChange}
           onToggleOverlay={() => void window.electronAPI?.toggleOverlay()}
           onToggleTranscriptOverlay={() => void window.electronAPI?.toggleTranscriptOverlay?.()}
           onUnlockOverlay={() => void window.electronAPI?.setOverlayClickThrough(false)}

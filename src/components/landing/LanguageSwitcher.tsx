@@ -1,22 +1,48 @@
 'use client';
 
+import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { LOCALES, type Locale } from '@/i18n/locales';
 
 const LOCALE_LABELS: Record<Locale, string> = {
   ko: '한국어',
   en: 'English',
-  zh: '中文',
+  ja: '日本語',
+  zh: '中文 (简体)',
+  'zh-TW': '中文 (繁體)',
+  vi: 'Tiếng Việt',
+  th: 'ไทย',
+  id: 'Bahasa Indonesia',
+  es: 'Español',
+  fr: 'Français',
   de: 'Deutsch',
+  pt: 'Português',
+  ru: 'Русский',
 };
 
 export function LanguageSwitcher({ current }: { current: Locale }) {
   const router = useRouter();
   const pathname = usePathname();
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('talksync_active_landing_locale', current);
+    } catch {
+      /* ignore */
+    }
+  }, [current]);
+
   function handleChange(e: React.ChangeEvent<HTMLSelectElement>) {
     const next = e.target.value as Locale;
-    // Replace current locale segment with new one
+
+    try {
+      document.cookie = `talksync_locale=${encodeURIComponent(next)}; path=/; max-age=31536000; SameSite=Lax`;
+      localStorage.setItem('talksync_preferred_locale', next);
+      sessionStorage.setItem('talksync_active_landing_locale', next);
+    } catch {
+      /* ignore */
+    }
+
     const segments = pathname.split('/');
     segments[1] = next;
     router.push(segments.join('/') || `/${next}`);

@@ -1,0 +1,123 @@
+{
+  "nav": {
+    "studio": "網頁工作台",
+    "pricing": "時數方案",
+    "download": "下載 Windows 版"
+  },
+  "hero": {
+    "headline": "跨越語言，自在對話",
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "下載 Windows 用戶端",
+    "webCta": "網頁版立即開始（免費 10 分鐘）"
+  },
+  "features": [
+    {
+      "icon": "translate",
+      "title": "超低延遲雙向即時口譯",
+      "desc": "開口後不到 2 秒即可啟動即時語音翻譯，讓 WeChat、Teams、Zoom 跨國會議流暢不中斷。"
+    },
+    {
+      "icon": "public",
+      "title": "自動偵測 70+ 種語言",
+      "desc": "支援繁體中文、簡體中文、英語、日語、韓語等超過 70 種語言，自動辨識語種並即時雙向翻譯。"
+    },
+    {
+      "icon": "settings_voice",
+      "title": "即時還原說話者真實音色",
+      "desc": "無需預先錄音，Gemini 4 即時鏡像您的音色、語調與語速，用您自己的聲音自然說出外語。"
+    },
+    {
+      "icon": "verified_user",
+      "title": "免驅動會議配音 · 懸浮字幕",
+      "desc": "透過 Windows WASAPI 分應用音訊擷取與置頂透明字幕浮窗，免去複雜設定立即開會。"
+    }
+  ],
+  "process": {
+    "label": "PROCESS",
+    "steps": [
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "語音輸入",
+        "desc": "用您最習慣的語言自然發言。TalkSync 會即時分離麥克風與會議應用程式音訊。"
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Gemini 4 即時翻譯",
+        "desc": "結合製造與商務專業術語表及即時語境，以超低延遲完成精準雙向口譯。"
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "原聲配音與雙語字幕",
+        "desc": "耳機中只播放對方翻譯後的語音與字幕，您的翻譯語音則以本人聲線傳送給對方。"
+      }
+    ]
+  },
+  "free": {
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "註冊即享 10 分鐘免費體驗，之後用多少付多少",
+    "desc": "無需綁定月租訂閱，按實際需要購買通話時數。\n連線未滿 5 秒自動全額退還，並支援個人 API 金鑰（BYOK）模式。",
+    "items": [
+      {
+        "icon": "redeem",
+        "title": "新用戶 10 分鐘免費試用",
+        "desc": "使用 Kakao 或 Google 帳號登入後，立即自動獲得 10 分鐘 AI 即時語音口譯額度。"
+      },
+      {
+        "icon": "schedule",
+        "title": "彈性時數通行證",
+        "desc": "2 小時方案（9,900 韓元起）按需儲值，以秒精準結算，購買後有效期限長達 1 年。"
+      },
+      {
+        "icon": "key",
+        "title": "同時支援 BYOK 模式",
+        "desc": "若您已擁有 Google Gemini API 金鑰，可於本機加密儲存並直接連線使用。"
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "立即開啟網頁工作台體驗 10 分鐘免費口譯，或瀏覽彈性時數方案。",
+    "ctaStudio": "開啟網頁工作台",
+    "ctaBilling": "查看時數方案"
+  },
+  "trust": {
+    "eyebrow": "Trust & Security",
+    "headline": "您的對話內容，我們無從得知。",
+    "subDesc": "TalkSync 從架構設計之初即以隱私保護為核心原則，絕不在伺服器端保存任何使用者音訊。",
+    "cards": [
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "嚴格金鑰隔離",
+        "desc": "個人 BYOK 金鑰僅加密儲存於本機瀏覽器空間；時數方案則僅核發短效 Ephemeral 臨時權杖。",
+        "detail": "AES-256 + Ephemeral Auth Token"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "企業級應用程式防護",
+        "desc": "採用 ASAR 封裝與 EV 數位憑證簽章驗證，全面防止桌面程式遭惡意竄改。",
+        "detail": "asar 封裝 + EV 程式碼簽章"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "音訊即時銷毀不留存",
+        "desc": "擷取的音訊完成翻譯後立即從記憶體釋放，絕不錄音、未經授權蒐集或用於模型訓練。",
+        "detail": "翻譯後立即釋放記憶體"
+      }
+    ],
+    "bannerLabel": "Zero-Knowledge Architecture",
+    "bannerSlogan": "伺服器無法窺探您的任何通話內容。",
+    "tags": ["E2E 加密", "Instant Voice Replication", "不留存音訊紀錄", "ASAR 保護", "僅本機加密儲存"]
+  },
+  "interstitial": {
+    "headline": "GLOBAL DISCOURSE\nARCHIVED.",
+    "sub": "Beyond the Language Barrier"
+  },
+  "footer": {
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "견적온"]
+  }
+}

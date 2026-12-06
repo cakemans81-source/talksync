@@ -26,17 +26,71 @@ const LOCALE_META: Record<
       'Converse beyond language. Sub-2s real-time speech-to-speech translation with instant voice replication for WeChat, Teams, Zoom, and Web.',
     ogLocale: 'en_US',
   },
+  ja: {
+    title: 'TalkSync | リアルタイムAI双方向音声通訳・声質再現',
+    description:
+      '言葉の壁を越えて、語り合う。70以上の言語を2秒未満の超低遅延と本人声質の即時再現で通訳するWeChat・Teams・Zoom対応スタジオ。',
+    ogLocale: 'ja_JP',
+  },
   zh: {
     title: 'TalkSync | 实时 AI 双向语音同声传译 · 音色复刻',
     description:
       '跨越语言，自由对话。支持 70+ 种语言的 2 秒内超低延迟实时语音互译与本人音色还原，适用于 WeChat、Teams 与 Zoom。',
     ogLocale: 'zh_CN',
   },
+  'zh-TW': {
+    title: 'TalkSync | 即時 AI 雙向語音口譯・原聲重現',
+    description:
+      '跨越語言，自在對話。支援 70+ 種語言的 2 秒內超低延遲即時語音翻譯與本人音色還原，適用於 WeChat、Teams 與 Zoom。',
+    ogLocale: 'zh_TW',
+  },
+  vi: {
+    title: 'TalkSync | Thông dịch giọng nói AI hai chiều theo thời gian thực',
+    description:
+      'Trò chuyện vượt rào cản ngôn ngữ. Dịch giọng nói dưới 2 giây với sao chép chất giọng tức thì cho WeChat, Teams, Zoom và Web.',
+    ogLocale: 'vi_VN',
+  },
+  th: {
+    title: 'TalkSync | ล่ามแปลเสียง AI สองทางแบบเรียลไทม์',
+    description:
+      'สนทนาไร้พรมแดนทางภาษา แปลเสียงพร้อมกันต่ำกว่า 2 วินาทีพร้อมจำลองน้ำเสียงจริง รองรับ WeChat, Teams, Zoom และเว็บ',
+    ogLocale: 'th_TH',
+  },
+  id: {
+    title: 'TalkSync | Terjemahan Suara AI Dua Arah Real-time',
+    description:
+      'Bicara melampaui batas bahasa. Penerjemahan suara simultan di bawah 2 detik dengan replikasi suara instan untuk WeChat, Teams, Zoom, dan Web.',
+    ogLocale: 'id_ID',
+  },
+  es: {
+    title: 'TalkSync | Traducción de voz IA bidireccional en tiempo real',
+    description:
+      'Conversa más allá del idioma. Interpretación simultánea en menos de 2 segundos con replicación instantánea de tu voz para WeChat, Teams, Zoom y Web.',
+    ogLocale: 'es_ES',
+  },
+  fr: {
+    title: 'TalkSync | Traduction vocale IA bidirectionnelle en temps réel',
+    description:
+      'Dialoguez sans barrière linguistique. Interprétation simultanée sous 2 secondes avec réplication vocale instantanée pour WeChat, Teams, Zoom et Web.',
+    ogLocale: 'fr_FR',
+  },
   de: {
     title: 'TalkSync | KI-Echtzeit-Sprachübersetzung & Stimmreplikation',
     description:
       'Reden ohne Sprachgrenzen. Bidirektionale Live-Sprachübersetzung unter 2 Sekunden mit Echtzeit-Stimmreplikation für WeChat, Teams und Zoom.',
     ogLocale: 'de_DE',
+  },
+  pt: {
+    title: 'TalkSync | Tradução de voz por IA bidirecional em tempo real',
+    description:
+      'Converse além das fronteiras do idioma. Tradução simultânea abaixo de 2 segundos com replicação instantânea da sua voz para WeChat, Teams, Zoom e Web.',
+    ogLocale: 'pt_BR',
+  },
+  ru: {
+    title: 'TalkSync | Двусторонний голосовой ИИ-перевод в реальном времени',
+    description:
+      'Общайтесь без языковых границ. Синхронный перевод с задержкой менее 2 секунд и мгновенной репликацией голоса для WeChat, Teams, Zoom и веб-студии.',
+    ogLocale: 'ru_RU',
   },
 };
 
@@ -56,9 +110,18 @@ export async function generateMetadata({
       languages: {
         ko: '/ko',
         en: '/en',
+        ja: '/ja',
         zh: '/zh',
+        'zh-TW': '/zh-TW',
+        vi: '/vi',
+        th: '/th',
+        id: '/id',
+        es: '/es',
+        fr: '/fr',
         de: '/de',
-        'x-default': '/ko',
+        pt: '/pt',
+        ru: '/ru',
+        'x-default': '/en',
       },
     },
     openGraph: {

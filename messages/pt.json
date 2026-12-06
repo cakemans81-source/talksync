@@ -1,0 +1,123 @@
+{
+  "nav": {
+    "studio": "Estúdio Web",
+    "pricing": "Pacotes de Tempo",
+    "download": "Baixar para Windows"
+  },
+  "hero": {
+    "headline": "Converse além das fronteiras do idioma",
+    "subtitle": "Gemini 4 Live Translate · Instant Voice Replication",
+    "cta": "Baixar app Windows",
+    "webCta": "Começar no navegador (10 min grátis)"
+  },
+  "features": [
+    {
+      "icon": "translate",
+      "title": "Tradução bidirecional ultrarrápida",
+      "desc": "A interpretação simultânea começa em menos de 2 segundos para reuniões contínuas no WeChat, Teams e Zoom."
+    },
+    {
+      "icon": "public",
+      "title": "Detecção automática em 70+ idiomas",
+      "desc": "Identifica e traduz em tempo real mais de 70 idiomas globais e mais de 4.900 pares linguísticos."
+    },
+    {
+      "icon": "settings_voice",
+      "title": "Replicação instantânea da sua voz",
+      "desc": "O Gemini 4 espelha seu timbre, entonação e ritmo na hora, sem gravação prévia, mantendo sua voz reconhecível."
+    },
+    {
+      "icon": "verified_user",
+      "title": "Dublagem e legendas sem drivers",
+      "desc": "Captura por aplicativo via Windows WASAPI e janela de legendas transparentes sempre visível, pronta para usar."
+    }
+  ],
+  "process": {
+    "label": "PROCESS",
+    "steps": [
+      {
+        "num": "01",
+        "icon": "mic_none",
+        "title": "Entrada de voz",
+        "desc": "Fale naturalmente no seu idioma enquanto o TalkSync isola seu microfone e o áudio da reunião."
+      },
+      {
+        "num": "02",
+        "icon": "auto_awesome",
+        "title": "Tradução ao vivo Gemini 4",
+        "desc": "Integra glossários técnicos e contexto da conversa para interpretação simultânea precisa com latência mínima."
+      },
+      {
+        "num": "03",
+        "icon": "volume_up",
+        "title": "Dublagem com voz própria e legendas",
+        "desc": "Ouça a tradução no seu fone enquanto a outra pessoa recebe o áudio traduzido com o seu timbre real."
+      }
+    ]
+  },
+  "free": {
+    "eyebrow": "Start Free · Pay Only What You Use",
+    "headline": "10 minutos grátis ao cadastrar, pague só pelo uso",
+    "desc": "Sem assinaturas mensais obrigatórias — recarregue apenas as horas necessárias.\nConexões abaixo de 5 segundos têm reembolso automático e há suporte a chave BYOK.",
+    "items": [
+      {
+        "icon": "redeem",
+        "title": "Teste grátis de 10 min",
+        "desc": "Entre com Kakao ou Google para receber na hora 10 minutos de tradução de voz por IA em tempo real."
+      },
+      {
+        "icon": "schedule",
+        "title": "Pacotes de tempo flexíveis",
+        "desc": "Recargas a partir de 2 horas (9.900 KRW), cobrança exata por segundo após cada sessão e validade de 1 ano."
+      },
+      {
+        "icon": "key",
+        "title": "Compatível com modo BYOK",
+        "desc": "Já possui sua chave API do Google Gemini? Criptografe no dispositivo e conecte diretamente quando quiser."
+      }
+    ],
+    "bannerEyebrow": "Ready for Global Meetings",
+    "bannerTitle": "Abra o Estúdio Web para seus 10 minutos grátis ou confira os Pacotes de Tempo.",
+    "ctaStudio": "Abrir Estúdio Web",
+    "ctaBilling": "Ver Pacotes de Tempo"
+  },
+  "trust": {
+    "eyebrow": "Trust & Security",
+    "headline": "Seus dados. Nós não os conhecemos.",
+    "subDesc": "O TalkSync coloca a privacidade como princípio básico desde o projeto. Nenhum áudio é gravado nos servidores.",
+    "cards": [
+      {
+        "icon": "key",
+        "badge": "BYOK & TOKEN",
+        "title": "Isolamento rigoroso de chaves",
+        "desc": "Chaves BYOK ficam criptografadas apenas localmente; sessões gerenciadas emitem somente tokens efêmeros curtos.",
+        "detail": "AES-256 + Ephemeral Auth Token"
+      },
+      {
+        "icon": "security",
+        "badge": "ENTERPRISE",
+        "title": "Segurança desktop verificada",
+        "desc": "Empacotamento ASAR e assinatura EV Code Signing protegem os binários contra adulterações externas.",
+        "detail": "asar + EV Code Signing"
+      },
+      {
+        "icon": "noise_aware",
+        "badge": "ZERO RETENTION",
+        "title": "Retenção zero de áudio",
+        "desc": "O áudio capturado é descartado da memória logo após traduzido — nunca armazenado nem usado em treinamento.",
+        "detail": "Memória liberada após traduzir"
+      }
+    ],
+    "bannerLabel": "Zero-Knowledge Architecture",
+    "bannerSlogan": "O servidor não tem como saber o que você disse.",
+    "tags": ["Criptografia E2E", "Instant Voice Replication", "Sem logs de áudio", "Pacote ASAR", "Armazenamento local"]
+  },
+  "interstitial": {
+    "headline": "GLOBAL DISCOURSE\nARCHIVED.",
+    "sub": "Beyond the Language Barrier"
+  },
+  "footer": {
+    "tagline": "© 2026 TALKSYNC. ARCHIVING GLOBAL DISCOURSE.",
+    "links": ["Privacy Policy", "Terms of Service", "Refund Policy", "견적온"]
+  }
+}

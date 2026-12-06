@@ -1,4 +1,5 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build:web",
   "outputDirectory": ".next",
   "framework": "nextjs",
@@ -8,6 +9,300 @@
       "ELECTRON_SKIP_BINARY_DOWNLOAD": "1"
     }
   },
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale",
+          "value": "^(?<loc>en|ja|zh|zh-TW|vi|th|id|es|fr|de|pt|ru)$"
+        }
+      ],
+      "destination": "/:loc",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^JP$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/ja",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^CN$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/zh",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^(TW|HK|MO)$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/zh-TW",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^VN$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/vi",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^TH$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/th",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^ID$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/id",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^(DE|AT|CH|LI)$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/de",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^(ES|MX|AR|CO|CL|PE|VE|EC|GT|CU|BO|DO|HN|PY|SV|NI|CR|PA|UY)$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/es",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^(FR|MC|LU|SN|CI|CM)$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/fr",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^(BR|PT|AO|MZ)$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/pt",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^(RU|BY|KZ)$"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/ru",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "talksync_locale"
+        },
+        {
+          "type": "header",
+          "key": "x-vercel-ip-country",
+          "value": "^KR$"
+        },
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Googlebot|bingbot|Yeti|Daum|DuckDuckBot|Baiduspider|kakaotalk-scrap|Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot).*"
+        }
+      ],
+      "destination": "/en",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -33,6 +328,206 @@
           "value": "frame-ancestors 'none'; object-src 'none'; base-uri 'self';"
         }
       ]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^KR$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=ko-KR; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^JP$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=ja-JP; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^CN$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=zh-CN; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(TW|HK|MO)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=zh-TW; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^VN$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=vi-VN; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^TH$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=th; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^ID$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=id; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^MY$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=ms; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^PH$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=fil; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(DE|AT|CH|LI)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=de-DE; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(FR|MC|LU|SN|CI|CM)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=fr-FR; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(ES|MX|AR|CO|CL|PE|VE|EC|GT|CU|BO|DO|HN|PY|SV|NI|CR|PA|UY)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=es-ES; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^BR$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=pt-BR; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(PT|AO|MZ)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=pt-PT; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(RU|BY)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=ru; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^KZ$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=kk; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^UA$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=uk; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^IT$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=it; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^NL$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=nl; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^PL$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=pl; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^TR$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=tr; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(SA|AE|EG|QA|KW|JO|MA)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=ar; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^IL$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=he; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^SE$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=sv; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^NO$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=no; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^DK$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=da; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^FI$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=fi; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^CZ$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=cs; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^HU$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=hu; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^RO$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=ro; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^GR$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=el; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^IN$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=hi; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^BD$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=bn; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^PK$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=ur; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^MN$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=mn; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^UZ$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=uz; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^KH$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=km; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^LA$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=lo; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^MM$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=my; Path=/; Max-Age=86400; SameSite=Lax" }]
+    },
+    {
+      "source": "/studio",
+      "has": [{ "type": "header", "key": "x-vercel-ip-country", "value": "^(US|GB|CA|AU|NZ|SG|IE)$" }],
+      "headers": [{ "key": "Set-Cookie", "value": "talksync_geo_lang=en-US; Path=/; Max-Age=86400; SameSite=Lax" }]
     }
   ]
 }
