@@ -23,7 +23,7 @@ export function LanguageSwitcher({ current }: { current: Locale }) {
   }
 
   return (
-    <div className="flex items-center gap-1.5 font-headline font-extralight tracking-tight text-sm text-zinc-500">
+    <div className="flex items-center gap-1.5 font-headline font-medium tracking-tight text-sm text-zinc-700">
       {/* Globe icon */}
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -32,7 +32,7 @@ export function LanguageSwitcher({ current }: { current: Locale }) {
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="1.75"
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden="true"
@@ -43,7 +43,7 @@ export function LanguageSwitcher({ current }: { current: Locale }) {
       <select
         value={current}
         onChange={handleChange}
-        className="bg-transparent border-none outline-none text-sm font-headline font-extralight text-zinc-500 hover:text-[#111111] transition-colors cursor-pointer appearance-none pr-1"
+        className="bg-transparent border-none outline-none text-sm font-headline font-medium text-zinc-700 hover:text-zinc-950 transition-colors cursor-pointer appearance-none pr-1"
         aria-label="Select language"
       >
         {LOCALES.map((loc) => (

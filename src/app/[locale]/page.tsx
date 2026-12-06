@@ -20,13 +20,13 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
       {/* Nav */}
       <nav className="sticky w-full top-0 z-50 bg-white border-b border-[#E5E5E5]">
         <div className="flex justify-between items-center w-full px-8 py-6 max-w-[1440px] mx-auto">
-          <div className="text-2xl font-extralight tracking-tighter text-[#111111] uppercase font-headline">
+          <div className="text-2xl font-semibold tracking-tight text-zinc-950 uppercase font-headline">
             TalkSync
           </div>
-          <div className="hidden md:flex items-center gap-12 font-headline font-extralight tracking-tight text-sm">
-            <a className="text-[#111111] font-medium border-b border-[#111111] pb-1" href="#features">Features</a>
-            <Link className="text-zinc-500 hover:text-[#111111] transition-colors" href="/studio">{d.nav.studio}</Link>
-            <Link className="text-zinc-500 hover:text-[#111111] transition-colors" href="/billing">{d.nav.pricing}</Link>
+          <div className="hidden md:flex items-center gap-12 font-headline font-medium tracking-tight text-sm">
+            <a className="text-zinc-950 font-semibold border-b-2 border-zinc-950 pb-1" href="#features">Features</a>
+            <Link className="text-zinc-700 hover:text-zinc-950 transition-colors" href="/studio">{d.nav.studio}</Link>
+            <Link className="text-zinc-700 hover:text-zinc-950 transition-colors" href="/billing">{d.nav.pricing}</Link>
           </div>
           <div className="flex items-center gap-6">
             <LanguageSwitcher current={loc} />
@@ -173,32 +173,32 @@ export default async function LocalePage({ params }: { params: Promise<{ locale:
         <div className="flex flex-col md:flex-row justify-between items-center gap-8 w-full max-w-[1440px] mx-auto">
           <div>
             <span className="text-lg font-bold text-[#111111] font-headline">TalkSync</span>
-            <p className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 mt-2">
+            <p className="font-headline font-medium tracking-[0.08rem] text-xs uppercase text-zinc-600 mt-2">
               {d.footer.tagline}
             </p>
-            <p className="text-[11px] text-zinc-400 mt-1">
+            <p className="text-xs font-medium text-zinc-700 mt-1.5">
               {BUSINESS_INFO.companyName} · {BUSINESS_INFO.pgProvider} · {BUSINESS_INFO.mailOrderStatus}
             </p>
           </div>
           <div className="flex gap-8 items-center flex-wrap">
             <LanguageSwitcher current={loc} />
-            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-500 hover:text-[#5d3fe0] transition-colors duration-300" href="/studio">
+            <Link className="font-headline font-medium tracking-[0.05rem] text-xs uppercase text-zinc-700 hover:text-[#5d3fe0] transition-colors duration-200" href="/studio">
               Studio
             </Link>
-            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-500 hover:text-[#5d3fe0] transition-colors duration-300" href="/billing">
+            <Link className="font-headline font-medium tracking-[0.05rem] text-xs uppercase text-zinc-700 hover:text-[#5d3fe0] transition-colors duration-200" href="/billing">
               Pricing
             </Link>
-            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300" href="/terms">
+            <Link className="font-headline font-medium tracking-[0.05rem] text-xs uppercase text-zinc-700 hover:text-[#5d3fe0] transition-colors duration-200" href="/terms">
               Terms
             </Link>
-            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300" href="/privacy">
+            <Link className="font-headline font-medium tracking-[0.05rem] text-xs uppercase text-zinc-700 hover:text-[#5d3fe0] transition-colors duration-200" href="/privacy">
               Privacy
             </Link>
-            <Link className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300" href="/refund">
+            <Link className="font-headline font-medium tracking-[0.05rem] text-xs uppercase text-zinc-700 hover:text-[#5d3fe0] transition-colors duration-200" href="/refund">
               Refund
             </Link>
             <a
-              className="font-headline font-light tracking-[0.1rem] text-[10px] uppercase text-zinc-400 hover:text-[#5d3fe0] transition-colors duration-300"
+              className="font-headline font-medium tracking-[0.05rem] text-xs uppercase text-zinc-700 hover:text-[#5d3fe0] transition-colors duration-200"
               href="https://eston.co.kr"
               target="_blank"
               rel="noopener noreferrer"
