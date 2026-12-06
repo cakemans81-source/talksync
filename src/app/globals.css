@@ -489,4 +489,39 @@ html.overlay-transparent body {
       0 4px 16px rgba(15, 23, 42, 0.06),
       inset 0 1px 0 #ffffff;
   }
+
+  /* ── Console Channel-Strip Top-Left Edge Tabs ─────────────────────── */
+  .ts-deck-tab {
+    position: relative;
+    z-index: 10;
+    margin-bottom: -1px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.42rem 0.9rem 0.38rem 0.65rem;
+    border-top-left-radius: 0.95rem;
+    border-top-right-radius: 0.95rem;
+    background: #ffffff;
+    border: 1px solid rgba(24, 24, 27, 0.1);
+    border-bottom: none;
+    box-shadow:
+      0 -2px 8px rgba(15, 23, 42, 0.03),
+      inset 0 1px 0 #ffffff;
+    transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  }
+
+  .ts-deck-tab-emerald {
+    background: #f4fdf9;
+    border-color: rgba(16, 185, 129, 0.36);
+  }
+
+  .ts-deck-tab-blue {
+    background: #f4f9ff;
+    border-color: rgba(59, 130, 246, 0.36);
+  }
+
+  .ts-deck-tab-violet {
+    background: #faf8ff;
+    border-color: rgba(139, 92, 246, 0.36);
+  }
 }

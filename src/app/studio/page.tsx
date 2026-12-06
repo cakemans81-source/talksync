@@ -1457,7 +1457,7 @@ export default function StudioPage() {
         </main>
 
         {/* ── 하단 고정 2카드 컨트롤 도크 ── */}
-        <div className="bg-white/95 backdrop-blur-md border-t border-zinc-200/80 px-4 sm:px-6 py-3.5 shadow-[0_-8px_28px_rgba(15,23,42,0.05)]">
+        <div className="bg-white/95 backdrop-blur-md border-t border-zinc-200/80 px-4 sm:px-6 pt-2.5 pb-3 shadow-[0_-8px_28px_rgba(15,23,42,0.05)]">
           <div className="max-w-5xl mx-auto space-y-2.5">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {isElectron === true ? (

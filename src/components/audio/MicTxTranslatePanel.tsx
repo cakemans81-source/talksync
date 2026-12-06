@@ -5,6 +5,7 @@ import { MicLevelMeter } from '@/components/studio/LevelBar';
 import {
   HeadphonesIcon,
   MicIcon,
+  MicWaveIcon,
   PlayIcon,
   RadioIcon,
   RefreshIcon,
@@ -81,16 +82,12 @@ export function MicTxTranslatePanel({
     selfTestState === 'synthesizing';
 
   return (
-    <div
-      className={`ts-card-deck select-none rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
-        isActive ? 'ts-card-deck-violet' : ''
-      }`}
-    >
-      {/* Row 1: 제목 + 모드 배지 + 마이크 레벨 */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-violet-50 border border-violet-200/80 text-violet-700 flex items-center justify-center shrink-0">
-            <MicIcon size={13} />
+    <div className="select-none flex flex-col">
+      {/* 상단 좌측 엣지 채널 탭 */}
+      <div className="flex items-end">
+        <div className={`ts-deck-tab ${isActive ? 'ts-deck-tab-violet' : ''}`}>
+          <div className="w-7 h-7 rounded-lg bg-violet-50 border border-violet-200/80 text-violet-700 flex items-center justify-center shrink-0">
+            <MicWaveIcon size={17} />
           </div>
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
@@ -101,37 +98,52 @@ export function MicTxTranslatePanel({
                   : 'bg-zinc-300'
             }`}
           />
-          <span className="text-xs font-bold text-zinc-900 truncate">내 말 보내기</span>
-          <span className="text-[11px] font-semibold text-violet-700 bg-violet-50 border border-violet-200/80 px-2 py-0.5 rounded-full shrink-0">
-            송출 → {sysLangLabel}
+          <span className="text-[13px] font-bold tracking-tight text-zinc-900 whitespace-nowrap">
+            내 말 보내기
+          </span>
+          <span className="text-[10px] font-bold tracking-wider text-violet-700 bg-violet-50 border border-violet-200/80 px-1.5 py-0.5 rounded-md">
+            TX
           </span>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenAudioSettings}
-            title={
-              hasVirtualMic
-                ? `송출 대상: ${virtualMicLabel} (클릭하여 오디오 장치 변경)`
-                : '이어폰 미리듣기 모드 (클릭하여 가상 마이크 설정)'
-            }
-            className={`ts-btn text-[10px] font-semibold px-2 py-0.5 rounded-full max-w-[156px] ${
-              hasVirtualMic ? 'ts-btn-tinted-violet' : 'ts-btn-tinted-amber'
-            }`}
-          >
-            {hasVirtualMic ? <RadioIcon size={11} /> : <HeadphonesIcon size={11} />}
-            <span className="truncate">
-              {hasVirtualMic ? virtualMicLabel : '미리듣기 · 장치설정'}
-            </span>
-          </button>
-          <MicLevelMeter
-            getLevel={getMicLevel}
-            active={isActive}
-            color="bg-gradient-to-r from-violet-400 to-violet-600"
-          />
-        </div>
       </div>
+
+      {/* 카드 본체 */}
+      <div
+        className={`ts-card-deck flex-1 rounded-2xl rounded-tl-none p-3.5 flex flex-col justify-between gap-2.5 ${
+          isActive ? 'ts-card-deck-violet' : ''
+        }`}
+      >
+        {/* Row 1: 송출 언어 배지 + 장치 설정 + 마이크 레벨 */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-violet-700 bg-violet-50 border border-violet-200/80 px-2.5 py-0.5 rounded-full truncate">
+            송출 → {sysLangLabel}
+          </span>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenAudioSettings}
+              title={
+                hasVirtualMic
+                  ? `송출 대상: ${virtualMicLabel} (클릭하여 오디오 장치 변경)`
+                  : '이어폰 미리듣기 모드 (클릭하여 가상 마이크 설정)'
+              }
+              className={`ts-btn text-[10px] font-semibold px-2 py-0.5 rounded-full max-w-[156px] ${
+                hasVirtualMic ? 'ts-btn-tinted-violet' : 'ts-btn-tinted-amber'
+              }`}
+            >
+              {hasVirtualMic ? <RadioIcon size={11} /> : <HeadphonesIcon size={11} />}
+              <span className="truncate">
+                {hasVirtualMic ? virtualMicLabel : '미리듣기 · 장치설정'}
+              </span>
+            </button>
+            <MicLevelMeter
+              getLevel={getMicLevel}
+              active={isActive}
+              color="bg-gradient-to-r from-violet-400 to-violet-600"
+            />
+          </div>
+        </div>
 
       {/* Row 2: 목소리 선택 + 미리듣기 + 시작 버튼 */}
       <div className="flex items-center gap-2">
@@ -373,6 +385,7 @@ export function MicTxTranslatePanel({
           {txError}
         </div>
       )}
+      </div>
     </div>
   );
 }

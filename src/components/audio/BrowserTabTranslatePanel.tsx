@@ -7,6 +7,7 @@ import { LevelBar } from '@/components/studio/LevelBar';
 import {
   DubbingModeToggle,
   GlobeIcon,
+  HeadphonesWaveIcon,
   PlayIcon,
   StopIcon,
 } from '@/components/studio/StudioIcons';
@@ -80,16 +81,16 @@ export function BrowserTabTranslatePanel({
   const canStartTranslate = isSharing && hasAudioTrack && !isLiveConnecting && !isLiveTranslating && !isLiveStopping;
 
   return (
-    <div
-      className={`ts-card-deck select-none rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
-        isLiveTranslating || isLiveConnecting ? 'ts-card-deck-blue' : ''
-      }`}
-    >
-      {/* Row 1: 제목 + 더빙 토글 + 레벨 */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-blue-50 border border-blue-200/80 text-blue-700 flex items-center justify-center shrink-0">
-            <GlobeIcon size={13} />
+    <div className="select-none flex flex-col">
+      {/* 상단 좌측 엣지 채널 탭 */}
+      <div className="flex items-end">
+        <div
+          className={`ts-deck-tab ${
+            isLiveTranslating || isLiveConnecting ? 'ts-deck-tab-blue' : ''
+          }`}
+        >
+          <div className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-200/80 text-blue-700 flex items-center justify-center shrink-0">
+            <HeadphonesWaveIcon size={17} />
           </div>
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
@@ -100,25 +101,40 @@ export function BrowserTabTranslatePanel({
                   : 'bg-zinc-300'
             }`}
           />
-          <span className="text-xs font-bold text-zinc-900 whitespace-nowrap">브라우저 탭 듣기</span>
-          <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full truncate">
-            자동감지 → {targetLanguageLabel}
+          <span className="text-[13px] font-bold tracking-tight text-zinc-900 whitespace-nowrap">
+            브라우저 탭 듣기
+          </span>
+          <span className="text-[10px] font-bold tracking-wider text-blue-700 bg-blue-50 border border-blue-200/80 px-1.5 py-0.5 rounded-md">
+            RX
           </span>
         </div>
+      </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {onToggleDubbing && (
-            <DubbingModeToggle
-              enabled={dubbingEnabled}
-              accent="blue"
-              onChange={onToggleDubbing}
-            />
-          )}
-          <div title="탭 입력 레벨">
-            <LevelBar level={level} color="bg-gradient-to-r from-blue-400 to-blue-600" />
+      {/* 카드 본체 */}
+      <div
+        className={`ts-card-deck flex-1 rounded-2xl rounded-tl-none p-3.5 flex flex-col justify-between gap-2.5 ${
+          isLiveTranslating || isLiveConnecting ? 'ts-card-deck-blue' : ''
+        }`}
+      >
+        {/* Row 1: 언어 방향 배지 + 더빙 토글 + 레벨 */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full truncate">
+            자동감지 → {targetLanguageLabel}
+          </span>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onToggleDubbing && (
+              <DubbingModeToggle
+                enabled={dubbingEnabled}
+                accent="blue"
+                onChange={onToggleDubbing}
+              />
+            )}
+            <div title="탭 입력 레벨">
+              <LevelBar level={level} color="bg-gradient-to-r from-blue-400 to-blue-600" />
+            </div>
           </div>
         </div>
-      </div>
 
       {/* Row 2: 공유 상태 + 공유/통역 버튼 */}
       <div className="flex items-center gap-2">
@@ -230,6 +246,7 @@ export function BrowserTabTranslatePanel({
           {liveError}
         </div>
       )}
+      </div>
     </div>
   );
 }

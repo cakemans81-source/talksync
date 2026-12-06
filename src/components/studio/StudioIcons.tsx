@@ -39,12 +39,38 @@ export function HeadphonesIcon(props: IconProps) {
   );
 }
 
+export function HeadphonesWaveIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M4 17v-5a8 8 0 0 1 16 0v5" />
+      <rect x="2.5" y="13.5" width="3.5" height="6.5" rx="1.5" />
+      <rect x="18" y="13.5" width="3.5" height="6.5" rx="1.5" />
+      <path d="M9.5 14v4" />
+      <path d="M12 12v7" />
+      <path d="M14.5 14.5v3" />
+    </SvgIcon>
+  );
+}
+
 export function MicIcon(props: IconProps) {
   return (
     <SvgIcon {...props}>
       <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
       <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
       <line x1="12" x2="12" y1="19" y2="22" />
+    </SvgIcon>
+  );
+}
+
+export function MicWaveIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="5" y="3" width="6" height="10" rx="3" />
+      <path d="M2.5 10.5a5.5 5.5 0 0 0 11 0" />
+      <line x1="8" x2="8" y1="16" y2="20" />
+      <line x1="5.5" x2="10.5" y1="20" y2="20" />
+      <path d="M16 8.5a4.5 4.5 0 0 1 0 6" />
+      <path d="M19 6a8 8 0 0 1 0 11" />
     </SvgIcon>
   );
 }

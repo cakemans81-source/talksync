@@ -7,7 +7,7 @@ import { SourceVolumeControlBar } from '@/components/audio/SourceVolumeControlBa
 import { LevelBar } from '@/components/studio/LevelBar';
 import {
   DubbingModeToggle,
-  HeadphonesIcon,
+  HeadphonesWaveIcon,
   PlayIcon,
   RefreshIcon,
   StopIcon,
@@ -74,16 +74,16 @@ export function TargetAppTranslatePanel({
   const canStartTranslate = hasSelection && !isConnecting && !isTranslating && !isStopping && !isStartingCapture;
 
   return (
-    <div
-      className={`ts-card-deck select-none rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
-        isTranslating || isConnecting ? 'ts-card-deck-emerald' : ''
-      }`}
-    >
-      {/* Row 1: 제목 + 더빙 토글 + 레벨 */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 flex items-center justify-center shrink-0">
-            <HeadphonesIcon size={13} />
+    <div className="select-none flex flex-col">
+      {/* 상단 좌측 엣지 채널 탭 */}
+      <div className="flex items-end">
+        <div
+          className={`ts-deck-tab ${
+            isTranslating || isConnecting ? 'ts-deck-tab-emerald' : ''
+          }`}
+        >
+          <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 flex items-center justify-center shrink-0">
+            <HeadphonesWaveIcon size={17} />
           </div>
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
@@ -94,25 +94,40 @@ export function TargetAppTranslatePanel({
                   : 'bg-zinc-300'
             }`}
           />
-          <span className="text-xs font-bold text-zinc-900 whitespace-nowrap">상대방 듣기</span>
-          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full truncate">
-            자동감지 → {targetLanguageLabel}
+          <span className="text-[13px] font-bold tracking-tight text-zinc-900 whitespace-nowrap">
+            상대방 듣기
+          </span>
+          <span className="text-[10px] font-bold tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 rounded-md">
+            RX
           </span>
         </div>
+      </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {onToggleDubbing && (
-            <DubbingModeToggle
-              enabled={dubbingEnabled}
-              accent="emerald"
-              onChange={onToggleDubbing}
-            />
-          )}
-          <div title="앱 입력 레벨">
-            <LevelBar level={level} color="bg-gradient-to-r from-emerald-400 to-emerald-600" />
+      {/* 카드 본체 */}
+      <div
+        className={`ts-card-deck flex-1 rounded-2xl rounded-tl-none p-3.5 flex flex-col justify-between gap-2.5 ${
+          isTranslating || isConnecting ? 'ts-card-deck-emerald' : ''
+        }`}
+      >
+        {/* Row 1: 언어 방향 배지 + 더빙 토글 + 레벨 */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full truncate">
+            자동감지 → {targetLanguageLabel}
+          </span>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onToggleDubbing && (
+              <DubbingModeToggle
+                enabled={dubbingEnabled}
+                accent="emerald"
+                onChange={onToggleDubbing}
+              />
+            )}
+            <div title="앱 입력 레벨">
+              <LevelBar level={level} color="bg-gradient-to-r from-emerald-400 to-emerald-600" />
+            </div>
           </div>
         </div>
-      </div>
 
       {/* Row 2: 앱 선택 + 새로고침 + 통역 시작 */}
       <div className="flex items-center gap-2">
@@ -216,6 +231,7 @@ export function TargetAppTranslatePanel({
           {error}
         </div>
       )}
+      </div>
     </div>
   );
 }
