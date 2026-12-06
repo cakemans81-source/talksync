@@ -67,7 +67,7 @@ export default function StudioPage() {
   const pipeline = useAudioRouter();
   // useAudioRouter / useGeminiLive는 매 렌더 새 객체를 반환하므로 deps에는 안정적인 useCallback 멤버만 사용
   // (pipeline.isMicActive / isSysActive는 getter — 호출 시점에 직접 읽음)
-  const { getMicLevel, startVADWeb, playBlobToEarphone, setMicDevice, setVirtualMicDevice, setEarphoneDevice, captureMic } = pipeline;
+  const { getMicLevel, startVADWeb, playBlobToEarphone, setMicDevice, setVirtualMicDevice, setEarphoneDevice, captureMic, refreshDevices } = pipeline;
   const geminiLive = useGeminiLive();
   const { setMuteUntil, setTranscriptCallback: setLiveTranscriptCallback } = geminiLive;
   const autoAudio = useAutoAudioSetup();
@@ -343,15 +343,24 @@ export default function StudioPage() {
   }, [router, setElevenLabsApiKey]);
 
   // ── 자동 오디오 설정 결과 → device state 반영 ──────────
+  // ready(TalkSync 전용)뿐 아니라 manual-review(VB-Cable 등)·no-cable에서도
+  // 감지된 물리 마이크/이어폰/가상 출력을 즉시 반영해 MicTx 송출 및 수동 선택기가 동작하도록 한다.
   useEffect(() => {
-    if (autoAudio.state !== 'ready') return;
-    setMicDeviceId(autoAudio.micId);
-    setVirtualMicDeviceId(autoAudio.virtualMicId);
-    setEarphoneDeviceId(autoAudio.earphoneId);
-    setVirtualMicDevice(autoAudio.virtualMicId);
-    setEarphoneDevice(autoAudio.earphoneId);
-    setVirtualCableReady(true);
-  }, [autoAudio.state, autoAudio.micId, autoAudio.virtualMicId, autoAudio.earphoneId, setVirtualMicDevice, setEarphoneDevice, setVirtualCableReady]);
+    if (autoAudio.state === 'scanning' || autoAudio.state === 'error') return;
+    const t = window.setTimeout(() => {
+      setMicDeviceId(autoAudio.micId);
+      setVirtualMicDeviceId(autoAudio.virtualMicId);
+      setEarphoneDeviceId(autoAudio.earphoneId);
+      void setMicDevice(autoAudio.micId);
+      void setVirtualMicDevice(autoAudio.virtualMicId);
+      void setEarphoneDevice(autoAudio.earphoneId);
+      if (autoAudio.state === 'ready') {
+        setVirtualCableReady(true);
+      }
+      void refreshDevices();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [autoAudio.state, autoAudio.micId, autoAudio.virtualMicId, autoAudio.earphoneId, setMicDevice, setVirtualMicDevice, setEarphoneDevice, setVirtualCableReady, refreshDevices]);
 
   useEffect(() => {
     if (autoAudio.hasVirtualRoute) setVirtualCableReady(true);
@@ -1206,7 +1215,11 @@ export default function StudioPage() {
                 micLangLabel={listenLanguageLabel}
                 sysLangLabel={meetingVoiceLanguageLabel}
                 hasVirtualMic={virtualMicDeviceId !== 'default'}
-                virtualMicLabel={autoAudio.labels.virtualMic || 'TalkSync Virtual Microphone'}
+                virtualMicLabel={
+                  pipeline.devices.outputs.find((d) => d.deviceId === virtualMicDeviceId)?.label ||
+                  autoAudio.labels.virtualMic ||
+                  'TalkSync Virtual Microphone'
+                }
                 txVoice={txVoice}
                 previewInEarphone={micTx.previewInEarphone}
                 apiKeyReady={authReady}
@@ -1214,6 +1227,10 @@ export default function StudioPage() {
                 getMicLevel={getMicLevel}
                 onVoiceChange={setTxVoice}
                 onTogglePreview={micTx.setPreviewInEarphone}
+                onOpenAudioSettings={() => {
+                  setSettingsTab('audio');
+                  setShowSettingsModal(true);
+                }}
                 onStart={handleStartMicTx}
                 onStop={micTx.stop}
               />

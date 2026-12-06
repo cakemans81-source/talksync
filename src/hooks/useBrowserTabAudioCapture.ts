@@ -128,7 +128,7 @@ export function useBrowserTabAudioCapture() {
         setSourceLabel('');
         setIsSystemLoopback(false);
         setLevel(0);
-        setError('오디오 track이 없습니다. 공유 창에서 오디오 공유를 켜 주세요.');
+        setError('오디오 트랙이 없습니다. [Chrome 탭](탭 오디오 공유 체크) 또는 [전체 화면 + 시스템 오디오 공유]를 선택해 주세요. (Discord·WeChat PC 앱은 TalkSync 데스크톱 앱에서 바로 잡힙니다)');
         setState('no-audio');
         return;
       }

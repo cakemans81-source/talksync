@@ -18,6 +18,7 @@ export function MicTxTranslatePanel({
   getMicLevel,
   onVoiceChange,
   onTogglePreview,
+  onOpenAudioSettings,
   onStart,
   onStop,
 }: {
@@ -35,6 +36,7 @@ export function MicTxTranslatePanel({
   getMicLevel: () => number;
   onVoiceChange: (voice: string) => void;
   onTogglePreview: (enabled: boolean) => void;
+  onOpenAudioSettings?: () => void;
   onStart: () => void;
   onStop: () => void;
 }) {
@@ -67,16 +69,22 @@ export function MicTxTranslatePanel({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span
-            title={hasVirtualMic ? `송출 대상: ${virtualMicLabel}` : '이어폰 미리듣기 모드'}
-            className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${
+          <button
+            type="button"
+            onClick={onOpenAudioSettings}
+            title={
               hasVirtualMic
-                ? 'bg-violet-50 text-violet-700 border-violet-200'
-                : 'bg-zinc-50 text-zinc-500 border-zinc-200'
+                ? `송출 대상: ${virtualMicLabel} (클릭하여 오디오 장치 변경)`
+                : '이어폰 미리듣기 모드 (클릭하여 가상 마이크 설정)'
+            }
+            className={`text-[10px] font-medium px-2 py-0.5 rounded-full border transition max-w-[150px] truncate ${
+              hasVirtualMic
+                ? 'bg-violet-50 hover:bg-violet-100 text-violet-700 border-violet-200'
+                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
             }`}
           >
-            {hasVirtualMic ? '가상 마이크' : '미리듣기'}
-          </span>
+            {hasVirtualMic ? `📡 ${virtualMicLabel}` : '🎧 미리듣기 · 장치설정'}
+          </button>
           <MicLevelMeter getLevel={getMicLevel} active={isActive} color="bg-violet-600" />
         </div>
       </div>
