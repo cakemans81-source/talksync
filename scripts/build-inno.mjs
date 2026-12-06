@@ -56,14 +56,17 @@ if (hasThumbprint) {
 }
 args.push(issScript);
 
+const outputExeName = `TalkSync-Setup-v${appVersion}.exe`;
+
 if (isDryRun) {
   console.log(`[DRY-RUN] ISCC: ${isccPath}`);
   console.log(`[DRY-RUN] Version: ${appVersion}, Signed: ${hasThumbprint}`);
+  console.log(`[DRY-RUN] Output: dist-electron/${outputExeName}`);
   console.log(`[DRY-RUN] Script: ${issScript}`);
   process.exit(0);
 }
 
-console.log(`Building TalkSync Inno Setup installer v${appVersion} (signed=${hasThumbprint})...`);
+console.log(`Building ${outputExeName} (signed=${hasThumbprint})...`);
 execFileSync(isccPath, args, {
   cwd: rootDir,
   stdio: 'inherit',

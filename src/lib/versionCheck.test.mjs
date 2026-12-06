@@ -47,6 +47,7 @@ try {
   const mod = require(join(outDir, 'versionCheck.js'));
   const {
     DEFAULT_WINDOWS_INSTALLER_URL,
+    buildVersionedInstallerUrl,
     parseSemverTriplet,
     isNewerSemver,
     evaluateGitHubReleasePayload,
@@ -76,6 +77,12 @@ try {
   });
   assert('prerelease never triggers update prompt', preRes.hasUpdate === false);
 
+  assert(
+    'buildVersionedInstallerUrl formats semver installer URL',
+    buildVersionedInstallerUrl('v0.2.4') ===
+      'https://github.com/cakemans81-source/talksync/releases/download/v0.2.4/TalkSync-Setup-v0.2.4.exe'
+  );
+
   const validRes = evaluateGitHubReleasePayload('0.2.2', {
     tag_name: 'v0.2.3',
     draft: false,
@@ -85,14 +92,18 @@ try {
         browser_download_url:
           'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup.exe',
       },
+      {
+        browser_download_url:
+          'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup-v0.2.3.exe',
+      },
     ],
   });
   assert(
-    'valid newer release extracts verified exe asset URL',
+    'valid newer release prefers versioned exe asset URL',
     validRes.hasUpdate === true &&
       validRes.latestVersion === '0.2.3' &&
       validRes.downloadUrl ===
-        'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup.exe'
+        'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup-v0.2.3.exe'
   );
 
   const spoofedRes = evaluateGitHubReleasePayload('0.2.2', {
@@ -100,23 +111,23 @@ try {
     draft: false,
     prerelease: false,
     assets: [
-      { browser_download_url: 'https://evil.example.com/TalkSync-Setup.exe' },
+      { browser_download_url: 'https://evil.example.com/TalkSync-Setup-v0.2.3.exe' },
     ],
   });
   assert(
-    'untrusted asset URL falls back to fixed GitHub default URL',
-    spoofedRes.hasUpdate === true && spoofedRes.downloadUrl === DEFAULT_WINDOWS_INSTALLER_URL
+    'untrusted asset URL falls back to versioned GitHub release URL',
+    spoofedRes.hasUpdate === true && spoofedRes.downloadUrl === buildVersionedInstallerUrl('0.2.3')
   );
 
   // isAllowedInstallerDownloadUrl
   assert(
-    'accepts GitHub release asset exe URL',
+    'accepts GitHub release asset versioned exe URL',
     isAllowedInstallerDownloadUrl(
-      'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup.exe'
+      'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup-v0.2.3.exe'
     ) === true
   );
   assert(
-    'accepts GitHub latest TalkSync-Setup.exe URL',
+    'accepts GitHub default versioned exe URL',
     isAllowedInstallerDownloadUrl(DEFAULT_WINDOWS_INSTALLER_URL) === true
   );
   assert(

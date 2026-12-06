@@ -79,7 +79,7 @@ Write-Host "Timestamp URL: $TimestampUrl"
 Write-Host "Mode: $(if ($DryRun) { 'dry-run' } else { 'real build/sign/verify' })"
 Write-Host ""
 Write-Host "Important: electron-builder signs the unpacked Electron app & helpers, and"
-Write-Host "Inno Setup 6 (ISCC.exe) builds & EV-signs the uninstaller and TalkSync-Setup.exe."
+Write-Host "Inno Setup 6 (ISCC.exe) builds & EV-signs the uninstaller and TalkSync-Setup-v<version>.exe."
 Write-Host ""
 
 Push-Location $RepoRoot

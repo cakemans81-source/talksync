@@ -2,7 +2,7 @@ export const GITHUB_LATEST_RELEASE_API =
   'https://api.github.com/repos/cakemans81-source/talksync/releases/latest';
 
 export const DEFAULT_WINDOWS_INSTALLER_URL =
-  'https://github.com/cakemans81-source/talksync/releases/latest/download/TalkSync-Setup.exe';
+  'https://github.com/cakemans81-source/talksync/releases/download/v0.2.3/TalkSync-Setup-v0.2.3.exe';
 
 export type AppUpdateCheckResult = {
   hasUpdate: boolean;
@@ -27,7 +27,7 @@ export function isAllowedInstallerDownloadUrl(rawUrl: string): boolean {
     if (!lowerPath.endsWith('.exe')) return false;
     return (
       parsed.pathname.startsWith('/cakemans81-source/talksync/releases/download/') ||
-      parsed.pathname === '/cakemans81-source/talksync/releases/latest/download/TalkSync-Setup.exe'
+      parsed.pathname.startsWith('/cakemans81-source/talksync/releases/latest/download/')
     );
   } catch {
     return false;
@@ -58,6 +58,13 @@ export function parseSemverTriplet(raw: string): [number, number, number] | null
     return null;
   }
   return [major, minor, patch];
+}
+
+export function buildVersionedInstallerUrl(version: string): string {
+  const parsed = parseSemverTriplet(version);
+  if (!parsed) return DEFAULT_WINDOWS_INSTALLER_URL;
+  const ver = parsed.join('.');
+  return `https://github.com/cakemans81-source/talksync/releases/download/v${ver}/TalkSync-Setup-v${ver}.exe`;
 }
 
 export function isNewerSemver(currentVersion: string, candidateVersion: string): boolean {
@@ -106,8 +113,9 @@ export function evaluateGitHubReleasePayload(
   const latestVersion = parsedLatest.join('.');
   const hasUpdate = isNewerSemver(currentVersion, latestVersion);
 
-  let downloadUrl = DEFAULT_WINDOWS_INSTALLER_URL;
+  let downloadUrl = buildVersionedInstallerUrl(latestVersion);
   if (Array.isArray(release.assets)) {
+    const validAssets: string[] = [];
     for (const asset of release.assets) {
       if (!asset || typeof asset !== 'object') continue;
       const url = (asset as { browser_download_url?: unknown }).browser_download_url;
@@ -116,9 +124,16 @@ export function evaluateGitHubReleasePayload(
         url.startsWith(ALLOWED_DOWNLOAD_PREFIX) &&
         url.toLowerCase().endsWith('.exe')
       ) {
-        downloadUrl = url;
-        break;
+        validAssets.push(url);
       }
+    }
+    const versionedAsset = validAssets.find((url) =>
+      /\/talksync-setup-v[^/]+\.exe$/i.test(url)
+    );
+    if (versionedAsset) {
+      downloadUrl = versionedAsset;
+    } else if (validAssets.length > 0) {
+      downloadUrl = validAssets[0];
     }
   }
 
