@@ -461,11 +461,13 @@ export function MeetingMicSetupModal({
                     <li>
                       {isKo ? (
                         <>
-                          <strong className="text-zinc-800">잡음 제거(Krisp)</strong>는 <strong className="text-zinc-800">없음</strong>으로, 입력 감도는 자동 해제를 권장합니다.
+                          <strong className="text-zinc-800">음성 처리 모드 → 스튜디오</strong>(음성 격리 끄기)로 두고,{' '}
+                          <strong className="text-zinc-800">에코 제거 → OFF</strong>로 두어야 AI 음성이 기계음처럼 뭉개지지 않습니다. (자동 입력 감도도 해제 권장)
                         </>
                       ) : (
                         <>
-                          Set <strong className="text-zinc-800">Noise Suppression (Krisp)</strong> to <strong className="text-zinc-800">None</strong>.
+                          Set <strong className="text-zinc-800">Voice Processing → Studio</strong> (turn off Voice Isolation) and{' '}
+                          <strong className="text-zinc-800">Echo Cancellation → OFF</strong> so AI speech never sounds robotic or gated.
                         </>
                       )}
                     </li>

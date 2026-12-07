@@ -73,40 +73,33 @@ function buildBroadcastMasteringChain(ctx: AudioContext): {
 } {
   const highpass = ctx.createBiquadFilter();
   highpass.type = 'highpass';
-  highpass.frequency.value = 70;
+  highpass.frequency.value = 65;
   highpass.Q.value = Math.SQRT1_2;
-
-  const peaking = ctx.createBiquadFilter();
-  peaking.type = 'peaking';
-  peaking.frequency.value = 3400;
-  peaking.Q.value = 0.9;
-  peaking.gain.value = 2.0;
 
   // Anti-aliasing / metallic harmonic smoothing near 24kHz Nyquist
   const lowpass = ctx.createBiquadFilter();
   lowpass.type = 'lowpass';
-  lowpass.frequency.value = 11200;
+  lowpass.frequency.value = 11500;
   lowpass.Q.value = Math.SQRT1_2;
 
   const compressor = ctx.createDynamicsCompressor();
-  compressor.threshold.value = -16;
+  compressor.threshold.value = -14;
   compressor.knee.value = 12;
-  compressor.ratio.value = 2.5;
-  compressor.attack.value = 0.004;
-  compressor.release.value = 0.16;
+  compressor.ratio.value = 1.8;
+  compressor.attack.value = 0.006;
+  compressor.release.value = 0.18;
 
   const makeup = ctx.createGain();
-  makeup.gain.value = 1.18;
+  makeup.gain.value = 1.08;
 
-  highpass.connect(peaking);
-  peaking.connect(lowpass);
+  highpass.connect(lowpass);
   lowpass.connect(compressor);
   compressor.connect(makeup);
   makeup.connect(ctx.destination);
 
   return {
     input: highpass,
-    nodes: [highpass, peaking, lowpass, compressor, makeup],
+    nodes: [highpass, lowpass, compressor, makeup],
   };
 }
 
@@ -144,7 +137,7 @@ function getOrCreatePlaybackPipeline(
       const node = new AudioWorkletNode(ctx, 'talksync-pcm-playback', {
         numberOfInputs: 0,
         numberOfOutputs: 1,
-        outputChannelCount: [1],
+        outputChannelCount: [2],
       });
       node.connect(pipeline.input);
       pipeline.workletNode = node;
@@ -785,13 +778,12 @@ export function useGeminiLive() {
         nextPlayTimeRef.current = 0;
       }
 
-      // TalkSync Tx AudioContext 초기화
+      // TalkSync Tx AudioContext 초기화 (2ch WDM 가상 케이블 언더런 방지용 playback 버퍼 + resume 전 setSinkId)
       if (config.virtualMicDeviceId && config.virtualMicDeviceId !== 'default') {
         if (!vbCtxRef.current || vbCtxRef.current.state === 'closed') {
-          vbCtxRef.current = new AudioContext({ latencyHint: 'interactive' }) as AudioContextWithSink;
+          vbCtxRef.current = new AudioContext({ latencyHint: 'playback' }) as AudioContextWithSink;
         }
         const vbCtx = vbCtxRef.current;
-        if (vbCtx.state === 'suspended') await vbCtx.resume();
         if (isStale()) return;
         let vbSinkOk = false;
         if (typeof vbCtx.setSinkId === 'function') {
@@ -804,6 +796,10 @@ export function useGeminiLive() {
           }
         } else {
           console.error('[GeminiLive] setSinkId 미지원 — TalkSync Tx 출력 비활성화 (기본 출력 누수 방지)');
+        }
+        if (isStale()) return;
+        if (vbSinkOk && vbCtx.state === 'suspended') {
+          await vbCtx.resume();
         }
         if (isStale()) return;
         if (vbSinkOk) {

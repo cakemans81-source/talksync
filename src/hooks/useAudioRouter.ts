@@ -193,7 +193,7 @@ class AudioRouter {
     const audioConstraints: MediaTrackConstraints = {
       channelCount: { ideal: 1 },
       echoCancellation: true,
-      noiseSuppression: true,
+      noiseSuppression: false,
       autoGainControl: false,
       sampleRate: 16000,
     };

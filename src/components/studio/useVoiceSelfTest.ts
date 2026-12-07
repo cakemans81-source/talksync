@@ -210,26 +210,19 @@ export function useVoiceSelfTest() {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
 
-      // 실사용 방송 마스터링 체인과 동일한 톤(70Hz HPF + 3.4kHz 명료도 + 11.2kHz 스무딩)으로 재생
+      // 실사용 방송 마스터링 체인과 동일한 평탄 톤(65Hz HPF + 11.5kHz 스무딩)으로 재생
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 70;
+      highpass.frequency.value = 65;
       highpass.Q.value = Math.SQRT1_2;
-
-      const peaking = ctx.createBiquadFilter();
-      peaking.type = 'peaking';
-      peaking.frequency.value = 3400;
-      peaking.Q.value = 0.9;
-      peaking.gain.value = 2.0;
 
       const lowpass = ctx.createBiquadFilter();
       lowpass.type = 'lowpass';
-      lowpass.frequency.value = 11200;
+      lowpass.frequency.value = 11500;
       lowpass.Q.value = Math.SQRT1_2;
 
       source.connect(highpass);
-      highpass.connect(peaking);
-      peaking.connect(lowpass);
+      highpass.connect(lowpass);
       lowpass.connect(ctx.destination);
 
       playbackSourceRef.current = source;
@@ -237,7 +230,6 @@ export function useVoiceSelfTest() {
       source.onended = () => {
         try {
           highpass.disconnect();
-          peaking.disconnect();
           lowpass.disconnect();
         } catch {
           /* ignore */
