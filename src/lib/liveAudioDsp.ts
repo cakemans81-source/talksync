@@ -4,8 +4,8 @@
  * CommonJS 단위 테스트(`liveAudioDsp.test.mjs`) 호환을 위해 경로 별칭(@/) 없이 작성합니다.
  */
 
-export const LIVE_INITIAL_JITTER_BUFFER_SEC = 0.13;
-export const LIVE_MAX_AUDIO_BACKLOG_SEC = 9.0;
+export const LIVE_INITIAL_JITTER_BUFFER_SEC = 0.18;
+export const LIVE_MAX_AUDIO_BACKLOG_SEC = 12.0;
 export const LIVE_BURST_FADE_IN_MS = 8;
 
 const DEFAULT_OUTPUT_SAMPLE_RATE = 24000;
@@ -30,11 +30,101 @@ export function computeEffectiveSpeechThreshold(opts: {
   return Math.max(opts.baseRms, Math.min(opts.duckedRms, opts.baseRms * 2.5));
 }
 
-export function selectAdaptivePlaybackRate(backlogSec: number): number {
-  if (backlogSec <= 1.2) return 1.0;
-  if (backlogSec <= 2.5) return 1.06;
-  if (backlogSec <= 4.5) return 1.12;
-  return 1.18;
+/**
+ * 음높이(피치) 변조를 방지하기 위해 재생 속도는 항상 원음 1.0x로 고정한다.
+ * 백로그 지연 해소는 배속 대신 `trimExcessSilenceForCatchup()`으로 문장 사이 과잉 무음만 압축한다.
+ */
+export function selectAdaptivePlaybackRate(_backlogSec: number): number {
+  void _backlogSec;
+  return 1.0;
+}
+
+/**
+ * 실시간 통역 대기 버퍼가 `backlogSec > 3.5s`를 넘길 때만 20ms 단위로 무음 구간을 검사해,
+ * 유성음/자음(`rms >= 0.0035`)과 짧은 숨 고르기(`40ms`)는 100% 보존하고 3프레임 연속 무음 이후만
+ * 4ms 크로스페이드로 자연스럽게 단축한다. 발화 피치는 전혀 변형하지 않는다.
+ */
+export function trimExcessSilenceForCatchup(
+  samples: Float32Array,
+  sampleRate: number,
+  backlogSec: number
+): Float32Array {
+  if (samples.length === 0 || !Number.isFinite(backlogSec) || backlogSec <= 3.5) {
+    return samples;
+  }
+
+  const rate =
+    Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : DEFAULT_OUTPUT_SAMPLE_RATE;
+  const frameLen = Math.max(1, Math.round(rate * 0.02));
+  if (samples.length <= frameLen * 2) {
+    return samples;
+  }
+
+  const voiceRmsThreshold = 0.0035;
+  const keepQuietRunMax = 2;
+  const fadeSamples = Math.max(1, Math.min(frameLen, Math.round(rate * 0.004)));
+
+  const keptSlices: Float32Array[] = [];
+  let quietRun = 0;
+  let droppedAny = false;
+  let justResumedAfterDrop = false;
+
+  for (let offset = 0; offset < samples.length; offset += frameLen) {
+    const end = Math.min(samples.length, offset + frameLen);
+    const frame = samples.subarray(offset, end);
+    const rms = computeRms(frame);
+
+    if (rms >= voiceRmsThreshold) {
+      quietRun = 0;
+      const slice = new Float32Array(frame);
+      if (justResumedAfterDrop && slice.length > 0) {
+        const len = Math.min(fadeSamples, slice.length);
+        for (let i = 0; i < len; i += 1) {
+          slice[i] *= (i + 1) / (len + 1);
+        }
+        justResumedAfterDrop = false;
+      }
+      keptSlices.push(slice);
+      continue;
+    }
+
+    quietRun += 1;
+    if (quietRun <= keepQuietRunMax) {
+      const slice = new Float32Array(frame);
+      if (justResumedAfterDrop && slice.length > 0) {
+        const len = Math.min(fadeSamples, slice.length);
+        for (let i = 0; i < len; i += 1) {
+          slice[i] *= (i + 1) / (len + 1);
+        }
+        justResumedAfterDrop = false;
+      }
+      keptSlices.push(slice);
+    } else {
+      droppedAny = true;
+      justResumedAfterDrop = true;
+      if (keptSlices.length > 0 && quietRun === keepQuietRunMax + 1) {
+        const prev = keptSlices[keptSlices.length - 1];
+        const len = Math.min(fadeSamples, prev.length);
+        for (let i = 0; i < len; i += 1) {
+          prev[prev.length - 1 - i] *= (i + 1) / (len + 1);
+        }
+      }
+    }
+  }
+
+  if (!droppedAny) {
+    return samples;
+  }
+
+  let total = 0;
+  for (const s of keptSlices) total += s.length;
+  const out = new Float32Array(total);
+  let cursor = 0;
+  for (const s of keptSlices) {
+    out.set(s, cursor);
+    cursor += s.length;
+  }
+  return out;
 }
 
 export type ChunkScheduleTiming = {

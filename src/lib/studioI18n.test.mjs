@@ -185,6 +185,19 @@ try {
     !enPrompt.includes('Terminology context:') && enPrompt.includes('### 📌 Key Summary')
   );
 
+  const voiceNamesKo = i18n.getLiveVoiceOptions('ko').map((v) => v.name);
+  assert(
+    'getLiveVoiceOptions prioritizes Studio HD voices and retains auto option',
+    i18n.DEFAULT_LIVE_RX_VOICE === 'Aoede' &&
+      i18n.DEFAULT_LIVE_TX_VOICE === 'Kore' &&
+      voiceNamesKo[0] === 'Kore' &&
+      voiceNamesKo.includes('Aoede') &&
+      voiceNamesKo.includes('Puck') &&
+      voiceNamesKo.includes('Sulafat') &&
+      voiceNamesKo.includes('Achird') &&
+      voiceNamesKo[voiceNamesKo.length - 1] === 'auto'
+  );
+
   if (failed > 0) {
     console.error(`\n${failed} test(s) failed`);
     process.exitCode = 1;

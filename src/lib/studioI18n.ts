@@ -220,31 +220,42 @@ export function getDomainPresetText(
   };
 }
 
+export const DEFAULT_LIVE_RX_VOICE = 'Aoede';
+export const DEFAULT_LIVE_TX_VOICE = 'Kore';
+
 export function getLiveVoiceOptions(
   uiLang: UiLang
 ): ReadonlyArray<{ name: string; label: string }> {
   if (uiLang === 'ko') {
     return [
-      { name: 'auto', label: '자동 맞춤 (언어·화자 자동 적응)' },
-      { name: 'Aoede', label: 'Aoede (자연스러운 여성)' },
-      { name: 'Kore', label: 'Kore (선명한 여성)' },
-      { name: 'Leda', label: 'Leda (따뜻한 여성)' },
-      { name: 'Zephyr', label: 'Zephyr (부드러운 여성)' },
-      { name: 'Puck', label: 'Puck (또렷한 남성)' },
-      { name: 'Charon', label: 'Charon (깊은 남성)' },
-      { name: 'Fenrir', label: 'Fenrir (차분한 남성)' },
-      { name: 'Orus', label: 'Orus (단단한 남성)' },
+      { name: 'Kore', label: 'Kore · 선명한 여성 (Studio HD 추천)' },
+      { name: 'Aoede', label: 'Aoede · 자연스러운 여성 (Studio HD)' },
+      { name: 'Sulafat', label: 'Sulafat · 따뜻한 여성 (Studio HD)' },
+      { name: 'Despina', label: 'Despina · 매끄러운 여성 (Studio HD)' },
+      { name: 'Leda', label: 'Leda · 부드러운 여성 (Studio HD)' },
+      { name: 'Zephyr', label: 'Zephyr · 밝은 여성 (Studio HD)' },
+      { name: 'Puck', label: 'Puck · 또렷한 남성 (Studio HD 추천)' },
+      { name: 'Achird', label: 'Achird · 친근한 남성 (Studio HD)' },
+      { name: 'Charon', label: 'Charon · 깊은 남성 (Studio HD)' },
+      { name: 'Orus', label: 'Orus · 단단한 남성 (Studio HD)' },
+      { name: 'Schedar', label: 'Schedar · 균형 잡힌 남성 (Studio HD)' },
+      { name: 'Fenrir', label: 'Fenrir · 차분한 남성 (Studio HD)' },
+      { name: 'auto', label: '자동 복제 (화자 톤 모사 · 음질 흔들림 가능)' },
     ];
   }
   return [
-    { name: 'auto', label: 'Auto Match (Adapt to speaker)' },
-    { name: 'Aoede', label: 'Aoede (Natural Female)' },
-    { name: 'Kore', label: 'Kore (Clear Female)' },
-    { name: 'Leda', label: 'Leda (Warm Female)' },
-    { name: 'Zephyr', label: 'Zephyr (Soft Female)' },
-    { name: 'Puck', label: 'Puck (Crisp Male)' },
-    { name: 'Charon', label: 'Charon (Deep Male)' },
-    { name: 'Fenrir', label: 'Fenrir (Calm Male)' },
-    { name: 'Orus', label: 'Orus (Firm Male)' },
+    { name: 'Kore', label: 'Kore · Clear Female (Studio HD Recommended)' },
+    { name: 'Aoede', label: 'Aoede · Natural Female (Studio HD)' },
+    { name: 'Sulafat', label: 'Sulafat · Warm Female (Studio HD)' },
+    { name: 'Despina', label: 'Despina · Smooth Female (Studio HD)' },
+    { name: 'Leda', label: 'Leda · Warm Youthful Female (Studio HD)' },
+    { name: 'Zephyr', label: 'Zephyr · Bright Female (Studio HD)' },
+    { name: 'Puck', label: 'Puck · Crisp Male (Studio HD Recommended)' },
+    { name: 'Achird', label: 'Achird · Friendly Male (Studio HD)' },
+    { name: 'Charon', label: 'Charon · Deep Male (Studio HD)' },
+    { name: 'Orus', label: 'Orus · Firm Male (Studio HD)' },
+    { name: 'Schedar', label: 'Schedar · Even Male (Studio HD)' },
+    { name: 'Fenrir', label: 'Fenrir · Calm Male (Studio HD)' },
+    { name: 'auto', label: 'Auto Clone (Match speaker · Tone may vary)' },
   ];
 }

@@ -61,6 +61,8 @@ import { openExternal } from '@/components/studio/openExternal';
 import { StudioHeader } from '@/components/studio/StudioHeader';
 import { StudioI18nProvider, useStudioI18n } from '@/components/studio/StudioI18nProvider';
 import {
+  DEFAULT_LIVE_RX_VOICE,
+  DEFAULT_LIVE_TX_VOICE,
   getDomainPresetText,
   getLanguageDisplayLabel,
   isKoreanUi,
@@ -148,8 +150,8 @@ function StudioPageContent() {
 
   // ── Gemini Live Translate V2 파이프라인 상태 ────────────
   const [liveActive, setLiveActive] = useState(false);
-  const [liveVoice, setLiveVoice] = useState('auto');
-  const [txVoice, setTxVoice] = useState('auto');
+  const [liveVoice, setLiveVoice] = useState(DEFAULT_LIVE_RX_VOICE);
+  const [txVoice, setTxVoice] = useState(DEFAULT_LIVE_TX_VOICE);
   const [sourceVolumePercent, setSourceVolumePercent] = useState(20);
   const [sourceMuted, setSourceMuted] = useState(false);
   const effectiveSourceVolume = sourceMuted ? 0 : sourceVolumePercent;
@@ -399,6 +401,14 @@ function StudioPageContent() {
       const initial = loadInitialStudioLanguagePair();
       setMicLang(initial.micLang);
       setSysLang(initial.sysLang);
+      try {
+        const savedRx = localStorage.getItem('talksync_rx_voice');
+        if (savedRx) setLiveVoice(savedRx);
+        const savedTx = localStorage.getItem('talksync_tx_voice');
+        if (savedTx) setTxVoice(savedTx);
+      } catch {
+        /* ignore storage errors */
+      }
     });
   }, []);
 
@@ -446,6 +456,22 @@ function StudioPageContent() {
     if (savedSettings.domainPreset) setDomainPreset(savedSettings.domainPreset);
     if (savedSettings.customGlossary) {
       setCustomGlossary(sanitizeGlossaryEntries(savedSettings.customGlossary));
+    }
+    if (savedSettings.rxVoice) {
+      setLiveVoice(savedSettings.rxVoice);
+      try {
+        localStorage.setItem('talksync_rx_voice', savedSettings.rxVoice);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (savedSettings.txVoice) {
+      setTxVoice(savedSettings.txVoice);
+      try {
+        localStorage.setItem('talksync_tx_voice', savedSettings.txVoice);
+      } catch {
+        /* ignore */
+      }
     }
 
     const walletSnapshot = await refreshWallet();
@@ -1605,6 +1631,32 @@ function StudioPageContent() {
     if (userId) saveUserSettings(userId, { domainPreset: nextPreset });
   }
 
+  const handleRxVoiceChange = useCallback(
+    (nextVoice: string) => {
+      setLiveVoice(nextVoice);
+      try {
+        localStorage.setItem('talksync_rx_voice', nextVoice);
+      } catch {
+        /* ignore */
+      }
+      if (userId) saveUserSettings(userId, { rxVoice: nextVoice });
+    },
+    [userId]
+  );
+
+  const handleTxVoiceChange = useCallback(
+    (nextVoice: string) => {
+      setTxVoice(nextVoice);
+      try {
+        localStorage.setItem('talksync_tx_voice', nextVoice);
+      } catch {
+        /* ignore */
+      }
+      if (userId) saveUserSettings(userId, { txVoice: nextVoice });
+    },
+    [userId]
+  );
+
   function handleSaveGlossary(nextEntries: GlossaryEntry[]) {
     const clean = sanitizeGlossaryEntries(nextEntries);
     setCustomGlossary(clean);
@@ -1958,7 +2010,7 @@ function StudioPageContent() {
                   sourceVolumePercent={sourceVolumePercent}
                   sourceMuted={sourceMuted}
                   canControlSourceVolume={browserTabAudio.canControlSourceVolume}
-                  onVoiceChange={setLiveVoice}
+                  onVoiceChange={handleRxVoiceChange}
                   onToggleDubbing={browserTabRx.setDubbingEnabled}
                   onToggleSourceMute={handleToggleSourceMute}
                   onSourceVolumeChange={handleSourceVolumeChange}
@@ -1979,7 +2031,7 @@ function StudioPageContent() {
                   disabledReason={isolationDisabledReason}
                   onStart={handleLiveStart}
                   onStop={handleLiveStop}
-                  onVoiceChange={setLiveVoice}
+                  onVoiceChange={handleRxVoiceChange}
                   onCustomTTSChange={handleCustomTTSToggle}
                   vadSpeed={vadSpeed}
                   onVadSpeedChange={setVadSpeed}
@@ -2218,7 +2270,7 @@ function StudioPageContent() {
                   : (browserTabRx.error ?? browserTabAudio.error)
               }
               onStartTabShare={browserTabRx.startCapture}
-              onVoiceChange={setLiveVoice}
+              onVoiceChange={handleRxVoiceChange}
               onToggleDubbing={
                 isElectron === true ? targetAppRx.setDubbingEnabled : browserTabRx.setDubbingEnabled
               }
@@ -2248,7 +2300,7 @@ function StudioPageContent() {
               selfTestSourceText={selfTest.sourceText}
               selfTestTranslatedText={selfTest.translatedText}
               selfTestError={selfTest.error}
-              onTxVoiceChange={setTxVoice}
+              onTxVoiceChange={handleTxVoiceChange}
               onTogglePreview={micTx.setPreviewInEarphone}
               onStartTx={handleStartMicTx}
               onStopTx={() => {

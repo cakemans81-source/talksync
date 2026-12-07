@@ -30,6 +30,7 @@ import {
   LIVE_MAX_AUDIO_BACKLOG_SEC,
   applyBurstStartSoftFadeIn,
   computeChunkScheduleTiming,
+  trimExcessSilenceForCatchup,
 } from '@/lib/liveAudioDsp';
 import {
   buildLiveSetupMessage,
@@ -49,11 +50,166 @@ const GEMINI_LIVE_TX_SINK_FAILED_MESSAGE =
 /** Gemini Live Translate API 기본 출력 PCM 샘플레이트 */
 const DEFAULT_OUTPUT_SAMPLE_RATE = 24000;
 
+type PendingWorkletChunk = {
+  samples: Float32Array;
+  sampleRate: number;
+};
+
+type ContextPlaybackPipeline = {
+  input: AudioNode;
+  nodes: AudioNode[];
+  workletNode: AudioWorkletNode | null;
+  workletFailed: boolean;
+  initPromise: Promise<void> | null;
+  pendingChunks: PendingWorkletChunk[];
+  pendingFlush: boolean;
+};
+
+const playbackPipelines = new WeakMap<AudioContext, ContextPlaybackPipeline>();
+
+function buildBroadcastMasteringChain(ctx: AudioContext): {
+  input: AudioNode;
+  nodes: AudioNode[];
+} {
+  const highpass = ctx.createBiquadFilter();
+  highpass.type = 'highpass';
+  highpass.frequency.value = 70;
+  highpass.Q.value = Math.SQRT1_2;
+
+  const peaking = ctx.createBiquadFilter();
+  peaking.type = 'peaking';
+  peaking.frequency.value = 3400;
+  peaking.Q.value = 0.9;
+  peaking.gain.value = 2.0;
+
+  // Anti-aliasing / metallic harmonic smoothing near 24kHz Nyquist
+  const lowpass = ctx.createBiquadFilter();
+  lowpass.type = 'lowpass';
+  lowpass.frequency.value = 11200;
+  lowpass.Q.value = Math.SQRT1_2;
+
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -16;
+  compressor.knee.value = 12;
+  compressor.ratio.value = 2.5;
+  compressor.attack.value = 0.004;
+  compressor.release.value = 0.16;
+
+  const makeup = ctx.createGain();
+  makeup.gain.value = 1.18;
+
+  highpass.connect(peaking);
+  peaking.connect(lowpass);
+  lowpass.connect(compressor);
+  compressor.connect(makeup);
+  makeup.connect(ctx.destination);
+
+  return {
+    input: highpass,
+    nodes: [highpass, peaking, lowpass, compressor, makeup],
+  };
+}
+
+function getOrCreatePlaybackPipeline(
+  ctx: AudioContext,
+  fallbackSources?: Set<AudioBufferSourceNode>,
+  fallbackTimelineRef?: { current: number }
+): ContextPlaybackPipeline {
+  const existing = playbackPipelines.get(ctx);
+  if (existing) {
+    return existing;
+  }
+
+  const chain = buildBroadcastMasteringChain(ctx);
+  const pipeline: ContextPlaybackPipeline = {
+    input: chain.input,
+    nodes: chain.nodes,
+    workletNode: null,
+    workletFailed: false,
+    initPromise: null,
+    pendingChunks: [],
+    pendingFlush: false,
+  };
+  playbackPipelines.set(ctx, pipeline);
+
+  if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+    pipeline.workletFailed = true;
+    return pipeline;
+  }
+
+  pipeline.initPromise = ctx.audioWorklet
+    .addModule('/pcm-playback-worklet.js')
+    .then(() => {
+      if (ctx.state === 'closed') return;
+      const node = new AudioWorkletNode(ctx, 'talksync-pcm-playback', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+      });
+      node.connect(pipeline.input);
+      pipeline.workletNode = node;
+
+      if (pipeline.pendingChunks.length > 0) {
+        const queued = pipeline.pendingChunks.splice(0, pipeline.pendingChunks.length);
+        for (const item of queued) {
+          const copy = new Float32Array(item.samples);
+          node.port.postMessage(
+            {
+              type: 'push',
+              samples: copy,
+              sampleRate: item.sampleRate,
+              prebufferSamples: Math.round(item.sampleRate * LIVE_INITIAL_JITTER_BUFFER_SEC),
+            },
+            [copy.buffer]
+          );
+        }
+      }
+      if (pipeline.pendingFlush) {
+        pipeline.pendingFlush = false;
+        node.port.postMessage({ type: 'flush' });
+      }
+    })
+    .catch((err) => {
+      console.warn('[GeminiLive] AudioWorklet playback fallback:', err);
+      pipeline.workletFailed = true;
+      pipeline.pendingFlush = false;
+      const queued = pipeline.pendingChunks.splice(0, pipeline.pendingChunks.length);
+      if (fallbackSources && fallbackTimelineRef && ctx.state !== 'closed') {
+        for (const item of queued) {
+          scheduleFallbackBufferOnPipeline(
+            ctx,
+            pipeline.input,
+            item.samples,
+            item.sampleRate,
+            fallbackTimelineRef,
+            fallbackSources
+          );
+        }
+      }
+    });
+
+  return pipeline;
+}
+
 function stopScheduledSources(
   sources: Set<AudioBufferSourceNode>,
   timelineRef: { current: number },
   ctx: AudioContext | null
 ): void {
+  if (ctx) {
+    const pipeline = playbackPipelines.get(ctx);
+    if (pipeline) {
+      pipeline.pendingChunks.length = 0;
+      pipeline.pendingFlush = false;
+      if (pipeline.workletNode) {
+        try {
+          pipeline.workletNode.port.postMessage({ type: 'clear' });
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
   for (const src of sources) {
     try {
       src.stop();
@@ -66,8 +222,24 @@ function stopScheduledSources(
   timelineRef.current = ctx && ctx.state !== 'closed' ? ctx.currentTime : 0;
 }
 
-function scheduleBufferOnContext(
+function flushPlaybackPipeline(ctx: AudioContext | null): void {
+  if (!ctx || ctx.state === 'closed') return;
+  const pipeline = playbackPipelines.get(ctx);
+  if (!pipeline) return;
+  if (pipeline.workletNode) {
+    try {
+      pipeline.workletNode.port.postMessage({ type: 'flush' });
+    } catch {
+      /* ignore */
+    }
+  } else if (!pipeline.workletFailed) {
+    pipeline.pendingFlush = true;
+  }
+}
+
+function scheduleFallbackBufferOnPipeline(
   ctx: AudioContext,
+  destinationInput: AudioNode,
   float32: Float32Array,
   sampleRate: number,
   timelineRef: { current: number },
@@ -97,7 +269,7 @@ function scheduleBufferOnContext(
   const source = ctx.createBufferSource();
   source.buffer = audioBuffer;
   source.playbackRate.value = timing.rate;
-  source.connect(ctx.destination);
+  source.connect(destinationInput);
 
   sources.add(source);
   source.onended = () => {
@@ -106,6 +278,67 @@ function scheduleBufferOnContext(
 
   source.start(timing.startAt);
   timelineRef.current = timing.startAt + audioBuffer.duration / timing.rate;
+  return Math.max(0, timelineRef.current - ctx.currentTime) * 1000;
+}
+
+function scheduleBufferOnContext(
+  ctx: AudioContext,
+  float32: Float32Array,
+  sampleRate: number,
+  timelineRef: { current: number },
+  sources: Set<AudioBufferSourceNode>
+): number {
+  if (ctx.state === 'suspended') {
+    void ctx.resume().catch(() => {});
+  }
+
+  const pipeline = getOrCreatePlaybackPipeline(ctx, sources, timelineRef);
+  const now = ctx.currentTime;
+  const candidateStart = timelineRef.current <= now ? now + LIVE_INITIAL_JITTER_BUFFER_SEC : timelineRef.current;
+  let backlogSec = Math.max(0, candidateStart - now);
+
+  if (backlogSec > LIVE_MAX_AUDIO_BACKLOG_SEC) {
+    stopScheduledSources(sources, timelineRef, ctx);
+    backlogSec = LIVE_INITIAL_JITTER_BUFFER_SEC;
+  }
+
+  const samplesToPlay = trimExcessSilenceForCatchup(float32, sampleRate, backlogSec);
+  if (samplesToPlay.length === 0) {
+    return Math.max(0, timelineRef.current - ctx.currentTime) * 1000;
+  }
+
+  if (pipeline.workletFailed) {
+    return scheduleFallbackBufferOnPipeline(
+      ctx,
+      pipeline.input,
+      samplesToPlay,
+      sampleRate,
+      timelineRef,
+      sources
+    );
+  }
+
+  const baseStart = timelineRef.current <= now ? now + LIVE_INITIAL_JITTER_BUFFER_SEC : timelineRef.current;
+  timelineRef.current = baseStart + samplesToPlay.length / sampleRate;
+
+  const copy = new Float32Array(samplesToPlay);
+  if (pipeline.workletNode) {
+    pipeline.workletNode.port.postMessage(
+      {
+        type: 'push',
+        samples: copy,
+        sampleRate,
+        prebufferSamples: Math.round(sampleRate * LIVE_INITIAL_JITTER_BUFFER_SEC),
+      },
+      [copy.buffer]
+    );
+  } else {
+    if (pipeline.pendingChunks.length >= 60) {
+      pipeline.pendingChunks.shift();
+    }
+    pipeline.pendingChunks.push({ samples: copy, sampleRate });
+  }
+
   return Math.max(0, timelineRef.current - ctx.currentTime) * 1000;
 }
 
@@ -484,6 +717,8 @@ export function useGeminiLive() {
       // ── 5) 턴 완료 처리 ────────────────────────────────────
       if (dispatch.turnComplete) {
         if (!customTtsModeRef.current) {
+          flushPlaybackPipeline(ctxRef.current);
+          flushPlaybackPipeline(vbCtxRef.current);
           const ctx = ctxRef.current;
           const hasScheduledAudio = ctx && nextPlayTimeRef.current > ctx.currentTime;
           if (!hasScheduledAudio) {
@@ -534,6 +769,15 @@ export function useGeminiLive() {
       if (!config.muteLocalOutput || !hasVirtualTarget) {
         const ctx = await getCtx(config.outputDeviceId);
         if (isStale()) return;
+        const localPipeline = getOrCreatePlaybackPipeline(
+          ctx,
+          activeSourcesRef.current,
+          nextPlayTimeRef
+        );
+        if (localPipeline.initPromise) {
+          await localPipeline.initPromise;
+        }
+        if (isStale()) return;
         nextPlayTimeRef.current = ctx.currentTime;
       } else if (ctxRef.current) {
         ctxRef.current.close().catch(() => {});
@@ -563,6 +807,15 @@ export function useGeminiLive() {
         }
         if (isStale()) return;
         if (vbSinkOk) {
+          const vbPipeline = getOrCreatePlaybackPipeline(
+            vbCtx,
+            activeVbSourcesRef.current,
+            nextVbPlayTimeRef
+          );
+          if (vbPipeline.initPromise) {
+            await vbPipeline.initPromise;
+          }
+          if (isStale()) return;
           nextVbPlayTimeRef.current = vbCtx.currentTime;
         } else {
           // setSinkId 실패 시 vbCtx는 시스템 기본 출력으로 재생되므로 사용하지 않는다.

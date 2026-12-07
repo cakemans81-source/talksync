@@ -89,9 +89,9 @@ export function useTargetAppRx({
       wasReadyRef.current = true;
       const conditioner = createPcm16Base64Conditioner({
         sampleRate: 16000,
-        highPassHz: 80,
-        kneeRms: 0.0025,
-        floorGain: 0.2,
+        highPassHz: 70,
+        kneeRms: 0.0018,
+        floorGain: 0.45,
       });
       // setupComplete 수신 이후에만 WASAPI 앱 오디오(100ms 16kHz PCM16)를 전송한다.
       setChunkHandler((chunk) => {

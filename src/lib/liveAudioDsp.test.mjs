@@ -72,6 +72,8 @@ try {
 
   const {
     LIVE_INITIAL_JITTER_BUFFER_SEC,
+    selectAdaptivePlaybackRate,
+    trimExcessSilenceForCatchup,
     computeChunkScheduleTiming,
     computeEffectiveSpeechThreshold,
     applyBurstStartSoftFadeIn,
@@ -104,14 +106,21 @@ try {
   );
 
   assert(
-    'LIVE_INITIAL_JITTER_BUFFER_SEC is boosted to 0.13 (130ms)',
-    Math.abs(LIVE_INITIAL_JITTER_BUFFER_SEC - 0.13) < 1e-9
+    'LIVE_INITIAL_JITTER_BUFFER_SEC is tuned to 0.18 (180ms)',
+    Math.abs(LIVE_INITIAL_JITTER_BUFFER_SEC - 0.18) < 1e-9
+  );
+
+  assert(
+    'selectAdaptivePlaybackRate always locks at 1.0x to prevent pitch warble',
+    selectAdaptivePlaybackRate(0) === 1.0 &&
+      selectAdaptivePlaybackRate(2.0) === 1.0 &&
+      selectAdaptivePlaybackRate(5.0) === 1.0
   );
 
   const burst = computeChunkScheduleTiming({ currentTime: 10.0, nextPlayTime: 9.8 });
   assert(
-    'burst start schedules at currentTime + 0.13 with isBurstStart=true and rate=1.0',
-    Math.abs(burst.startAt - 10.13) < 1e-6 &&
+    'burst start schedules at currentTime + 0.18 with isBurstStart=true and rate=1.0',
+    Math.abs(burst.startAt - 10.18) < 1e-6 &&
       burst.isBurstStart === true &&
       burst.resetBacklog === false &&
       burst.rate === 1.0
@@ -126,12 +135,37 @@ try {
       contiguous.rate === 1.0
   );
 
-  const overflow = computeChunkScheduleTiming({ currentTime: 10.0, nextPlayTime: 19.5 });
+  const overflow = computeChunkScheduleTiming({ currentTime: 10.0, nextPlayTime: 22.5 });
   assert(
-    'backlog > 9s resets queue cleanly with new burst start',
-    Math.abs(overflow.startAt - 10.13) < 1e-6 &&
+    'backlog > 12s resets queue cleanly with new burst start',
+    Math.abs(overflow.startAt - 10.18) < 1e-6 &&
       overflow.isBurstStart === true &&
       overflow.resetBacklog === true
+  );
+
+  // trimExcessSilenceForCatchup tests
+  const silentLong = new Float32Array(7200); // 300ms @ 24kHz zeros
+  const untouchedLowBacklog = trimExcessSilenceForCatchup(silentLong, 24000, 2.0);
+  assert(
+    'trimExcessSilenceForCatchup leaves audio untouched when backlogSec <= 3.5',
+    untouchedLowBacklog === silentLong
+  );
+
+  const voicedWave = new Float32Array(4800); // 200ms @ 24kHz sine wave
+  for (let i = 0; i < voicedWave.length; i += 1) {
+    voicedWave[i] = 0.25 * Math.sin((2 * Math.PI * 300 * i) / 24000);
+  }
+  const keptVoice = trimExcessSilenceForCatchup(voicedWave, 24000, 5.0);
+  assert(
+    'trimExcessSilenceForCatchup preserves voiced frames 100% even under high backlog',
+    keptVoice.length === voicedWave.length && Math.abs(rms(keptVoice) - rms(voicedWave)) < 1e-6
+  );
+
+  const trimmedSilence = trimExcessSilenceForCatchup(silentLong, 24000, 5.0);
+  const allFinite = Array.prototype.every.call(trimmedSilence, (v) => Number.isFinite(v));
+  assert(
+    'trimExcessSilenceForCatchup compresses excess dead air (>40ms) under high backlog without NaNs',
+    trimmedSilence.length > 0 && trimmedSilence.length < silentLong.length && trimmedSilence.length <= 1920 && allFinite
   );
 
   const inputSamples = new Float32Array(480).fill(0.5);

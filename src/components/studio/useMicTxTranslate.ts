@@ -129,13 +129,13 @@ export function useMicTxTranslate({
           onStreamPause: () => sendAudioStreamEnd(),
         },
         {
-          // 물리 마이크는 WebRTC AEC(echoCancellation: true)가 동작하므로, RX 더빙 출력 중에는
-          // mute 차단 대신 진입 문턱값(duckedRmsThreshold)만 높여 스피커 에코 재번역을 막고 직접 발화는 통과시킨다.
+          // 물리 마이크는 WebRTC AEC/NS(echoCancellation/noiseSuppression: true)가 이미 적용되므로
+          // 이중 노이즈 게이트로 자음·배음을 깎지 않고(suppressNoisePumping: false) 원음을 보존한다.
           idleRmsThreshold: 0.0014,
           maxTrailingSilentFrames: 25,
           warmupDropChunks: 1,
-          highPassHz: 85,
-          suppressNoisePumping: true,
+          highPassHz: 70,
+          suppressNoisePumping: false,
           ...(rxSpeakingUntilRef
             ? { duckWhileRef: rxSpeakingUntilRef, duckedRmsThreshold: 0.014 }
             : {}),

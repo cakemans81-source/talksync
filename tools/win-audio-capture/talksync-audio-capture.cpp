@@ -874,12 +874,14 @@ int RunCaptureMode(DWORD targetPid) {
     float accum48k = 0.0f;
     int accum48kCount = 0;
     float envPeak = 0.0f;
+    float smoothedGain = 1.0f;
     int timeoutCount = 0;
     int lastAppliedDuck = initialDuck;
     int duckRefreshCounter = 0;
 
     auto applyFloatSampleWithMakeup = [&](float rawSample, int duckPercent) -> int16_t {
         if (duckPercent >= 99) {
+            smoothedGain = 1.0f;
             return FloatToInt16(rawSample);
         }
         const float scale = ComputeEffectiveDuckScale(duckPercent);
@@ -890,14 +892,28 @@ int RunCaptureMode(DWORD targetPid) {
         } else {
             envPeak = envPeak * 0.9997f + absVal * 0.0003f;
         }
-        float gain = nominalMakeup;
+        float desiredGain = nominalMakeup;
         if (envPeak * nominalMakeup > 0.85f && envPeak > 1e-5f) {
-            gain = 0.85f / envPeak;
+            desiredGain = 0.85f / envPeak;
         }
-        if (envPeak < 0.0008f * scale) {
-            return FloatToInt16(rawSample);
+        const float noiseLow = 0.0003f * scale;
+        const float noiseHigh = 0.0012f * scale;
+        float floorBlend = 1.0f;
+        if (envPeak <= noiseLow) {
+            floorBlend = 0.0f;
+        } else if (envPeak < noiseHigh && noiseHigh > noiseLow) {
+            floorBlend = (envPeak - noiseLow) / (noiseHigh - noiseLow);
         }
-        return FloatToInt16(std::tanh(rawSample * gain));
+        const float targetGain = 1.0f + (desiredGain - 1.0f) * floorBlend;
+        smoothedGain = smoothedGain * 0.995f + targetGain * 0.005f;
+
+        const float y = rawSample * smoothedGain;
+        const float absY = std::fabs(y);
+        if (absY <= 0.85f) {
+            return FloatToInt16(y);
+        }
+        const float limited = 0.85f + 0.15f * std::tanh((absY - 0.85f) / 0.15f);
+        return FloatToInt16(y >= 0.0f ? limited : -limited);
     };
 
     HANDLE waitHandles[3] = { stopEvent, duckEvent, sampleReadyEvent };
