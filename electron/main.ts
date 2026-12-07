@@ -7,6 +7,11 @@ import fs from 'fs';
 import inspector from 'inspector';
 import { execFile, spawn } from 'child_process';
 import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
+import {
+  VirtualDriverManager,
+  type VirtualDriverInstallResult,
+  type VirtualDriverStatus,
+} from './driverManager';
 import { isKoreanOsLocale, pickOsLocaleMessage } from './localeUtil';
 import {
   buildAppContentSecurityPolicy,
@@ -158,6 +163,16 @@ let latestOverlayPayload: OverlaySubtitlePayload = {
 };
 
 const appAudioManager = new AppAudioCaptureManager();
+const virtualDriverManager = new VirtualDriverManager({
+  getHelperPath: () =>
+    app.isPackaged
+      ? path.join(process.resourcesPath, 'bin', 'talksync-driver-setup.exe')
+      : path.resolve(__dirname, '../electron-bin/talksync-driver-setup.exe'),
+  getDriverDirs: () =>
+    app.isPackaged
+      ? [path.join(process.resourcesPath, 'driver')]
+      : [path.resolve(__dirname, '../electron-driver')],
+});
 
 function getAudioCaptureExePath(): string {
   return app.isPackaged
@@ -768,6 +783,33 @@ ipcMain.on('overlay:drag-move', (event) => {
 ipcMain.on('overlay:drag-end', (event) => {
   if (!assertTrustedSender(event)) return;
   activeOverlayDrag = null;
+});
+
+// ── 가상 오디오 드라이버 상태 조회 & 원클릭 설치 ──────────────
+ipcMain.handle('driver:get-status', async (event): Promise<VirtualDriverStatus> => {
+  if (!assertTrustedSender(event)) {
+    return {
+      supported: process.platform === 'win32',
+      helperAvailable: false,
+      packageReady: false,
+      packageTrusted: false,
+      isTestCert: false,
+      signer: '',
+      installed: false,
+      started: false,
+      nodeCount: 0,
+      problemCode: 0,
+      error: 'Untrusted IPC sender',
+    };
+  }
+  return virtualDriverManager.getStatus();
+});
+
+ipcMain.handle('driver:install', async (event): Promise<VirtualDriverInstallResult> => {
+  if (!assertTrustedSender(event)) {
+    return { ok: false, reason: 'Untrusted IPC sender' };
+  }
+  return virtualDriverManager.installDriver();
 });
 
 // ── 외부 브라우저 열기 (Google / Kakao OAuth · 결제 페이지) ───────

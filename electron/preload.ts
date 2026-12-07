@@ -153,4 +153,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // WAV 파일 저장 (wavExporter.ts → main 프로세스 → Downloads/TalkSync/)
   saveWav: (buffer: ArrayBuffer, filename: string): Promise<{ ok: boolean; path?: string; reason?: string }> =>
     ipcRenderer.invoke('audio:save-wav', buffer, filename),
+
+  // 가상 오디오 드라이버 상태 확인 & 원클릭 설치 (Windows)
+  getVirtualDriverStatus: () => ipcRenderer.invoke('driver:get-status'),
+  installVirtualDriver: () => ipcRenderer.invoke('driver:install'),
 });

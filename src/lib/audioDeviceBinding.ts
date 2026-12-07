@@ -43,7 +43,11 @@ export function isTalkSyncSpeakerRx(device: AudioDeviceLike): boolean {
   return (
     device.kind === 'audiooutput' &&
     label.includes('talksync') &&
-    (label.includes('speaker') || hasStandaloneToken(label, 'rx'))
+    (label.includes('voice bridge') ||
+      label.includes('tx bridge') ||
+      label.includes('tx input') ||
+      label.includes('speaker') ||
+      hasStandaloneToken(label, 'rx'))
   );
 }
 

@@ -41,6 +41,8 @@ yarn-error.log*
 # electron build outputs
 /electron-dist/
 /electron-bin/
+/electron-driver/*
+!/electron-driver/.gitkeep
 /dist-electron/
 /out/
 

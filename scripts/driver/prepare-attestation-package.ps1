@@ -4,10 +4,8 @@
 
 .DESCRIPTION
   Safe prep helper for Hardware Dev Center attestation packaging.
-  Copies ONLY:
-    - ComponentizedAudioSample.inf
-    - TabletAudioSample.sys
-    - talksync.cat
+  Supports both v1.1+ triple (TalkSyncAudio.inf, TalkSyncAudio.sys, talksync.cat)
+  and legacy triple (ComponentizedAudioSample.inf, TabletAudioSample.sys, talksync.cat).
   Writes package_manifest.json with SHA256 digests.
 
   Does NOT: EV-sign, enter PIN, install drivers, run pnputil/devcon,
@@ -18,11 +16,6 @@
 
 .PARAMETER DestDir
   Destination folder for the filtered package (created if missing).
-
-.EXAMPLE
-  pwsh -File scripts/driver/prepare-attestation-package.ps1 `
-    -SourcePackageDir "C:\Users\user\Desktop\TalkSync_Driver\Windows-driver-samples\audio\sysvad\x64\Release\package" `
-    -DestDir "C:\Users\user\Desktop\TalkSync_Driver\package_attestation_ready_20260718"
 #>
 [CmdletBinding()]
 param(
@@ -35,12 +28,6 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$required = @(
-  "ComponentizedAudioSample.inf",
-  "TabletAudioSample.sys",
-  "talksync.cat"
-)
-
 $prohibited = @(
   "ComponentizedAudioSampleExtension.inf",
   "ComponentizedApoSample.inf",
@@ -51,8 +38,30 @@ if (-not (Test-Path -LiteralPath $SourcePackageDir)) {
   throw "SourcePackageDir not found: $SourcePackageDir"
 }
 
-# Resolve early so same-dir detection is reliable (M1)
 $SourcePackageDir = (Resolve-Path -LiteralPath $SourcePackageDir).Path
+
+$modernTriple = @("TalkSyncAudio.inf", "TalkSyncAudio.sys", "talksync.cat")
+$legacyTriple = @("ComponentizedAudioSample.inf", "TabletAudioSample.sys", "talksync.cat")
+
+$hasModern = Test-Path -LiteralPath (Join-Path $SourcePackageDir "TalkSyncAudio.inf")
+$hasLegacy = Test-Path -LiteralPath (Join-Path $SourcePackageDir "ComponentizedAudioSample.inf")
+
+if ($hasModern -and $hasLegacy) {
+  throw "Both TalkSyncAudio.inf and ComponentizedAudioSample.inf exist in $SourcePackageDir. Clean the package directory before staging."
+}
+
+if ($hasModern) {
+  $required = $modernTriple
+  $driverInf = "TalkSyncAudio.inf"
+  $driverSys = "TalkSyncAudio.sys"
+} elseif ($hasLegacy) {
+  $required = $legacyTriple
+  $driverInf = "ComponentizedAudioSample.inf"
+  $driverSys = "TabletAudioSample.sys"
+} else {
+  throw "Neither TalkSyncAudio.inf nor ComponentizedAudioSample.inf was found in $SourcePackageDir"
+}
+
 if (-not (Test-Path -LiteralPath $DestDir)) {
   New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
 }
@@ -66,7 +75,6 @@ foreach ($name in $required) {
   }
 }
 
-# M2: refuse contaminated *source* (e.g. x64\Debug\package with Extension/sysvad.cat)
 foreach ($name in $prohibited) {
   $p = Join-Path $SourcePackageDir $name
   if (Test-Path -LiteralPath $p) {
@@ -74,19 +82,14 @@ foreach ($name in $prohibited) {
   }
 }
 
-# Clear prior copies in dest. When Source==Dest, never delete required triple first (M1).
-$destCleanup = @($prohibited + @("package_manifest.json", "hashes.txt"))
+$destCleanup = @($modernTriple + $legacyTriple + $prohibited + @("package_manifest.json", "hashes.txt")) | Select-Object -Unique
 if (-not $sameDir) {
-  $destCleanup = @($required + $destCleanup)
-}
-foreach ($name in $destCleanup) {
-  $p = Join-Path $DestDir $name
-  if (Test-Path -LiteralPath $p) {
-    Remove-Item -LiteralPath $p -Force
+  foreach ($name in $destCleanup) {
+    $p = Join-Path $DestDir $name
+    if (Test-Path -LiteralPath $p) {
+      Remove-Item -LiteralPath $p -Force
+    }
   }
-}
-
-if (-not $sameDir) {
   foreach ($name in $required) {
     Copy-Item -LiteralPath (Join-Path $SourcePackageDir $name) -Destination (Join-Path $DestDir $name) -Force
   }
@@ -94,7 +97,6 @@ if (-not $sameDir) {
   Write-Host "SourcePackageDir == DestDir: skipping copy; refreshing manifest over existing triple."
 }
 
-# Refuse if prohibited names somehow landed in dest
 foreach ($name in $prohibited) {
   if (Test-Path -LiteralPath (Join-Path $DestDir $name)) {
     throw "Prohibited file present in dest after copy: $name"
@@ -117,10 +119,12 @@ foreach ($name in $required) {
   $item = Get-Item -LiteralPath $p
   $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
   $sig = Get-AuthenticodeSignature -LiteralPath $p
-  $role = switch ($name) {
-    "ComponentizedAudioSample.inf" { "base_inf" }
-    "TabletAudioSample.sys" { "driver_binary" }
-    "talksync.cat" { "catalog" }
+  $role = if ($name -eq $driverInf) {
+    "base_inf"
+  } elseif ($name -eq $driverSys) {
+    "driver_binary"
+  } else {
+    "catalog"
   }
   $included += [ordered]@{
     name                 = $name
@@ -139,8 +143,8 @@ foreach ($name in $required) {
 $manifest = [ordered]@{
   created_at   = (Get-Date).ToString("o")
   purpose      = "TalkSync attestation submit package (INF+SYS+talksync.cat only)"
-  source_package = (Resolve-Path -LiteralPath $SourcePackageDir).Path
-  stage_root   = (Resolve-Path -LiteralPath $DestDir).Path
+  source_package = $SourcePackageDir
+  stage_root   = $DestDir
   package_membership = [ordered]@{
     expected = $required
     actual   = $actual
@@ -165,4 +169,4 @@ $included | ForEach-Object { "{0} {1} {2}" -f $_.name, $_.sha256, $_.length } |
 Write-Host ""
 Write-Host "PASS: filtered package ready at $DestDir"
 Write-Host "Manifest: $manifestPath"
-Write-Host "Human next steps: EV sign (B1) then HDC attestation submit (B2). See docs/talksync/driver-attestation-submission-checklist.md"
+Write-Host "Human next steps: run scripts/driver/sign-driver-cab.ps1 then upload .cab to Partner Center Hardware Dev Center."

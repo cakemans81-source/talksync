@@ -40,6 +40,30 @@ export type AppUpdateProgressPayload = {
   message?: string;
 };
 
+export type VirtualDriverStatus = {
+  supported: boolean;
+  helperAvailable: boolean;
+  packageReady: boolean;
+  packageTrusted: boolean;
+  isTestCert: boolean;
+  signer: string;
+  installed: boolean;
+  started: boolean;
+  nodeCount: number;
+  problemCode: number;
+  infPath?: string;
+  error?: string;
+};
+
+export type VirtualDriverInstallResult = {
+  ok: boolean;
+  cancelled?: boolean;
+  needReboot?: boolean;
+  problemCode?: number;
+  reason?: string;
+  status?: VirtualDriverStatus;
+};
+
 interface ElectronAPI {
   isElectron: true;
   getSystemAudioSourceId: () => Promise<string | null>;
@@ -68,6 +92,8 @@ interface ElectronAPI {
   onAppUpdateProgress: (callback: (progress: AppUpdateProgressPayload) => void) => () => void;
   /** WAV 파일을 Downloads/TalkSync/ 에 저장 (main 프로세스) */
   saveWav: (buffer: ArrayBuffer, filename: string) => Promise<{ ok: boolean; path?: string; reason?: string }>;
+  getVirtualDriverStatus?: () => Promise<VirtualDriverStatus>;
+  installVirtualDriver?: () => Promise<VirtualDriverInstallResult>;
 }
 
 declare global {

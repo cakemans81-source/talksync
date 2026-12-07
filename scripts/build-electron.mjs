@@ -13,8 +13,12 @@ const electronDistDir = join(rootDir, 'electron-dist');
 // 1. Clean stale electron-dist artifacts (e.g. old debug scripts gpu_test.js / minimal.js)
 rmSync(electronDistDir, { recursive: true, force: true });
 
-// 2. Build hardened native WASAPI capture binary
+// 2. Build hardened native WASAPI capture + virtual driver setup binaries
 execFileSync(process.execPath, [join(__dirname, 'build-audio-capture.mjs')], {
+  cwd: rootDir,
+  stdio: 'inherit',
+});
+execFileSync(process.execPath, [join(__dirname, 'build-driver-setup.mjs')], {
   cwd: rootDir,
   stdio: 'inherit',
 });

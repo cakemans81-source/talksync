@@ -259,6 +259,35 @@ try {
     );
   }
 
+  // v1.1 driver label ("TalkSync Voice Bridge (Tx Input)" + "TalkSync Virtual Microphone (Tx)")
+  {
+    const selectAutoAudioDevices = gate.selectAutoAudioDevices || require(join(outDir, 'audioDeviceBinding.js')).selectAutoAudioDevices;
+    const bridgeOut = {
+      deviceId: 'out-ts-bridge',
+      kind: 'audiooutput',
+      label: 'TalkSync Voice Bridge (Tx Input) (TalkSync Virtual Audio Cable)',
+    };
+    const micTx = {
+      deviceId: 'in-ts-tx',
+      kind: 'audioinput',
+      label: 'TalkSync Virtual Microphone (Tx) (TalkSync Virtual Audio Cable)',
+    };
+    const sel = selectAutoAudioDevices([mic, micTx], [ear, bridgeOut]);
+    const r = evaluateIsolationHardGate({
+      scanState: 'ready',
+      bindingMode: sel.mode,
+      inputs: [mic, micTx],
+      outputs: [ear, bridgeOut],
+      micDeviceId: mic.deviceId,
+      virtualMicDeviceId: sel.virtualOutput?.deviceId ?? 'default',
+      earphoneDeviceId: ear.deviceId,
+    });
+    assert(
+      'v1.1 TalkSync Voice Bridge label binds as exact-talksync and passes hard gate',
+      sel.mode === 'exact-talksync' && sel.virtualOutput?.deviceId === bridgeOut.deviceId && r.ok === true
+    );
+  }
+
   // disabled reason helper
   {
     const r = evaluateIsolationHardGate({

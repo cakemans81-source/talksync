@@ -1,0 +1,1 @@
+# Placeholder so electron-builder finds electron-driver/ even when attested driver binaries are staged separately.
