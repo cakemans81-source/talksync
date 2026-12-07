@@ -1743,6 +1743,8 @@ function StudioPageContent() {
     }
   }
 
+  const displayAppVersion = isElectron === true ? desktopCurrentVersion : APP_VERSION;
+
   const isSuccessToast = Boolean(
     liveToast &&
       (liveToast.includes('복사') ||
@@ -1972,6 +1974,8 @@ function StudioPageContent() {
           balanceSeconds={managed.displayBalanceSeconds}
           apiKey={apiKey}
           isAdmin={Boolean(managed.wallet?.isAdmin)}
+          isElectron={isElectron === true}
+          appVersion={displayAppVersion}
           accountProfile={managed.authProfile}
           audioSetupContent={
             <AudioSetupPanel
@@ -2066,6 +2070,7 @@ function StudioPageContent() {
           balanceSeconds={managed.displayBalanceSeconds}
           managedSessionActive={managed.sessionActive}
           isElectron={Boolean(isElectron)}
+          appVersion={displayAppVersion}
           overlayOpen={overlayState.open}
           overlayClickThrough={overlayState.clickThrough}
           overlayTranscriptOpen={Boolean(overlayState.transcriptOpen)}
@@ -2339,14 +2344,19 @@ function StudioPageContent() {
                   ? '상대방 듣기 + 내 말 보내기 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.'
                   : 'Running both Listen (Rx) and Speak (Tx) simultaneously still bills at 1x rate.'}
               </span>
-              <button
-                type="button"
-                onClick={() => openExternal('https://eston.co.kr')}
-                className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
-              >
-                <span>{isKo ? '견적온 자매 서비스' : 'Eston Sister Service'}</span>
-                <ExternalLinkIcon size={11} />
-              </button>
+              <div className="flex items-center gap-3">
+                <span className="font-mono tabular-nums text-zinc-400">
+                  TalkSync v{displayAppVersion}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openExternal('https://eston.co.kr')}
+                  className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
+                >
+                  <span>{isKo ? '견적온 자매 서비스' : 'Eston Sister Service'}</span>
+                  <ExternalLinkIcon size={11} />
+                </button>
+              </div>
             </div>
           </div>
         </main>

@@ -39,6 +39,7 @@ export function StudioHeader({
   balanceSeconds = 0,
   managedSessionActive = false,
   isElectron = false,
+  appVersion,
   overlayOpen = false,
   overlayClickThrough = false,
   overlayTranscriptOpen = false,
@@ -77,6 +78,7 @@ export function StudioHeader({
   managedSessionActive?: boolean;
   isAdmin?: boolean;
   isElectron?: boolean;
+  appVersion?: string;
   overlayOpen?: boolean;
   overlayClickThrough?: boolean;
   overlayTranscriptOpen?: boolean;
@@ -186,6 +188,14 @@ export function StudioHeader({
               <span>{isKo ? '메인' : 'Home'}</span>
             </Link>
           </>
+        )}
+        {appVersion && (
+          <span
+            title={isElectron ? `TalkSync Desktop v${appVersion}` : `TalkSync Web v${appVersion}`}
+            className="px-1.5 py-0.5 rounded-md bg-zinc-100/90 text-zinc-500 border border-zinc-200/80 text-[10px] font-semibold font-mono tabular-nums tracking-tight"
+          >
+            v{appVersion}
+          </span>
         )}
         <div
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${

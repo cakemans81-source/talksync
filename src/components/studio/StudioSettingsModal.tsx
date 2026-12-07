@@ -32,6 +32,8 @@ export function StudioSettingsModal({
   balanceSeconds,
   apiKey,
   isAdmin,
+  isElectron = false,
+  appVersion,
   accountProfile = null,
   audioSetupContent,
   advancedContent,
@@ -52,6 +54,8 @@ export function StudioSettingsModal({
   balanceSeconds: number;
   apiKey: string;
   isAdmin: boolean;
+  isElectron?: boolean;
+  appVersion?: string;
   accountProfile?: UserAuthProfile | null;
   audioSetupContent: ReactNode;
   advancedContent?: ReactNode;
@@ -92,9 +96,16 @@ export function StudioSettingsModal({
       >
         <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-zinc-900">
-              {isKo ? '스튜디오 설정' : 'Studio Settings'}
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-zinc-900">
+                {isKo ? '스튜디오 설정' : 'Studio Settings'}
+              </h2>
+              {appVersion && (
+                <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 border border-zinc-200/80 text-[10px] font-semibold font-mono tabular-nums">
+                  {isElectron ? 'Desktop' : 'Web'} v{appVersion}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-zinc-400 mt-0.5">
               {isKo
                 ? '인터페이스 언어, 전문 용어, 오디오 장치, 세팅 가이드를 관리합니다.'
