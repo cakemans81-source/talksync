@@ -658,8 +658,10 @@ function StudioPageContent() {
           },
           {
             muteUntilRef: geminiLive.muteUntilRef,
-            idleRmsThreshold: 0.0005,
+            idleRmsThreshold: 0.0006,
             maxTrailingSilentFrames: 25,
+            highPassHz: 80,
+            suppressNoisePumping: true,
           }
         )
           .then((cleanup) => {

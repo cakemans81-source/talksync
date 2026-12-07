@@ -24,7 +24,7 @@ async function applySinkToMonitorCtx(ctx: AudioContextWithSink, requestedSinkId:
     const all = await navigator.mediaDevices.enumerateDevices();
     const outputs = all.filter((d) => d.kind === 'audiooutput');
 
-    if (!targetSinkId || targetSinkId === 'default') {
+    if (!targetSinkId || targetSinkId === 'default' || targetSinkId === 'communications') {
       const physical = outputs.find(isPhysicalOutputDevice);
       if (physical) {
         targetSinkId = physical.deviceId;

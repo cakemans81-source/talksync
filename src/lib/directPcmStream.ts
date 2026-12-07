@@ -1,6 +1,7 @@
 'use client';
 
 import type { MutableRefObject } from 'react';
+import { createNoisePumpingSuppressor } from './liveAudioDsp';
 
 const TARGET_SAMPLE_RATE = 16000;
 const CHUNK_SAMPLES = 1600; // 100ms @ 16kHz (official Gemini Live Translate chunk size)
@@ -56,6 +57,10 @@ export type DirectPcmStreamOptions = {
   warmupDropChunks?: number;
   /** Optional 2nd-order Butterworth high-pass cutoff in Hz (e.g. 85) to strip room rumble / DC */
   highPassHz?: number;
+  /** Downward noise expander on quiet frames to suppress AGC noise pumping (default: true) */
+  suppressNoisePumping?: boolean;
+  /** Override knee RMS for downward noise expander */
+  noiseFloorKneeRms?: number;
 };
 
 /**
@@ -75,6 +80,8 @@ export async function attachDirectPcmStream(
     maxTrailingSilentFrames = DEFAULT_MAX_TRAILING_SILENT_FRAMES,
     warmupDropChunks = 0,
     highPassHz = 0,
+    suppressNoisePumping = true,
+    noiseFloorKneeRms,
   } = options;
 
   const ctx = new AudioContext({
@@ -90,11 +97,18 @@ export async function attachDirectPcmStream(
   let silentFrames = 0;
   let remainingWarmupChunks = Math.max(0, Math.floor(warmupDropChunks));
   const preRoll: string[] = [];
+  const noiseSuppressor = suppressNoisePumping
+    ? createNoisePumpingSuppressor({
+        sampleRate: TARGET_SAMPLE_RATE,
+        ...(noiseFloorKneeRms ? { kneeRms: noiseFloorKneeRms } : {}),
+      })
+    : null;
 
   const isMuted = () => muteUntilRef != null && Date.now() < muteUntilRef.current;
 
   const pauseStream = (flushSilence: boolean) => {
     preRoll.length = 0;
+    noiseSuppressor?.reset();
     if (streaming) {
       streaming = false;
       silentFrames = 0;
@@ -122,7 +136,8 @@ export async function attachDirectPcmStream(
     }
 
     const rms = computeChunkRms(chunk);
-    const b64 = float32ToPcm16LeBase64(chunk);
+    const conditioned = noiseSuppressor ? noiseSuppressor.processChunk(chunk) : chunk;
+    const b64 = float32ToPcm16LeBase64(conditioned);
 
     if (rms >= idleRmsThreshold) {
       if (!streaming) {

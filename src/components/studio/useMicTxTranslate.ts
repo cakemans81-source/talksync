@@ -127,10 +127,11 @@ export function useMicTxTranslate({
         {
           // 물리 마이크는 WebRTC AEC(echoCancellation: true)가 동작하므로 muteUntilRef 차단 없이
           // 미리듣기 중에도 연속 발화를 끊김 없이 양방향(full-duplex) 전송한다.
-          idleRmsThreshold: 0.001,
+          idleRmsThreshold: 0.0014,
           maxTrailingSilentFrames: 25,
           warmupDropChunks: 1,
           highPassHz: 85,
+          suppressNoisePumping: true,
         }
       )
         .then((cleanup) => {

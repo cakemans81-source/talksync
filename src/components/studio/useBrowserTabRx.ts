@@ -114,8 +114,10 @@ export function useBrowserTabRx({
           },
         },
         {
-          idleRmsThreshold: 0.0004,
+          idleRmsThreshold: 0.0006,
           maxTrailingSilentFrames: 25,
+          highPassHz: 80,
+          suppressNoisePumping: true,
           ...(browserTabAudio.isSystemLoopback ? { muteUntilRef: browserTabMuteUntilRef } : {}),
         }
       )

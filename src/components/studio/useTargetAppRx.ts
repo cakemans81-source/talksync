@@ -10,6 +10,7 @@ import {
 import type { GlossaryEntry } from '@/lib/customGlossary';
 import type { DomainPresetId } from '@/lib/domainPresets';
 import { isKoreanUi } from '@/lib/studioI18n';
+import { createPcm16Base64Conditioner } from '@/lib/liveAudioDsp';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { buildLiveTranslateInstruction } from './liveInstructions';
 
@@ -86,10 +87,18 @@ export function useTargetAppRx({
 
     if (geminiLive.state === 'ready' && !wasReadyRef.current) {
       wasReadyRef.current = true;
+      const conditioner = createPcm16Base64Conditioner({
+        sampleRate: 16000,
+        highPassHz: 80,
+        kneeRms: 0.0025,
+        floorGain: 0.2,
+      });
       // setupComplete 수신 이후에만 WASAPI 앱 오디오(100ms 16kHz PCM16)를 전송한다.
       setChunkHandler((chunk) => {
-        sendAudioChunk(chunk.pcmBase64, 16000);
+        const conditionedBase64 = conditioner.processBase64(chunk.pcmBase64);
+        sendAudioChunk(conditionedBase64, 16000);
         if (chunk.streamEnded) {
+          conditioner.reset();
           sendAudioStreamEnd();
         }
       });

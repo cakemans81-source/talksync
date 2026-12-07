@@ -92,8 +92,8 @@ class AudioRouter {
     let targetSinkId = this.earphoneDeviceId;
     console.log('[AudioRouter] Earphone Target Device ID:', targetSinkId);
 
-    // 1. 만약 earphoneDeviceId가 'default'인 경우 시스템 기본값인 가상 마이크(VAC)로의 누수 방어
-    if (targetSinkId === 'default') {
+    // 1. 만약 earphoneDeviceId가 'default' 또는 'communications'인 경우 시스템 기본값/가상 장치 누수 방어
+    if (targetSinkId === 'default' || targetSinkId === 'communications') {
       try {
         const outputs = await AudioRouter.listOutputDevicesForGuard();
         const physicalOutput = outputs.find(isPhysicalOutputDevice);
@@ -189,7 +189,7 @@ class AudioRouter {
       channelCount: { ideal: 1 },
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true,
+      autoGainControl: false,
       sampleRate: 16000,
     };
     if (this.micDeviceId && this.micDeviceId !== 'default' && this.micDeviceId !== 'communications') {
@@ -253,7 +253,7 @@ class AudioRouter {
     // ── 브라우저 fallback: getDisplayMedia (탭 공유 방식) ────────
     const displayStream = await navigator.mediaDevices.getDisplayMedia({
       video: true,
-      audio: { echoCancellation: false, noiseSuppression: false, sampleRate: 16000 },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 16000 },
     } as DisplayMediaStreamOptions);
     // video 트랙은 의도적으로 유지 — Chrome에서 getDisplayMedia의 video를 멈추면 공유 세션과 함께 탭 오디오도 끝날 수 있음
     this.replaceSysStream(displayStream);

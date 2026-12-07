@@ -1,0 +1,287 @@
+/**
+ * liveAudioDsp.ts — 실시간 Rx/Tx 통역 오디오 스케줄링 & AGC 노이즈 펌핑 억제 DSP 유틸리티
+ *
+ * CommonJS 단위 테스트(`liveAudioDsp.test.mjs`) 호환을 위해 경로 별칭(@/) 없이 작성합니다.
+ */
+
+export const LIVE_INITIAL_JITTER_BUFFER_SEC = 0.13;
+export const LIVE_MAX_AUDIO_BACKLOG_SEC = 9.0;
+export const LIVE_BURST_FADE_IN_MS = 8;
+
+const DEFAULT_OUTPUT_SAMPLE_RATE = 24000;
+const DEFAULT_INPUT_SAMPLE_RATE = 16000;
+
+export function selectAdaptivePlaybackRate(backlogSec: number): number {
+  if (backlogSec <= 1.2) return 1.0;
+  if (backlogSec <= 2.5) return 1.06;
+  if (backlogSec <= 4.5) return 1.12;
+  return 1.18;
+}
+
+export type ChunkScheduleTiming = {
+  startAt: number;
+  rate: number;
+  isBurstStart: boolean;
+  resetBacklog: boolean;
+};
+
+export function computeChunkScheduleTiming(params: {
+  currentTime: number;
+  nextPlayTime: number;
+  initialJitterSec?: number;
+  maxBacklogSec?: number;
+}): ChunkScheduleTiming {
+  const initialJitterSec = params.initialJitterSec ?? LIVE_INITIAL_JITTER_BUFFER_SEC;
+  const maxBacklogSec = params.maxBacklogSec ?? LIVE_MAX_AUDIO_BACKLOG_SEC;
+
+  let startAt: number;
+  let isBurstStart = false;
+  let resetBacklog = false;
+
+  if (params.nextPlayTime <= params.currentTime + 0.005) {
+    startAt = params.currentTime + initialJitterSec;
+    isBurstStart = true;
+  } else {
+    const queuedSec = params.nextPlayTime - params.currentTime;
+    if (queuedSec > maxBacklogSec) {
+      startAt = params.currentTime + initialJitterSec;
+      isBurstStart = true;
+      resetBacklog = true;
+    } else {
+      startAt = params.nextPlayTime;
+    }
+  }
+
+  const backlogSec = Math.max(0, startAt - params.currentTime);
+  const rate = selectAdaptivePlaybackRate(backlogSec);
+
+  return { startAt, rate, isBurstStart, resetBacklog };
+}
+
+/**
+ * 발화 시작 첫 청크(`isBurstStart`)에만 적용하는 8ms Raised-Cosine 소프트 페이드인.
+ * 원본 배열을 변경하지 않으며, fade 구간 이후 샘플은 정확히 1.0 게인으로 보존한다.
+ */
+export function applyBurstStartSoftFadeIn(
+  samples: Float32Array,
+  sampleRate: number,
+  fadeMs = LIVE_BURST_FADE_IN_MS
+): Float32Array {
+  if (samples.length === 0 || fadeMs <= 0) {
+    return samples;
+  }
+
+  const rate =
+    Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : DEFAULT_OUTPUT_SAMPLE_RATE;
+  const targetFadeSamples = Math.max(1, Math.round((rate * fadeMs) / 1000));
+  const fadeSamples = Math.min(samples.length, targetFadeSamples);
+
+  const out = new Float32Array(samples);
+  if (fadeSamples === 1) {
+    out[0] = 0;
+    return out;
+  }
+
+  for (let i = 0; i < fadeSamples; i += 1) {
+    const gain = 0.5 * (1 - Math.cos((Math.PI * i) / (fadeSamples - 1)));
+    out[i] = samples[i] * gain;
+  }
+
+  return out;
+}
+
+export type NoisePumpingSuppressor = {
+  processChunk: (chunk: Float32Array) => Float32Array;
+  reset: () => void;
+};
+
+function computeRms(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    sum += samples[i] * samples[i];
+  }
+  return Math.sqrt(sum / samples.length);
+}
+
+/**
+ * Downward Noise Expander:
+ * 침묵/숨 고르기 구간에서 AGC나 상대방 마이크가 끌어올린 배경 히스를 부드럽게 감쇠(`floorGain`)하고,
+ * 발화/자음 진입(`rms >= kneeRms`) 시 4ms 내 즉시 `1.0`으로 복귀해 첫 음절 손실 없이 노이즈 펌핑을 억제한다.
+ */
+export function createNoisePumpingSuppressor(options?: {
+  kneeRms?: number;
+  floorGain?: number;
+  attackCoeff?: number;
+  releaseCoeff?: number;
+  sampleRate?: number;
+}): NoisePumpingSuppressor {
+  const kneeRms = options?.kneeRms ?? 0.0028;
+  const floorGain = options?.floorGain ?? 0.18;
+  const attackCoeff = options?.attackCoeff ?? 0.9;
+  const releaseCoeff = options?.releaseCoeff ?? 0.35;
+  const sampleRate = options?.sampleRate ?? DEFAULT_INPUT_SAMPLE_RATE;
+
+  let currentGain = floorGain;
+
+  return {
+    processChunk(chunk: Float32Array): Float32Array {
+      if (chunk.length === 0) return chunk;
+
+      const rms = computeRms(chunk);
+      let targetGain: number;
+      if (rms >= kneeRms) {
+        targetGain = 1.0;
+      } else if (rms <= 0) {
+        targetGain = floorGain;
+      } else {
+        const r = rms / kneeRms;
+        targetGain = Math.max(floorGain, floorGain + (1 - floorGain) * r * Math.sqrt(r));
+      }
+
+      const out = new Float32Array(chunk.length);
+      if (rms >= kneeRms) {
+        if (currentGain >= 0.999) {
+          out.set(chunk);
+        } else {
+          const rampLen = Math.min(chunk.length, Math.max(1, Math.round(sampleRate * 0.004)));
+          const denom = Math.max(1, rampLen - 1);
+          for (let i = 0; i < rampLen; i += 1) {
+            const gain = rampLen === 1 ? 1.0 : currentGain + (1.0 - currentGain) * (i / denom);
+            out[i] = chunk[i] * gain;
+          }
+          for (let i = rampLen; i < chunk.length; i += 1) {
+            out[i] = chunk[i];
+          }
+        }
+        currentGain = 1.0;
+      } else {
+        const coeff = targetGain > currentGain ? attackCoeff : releaseCoeff;
+        const nextGain = currentGain + coeff * (targetGain - currentGain);
+        const step = chunk.length > 1 ? (nextGain - currentGain) / (chunk.length - 1) : 0;
+        for (let i = 0; i < chunk.length; i += 1) {
+          out[i] = chunk[i] * (currentGain + step * i);
+        }
+        currentGain = nextGain;
+      }
+
+      return out;
+    },
+    reset(): void {
+      currentGain = floorGain;
+    },
+  };
+}
+
+function decodeBase64Bytes(base64: string): Uint8Array {
+  if (typeof atob === 'function') {
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+  return new Uint8Array(Buffer.from(base64, 'base64'));
+}
+
+function encodeBytesBase64(bytes: Uint8Array): string {
+  if (typeof btoa === 'function') {
+    let binary = '';
+    const BLOCK = 8192;
+    for (let i = 0; i < bytes.length; i += BLOCK) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + BLOCK));
+    }
+    return btoa(binary);
+  }
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+}
+
+export type Pcm16Base64Conditioner = {
+  processBase64: (pcmBase64: string) => string;
+  reset: () => void;
+};
+
+/**
+ * Windows WASAPI 앱 캡처 등 base64 Int16 LE 프레임 전용 상태 유지형 컨디셔너:
+ * 2차 Butterworth 하이패스(저역 험/DC 제거) + Downward Noise Expander(상대방 AGC 펌핑 억제).
+ */
+export function createPcm16Base64Conditioner(options?: {
+  sampleRate?: number;
+  highPassHz?: number;
+  kneeRms?: number;
+  floorGain?: number;
+}): Pcm16Base64Conditioner {
+  const sampleRate = options?.sampleRate ?? DEFAULT_INPUT_SAMPLE_RATE;
+  const highPassHz = options?.highPassHz ?? 80;
+  const expander = createNoisePumpingSuppressor({
+    sampleRate,
+    kneeRms: options?.kneeRms ?? 0.0025,
+    floorGain: options?.floorGain ?? 0.2,
+  });
+
+  const useHighPass = Number.isFinite(highPassHz) && highPassHz > 0 && highPassHz < sampleRate * 0.45;
+  let b0 = 1;
+  let b1 = 0;
+  let b2 = 0;
+  let a1 = 0;
+  let a2 = 0;
+
+  if (useHighPass) {
+    const w0 = (2 * Math.PI * highPassHz) / sampleRate;
+    const cosw0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / Math.SQRT2;
+    const a0 = 1 + alpha;
+    b0 = (1 + cosw0) / 2 / a0;
+    b1 = -(1 + cosw0) / a0;
+    b2 = b0;
+    a1 = (-2 * cosw0) / a0;
+    a2 = (1 - alpha) / a0;
+  }
+
+  let z1 = 0;
+  let z2 = 0;
+
+  return {
+    processBase64(pcmBase64: string): string {
+      if (!pcmBase64) return pcmBase64;
+
+      const bytes = decodeBase64Bytes(pcmBase64);
+      const sampleCount = Math.floor(bytes.byteLength / 2);
+      if (sampleCount === 0) return pcmBase64;
+
+      const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+      const samples = new Float32Array(sampleCount);
+      for (let i = 0; i < sampleCount; i += 1) {
+        const s = view.getInt16(i * 2, true);
+        samples[i] = s < 0 ? s / 32768 : s / 32767;
+      }
+
+      if (useHighPass) {
+        for (let i = 0; i < sampleCount; i += 1) {
+          const x = samples[i];
+          const y = b0 * x + z1;
+          z1 = b1 * x - a1 * y + z2;
+          z2 = b2 * x - a2 * y;
+          samples[i] = y;
+        }
+      }
+
+      const processed = expander.processChunk(samples);
+      const outBytes = new Uint8Array(sampleCount * 2);
+      const outView = new DataView(outBytes.buffer);
+      for (let i = 0; i < sampleCount; i += 1) {
+        const clamped = Math.max(-1, Math.min(1, processed[i]));
+        const int16 = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+        outView.setInt16(i * 2, Math.max(-32768, Math.min(32767, int16)), true);
+      }
+
+      return encodeBytesBase64(outBytes);
+    },
+    reset(): void {
+      z1 = 0;
+      z2 = 0;
+      expander.reset();
+    },
+  };
+}

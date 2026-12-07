@@ -22,6 +22,12 @@ import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
 } from '@/lib/geminiModels';
 import {
+  LIVE_INITIAL_JITTER_BUFFER_SEC,
+  LIVE_MAX_AUDIO_BACKLOG_SEC,
+  applyBurstStartSoftFadeIn,
+  computeChunkScheduleTiming,
+} from '@/lib/liveAudioDsp';
+import {
   buildLiveSetupMessage,
   buildLiveWebSocketUrl,
   createHandoverAudioBuffer,
@@ -38,8 +44,6 @@ const GEMINI_LIVE_TX_SINK_FAILED_MESSAGE =
 
 /** Gemini Live Translate API 기본 출력 PCM 샘플레이트 */
 const DEFAULT_OUTPUT_SAMPLE_RATE = 24000;
-const INITIAL_JITTER_BUFFER_SEC = 0.08;
-const MAX_AUDIO_BACKLOG_SEC = 9.0;
 
 function stopScheduledSources(
   sources: Set<AudioBufferSourceNode>,
@@ -58,13 +62,6 @@ function stopScheduledSources(
   timelineRef.current = ctx && ctx.state !== 'closed' ? ctx.currentTime : 0;
 }
 
-function selectAdaptivePlaybackRate(backlogSec: number): number {
-  if (backlogSec <= 1.2) return 1.0;
-  if (backlogSec <= 2.5) return 1.06;
-  if (backlogSec <= 4.5) return 1.12;
-  return 1.18;
-}
-
 function scheduleBufferOnContext(
   ctx: AudioContext,
   float32: Float32Array,
@@ -76,28 +73,26 @@ function scheduleBufferOnContext(
     void ctx.resume().catch(() => {});
   }
 
-  let startAt: number;
-  if (timelineRef.current <= ctx.currentTime + 0.005) {
-    startAt = ctx.currentTime + INITIAL_JITTER_BUFFER_SEC;
-  } else {
-    const queuedSec = timelineRef.current - ctx.currentTime;
-    if (queuedSec > MAX_AUDIO_BACKLOG_SEC) {
-      stopScheduledSources(sources, timelineRef, ctx);
-      startAt = ctx.currentTime + INITIAL_JITTER_BUFFER_SEC;
-    } else {
-      startAt = timelineRef.current;
-    }
+  const timing = computeChunkScheduleTiming({
+    currentTime: ctx.currentTime,
+    nextPlayTime: timelineRef.current,
+    initialJitterSec: LIVE_INITIAL_JITTER_BUFFER_SEC,
+    maxBacklogSec: LIVE_MAX_AUDIO_BACKLOG_SEC,
+  });
+  if (timing.resetBacklog) {
+    stopScheduledSources(sources, timelineRef, ctx);
   }
 
-  const backlogSec = Math.max(0, startAt - ctx.currentTime);
-  const rate = selectAdaptivePlaybackRate(backlogSec);
+  const samplesToPlay = timing.isBurstStart
+    ? applyBurstStartSoftFadeIn(float32, sampleRate)
+    : float32;
 
-  const audioBuffer = ctx.createBuffer(1, float32.length, sampleRate);
-  audioBuffer.copyToChannel(float32 as Float32Array<ArrayBuffer>, 0);
+  const audioBuffer = ctx.createBuffer(1, samplesToPlay.length, sampleRate);
+  audioBuffer.copyToChannel(samplesToPlay as Float32Array<ArrayBuffer>, 0);
 
   const source = ctx.createBufferSource();
   source.buffer = audioBuffer;
-  source.playbackRate.value = rate;
+  source.playbackRate.value = timing.rate;
   source.connect(ctx.destination);
 
   sources.add(source);
@@ -105,8 +100,8 @@ function scheduleBufferOnContext(
     sources.delete(source);
   };
 
-  source.start(startAt);
-  timelineRef.current = startAt + audioBuffer.duration / rate;
+  source.start(timing.startAt);
+  timelineRef.current = timing.startAt + audioBuffer.duration / timing.rate;
   return Math.max(0, timelineRef.current - ctx.currentTime) * 1000;
 }
 
@@ -295,8 +290,8 @@ export function useGeminiLive() {
 
     let targetSinkId = outputDeviceId;
 
-    // 만약 outputDeviceId가 'default'인 경우 물리 장치로 자동 매핑 시도
-    if (targetSinkId === 'default' || !targetSinkId) {
+    // 만약 outputDeviceId가 'default' 또는 'communications'인 경우 물리 장치로 자동 매핑 시도
+    if (targetSinkId === 'default' || targetSinkId === 'communications' || !targetSinkId) {
       try {
         const all = await navigator.mediaDevices.enumerateDevices();
         const outputs = all.filter((d) => d.kind === 'audiooutput');
@@ -353,7 +348,7 @@ export function useGeminiLive() {
   }, []);
 
   // ── PCM 청크 스케줄 재생 ─────────────────────────────────────
-  // 네이티브 샘플레이트 AudioContext + 80ms 지터 버퍼 + 연속 발화 시 완만한 배속 따라잡기
+  // 네이티브 샘플레이트 AudioContext + 130ms 지터 버퍼 + 발화 시작 8ms 소프트 페이드인 + 연속 발화 시 완만한 배속 따라잡기
   // 재생 잔여 시간 기반으로 muteUntilRef 갱신 → AEC 게이트 자동 연장
   const scheduleAudioChunk = useCallback((base64: string, sampleRate = DEFAULT_OUTPUT_SAMPLE_RATE) => {
     const float32 = base64PcmToFloat32(base64);
