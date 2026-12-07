@@ -16,12 +16,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { enumerateAudioDevicesSafely } from '@/lib/audioDevicePrime';
 import {
-  isPhysicalInputDevice,
-  isPhysicalOutputDevice,
   isVirtualAudioDevice,
   selectAutoAudioDevices,
+  selectPreferredPhysicalDevice,
   type VirtualBindingMode,
 } from '@/lib/audioDeviceBinding';
+import type { AudioRoutingStatus } from '@/types/electron';
 
 function cleanLabel(label: string, fallback: string) {
   return label.replace(/\s*\(.*?\)\s*/g, '').trim() || fallback;
@@ -49,6 +49,8 @@ export type AutoAudioResult = {
   bindingMode: VirtualBindingMode;
   warnings: string[];
   hasVirtualRoute: boolean;
+  routingStatus: AudioRoutingStatus | null;
+  setAutoManageRouting: (enabled: boolean) => Promise<void>;
   rescan: () => void;
 };
 
@@ -64,11 +66,19 @@ export function useAutoAudioSetup(): AutoAudioResult {
   const [bindingMode, setBindingMode] = useState<VirtualBindingMode>('missing');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [hasVirtualRoute, setHasVirtualRoute] = useState(false);
+  const [routingStatus, setRoutingStatus] = useState<AudioRoutingStatus | null>(null);
   const [tick, setTick] = useState(0);
 
   const scan = useCallback(async () => {
     setState('scanning');
     try {
+      // Windows Electron 환경: VB-Cable/TalkSync 설치 직후 빼앗긴 기본 스피커·마이크를
+      // 장치 열거 전에 먼저 물리 장치로 자동 복구한 뒤 최신 OS 기본 장치 이름을 받는다.
+      const routing = await window.electronAPI?.getAudioRoutingStatus?.().catch(() => null);
+      if (routing) {
+        setRoutingStatus(routing);
+      }
+
       const devices = await enumerateAudioDevicesSafely();
       const inputs  = devices.filter((d) => d.kind === 'audioinput');
       const outputs = devices.filter((d) => d.kind === 'audiooutput');
@@ -78,12 +88,14 @@ export function useAutoAudioSetup(): AutoAudioResult {
       const virtualOutput = virtualSelection.virtualOutput;
       const hasRouteCandidate = Boolean(virtualInput && virtualOutput);
 
-      // ── 물리 마이크 & 이어폰 바인딩 (가상 케이블 유무와 무관하게 항상 선행) ──
-      const physMic = inputs.find(isPhysicalInputDevice)
+      // ── 물리 마이크 & 이어폰 바인딩 (OS 기본 물리 장치 우선 → HDMI 모니터 제외) ──
+      const physMic =
+        selectPreferredPhysicalDevice(inputs, 'audioinput', routing?.physicalMicName)
         ?? inputs.find((d) => d.deviceId === 'default')
         ?? inputs[0];
 
-      const physSpeaker = outputs.find(isPhysicalOutputDevice)
+      const physSpeaker =
+        selectPreferredPhysicalDevice(outputs, 'audiooutput', routing?.physicalSpeakerName)
         ?? outputs.find((d) => !isVirtualAudioDevice(d));
 
       setMicId(physMic?.deviceId ?? 'default');
@@ -106,12 +118,26 @@ export function useAutoAudioSetup(): AutoAudioResult {
         return;
       }
 
-      setState(virtualSelection.mode === 'exact-talksync' ? 'ready' : 'manual-review');
+      const isReadyPair =
+        virtualSelection.mode === 'exact-talksync' ||
+        virtualSelection.mode === 'verified-vbcable';
+      setState(isReadyPair ? 'ready' : 'manual-review');
     } catch {
       setBindingMode('missing');
       setWarnings(['오디오 장치 스캔 중 오류가 발생했습니다.']);
       setHasVirtualRoute(false);
       setState('error');
+    }
+  }, []);
+
+  const setAutoManageRouting = useCallback(async (enabled: boolean) => {
+    const fn = window.electronAPI?.setAudioRoutingAutoManage;
+    if (!fn) return;
+    try {
+      const next = await fn(enabled);
+      setRoutingStatus(next);
+    } catch {
+      /* ignore */
     }
   }, []);
 
@@ -132,6 +158,8 @@ export function useAutoAudioSetup(): AutoAudioResult {
     bindingMode,
     warnings,
     hasVirtualRoute,
+    routingStatus,
+    setAutoManageRouting,
     rescan,
   };
 }

@@ -2,6 +2,7 @@ export type AudioDeviceLike = {
   deviceId: string;
   kind: MediaDeviceKind;
   label: string;
+  groupId?: string;
 };
 
 export const VIRTUAL_AUDIO_KEYWORDS = [
@@ -11,10 +12,13 @@ export const VIRTUAL_AUDIO_KEYWORDS = [
   'voicemeeter',
   'soundflower',
   'vb-audio',
+  'stereo mix',
+  '스테레오 믹스',
 ] as const;
 
 export type VirtualBindingMode =
   | 'exact-talksync'
+  | 'verified-vbcable'
   | 'legacy-talksync'
   | 'generic-fallback'
   | 'missing';
@@ -30,8 +34,20 @@ function normalizeLabel(label: string): string {
   return label.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+function stripDefaultPrefix(normalizedLabel: string): string {
+  return normalizedLabel
+    .replace(/^(?:default|communications|기본값|기본\s*장치|통신)\s*[-–:]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function hasStandaloneToken(label: string, token: 'rx' | 'tx'): boolean {
   return new RegExp(`(^|[^a-z0-9])${token}([^a-z0-9]|$)`, 'i').test(label);
+}
+
+function extractVbCableTag(label: string): string {
+  const m = normalizeLabel(label).match(/\bcable(?:-([a-z0-9]+))?\s+(?:input|output)\b/i);
+  return m?.[1]?.toLowerCase() ?? 'default';
 }
 
 export function isTalkSyncDevice(device: Pick<AudioDeviceLike, 'label'>): boolean {
@@ -60,6 +76,26 @@ export function isTalkSyncMicrophoneTx(device: AudioDeviceLike): boolean {
   );
 }
 
+export function isVbCableSpeakerRx(device: AudioDeviceLike): boolean {
+  const label = normalizeLabel(device.label);
+  return (
+    device.kind === 'audiooutput' &&
+    !label.includes('talksync') &&
+    /\bcable(?:-[a-z0-9]+)?\s+input\b/i.test(label) &&
+    (label.includes('vb-audio') || label.includes('virtual cable'))
+  );
+}
+
+export function isVbCableMicrophoneTx(device: AudioDeviceLike): boolean {
+  const label = normalizeLabel(device.label);
+  return (
+    device.kind === 'audioinput' &&
+    !label.includes('talksync') &&
+    /\bcable(?:-[a-z0-9]+)?\s+output\b/i.test(label) &&
+    (label.includes('vb-audio') || label.includes('virtual cable'))
+  );
+}
+
 export function isLegacyTalkSyncVirtualCable(device: AudioDeviceLike): boolean {
   const label = normalizeLabel(device.label);
   return (
@@ -79,6 +115,17 @@ export function isGenericVirtualDevice(device: Pick<AudioDeviceLike, 'label'>): 
 
 export function isVirtualAudioDevice(device: Pick<AudioDeviceLike, 'label'>): boolean {
   return isTalkSyncDevice(device) || isGenericVirtualDevice(device);
+}
+
+export function isDisplayGpuAudioDevice(device: Pick<AudioDeviceLike, 'label'>): boolean {
+  const label = normalizeLabel(device.label);
+  return (
+    label.includes('nvidia') ||
+    label.includes('amd high definition') ||
+    label.includes('amd streaming') ||
+    label.includes('intel(r) display') ||
+    label.includes('hd audio driver for display')
+  );
 }
 
 export function isPhysicalOutputDevice(device: AudioDeviceLike): boolean {
@@ -101,6 +148,59 @@ export function isPhysicalInputDevice(device: AudioDeviceLike): boolean {
   );
 }
 
+/**
+ * Pick the physical speaker/headphone or microphone that matches either an explicit
+ * Windows CoreAudio FriendlyName or Chromium's `default` device alias (`groupId` / label),
+ * avoiding silent GPU monitor HDMI/DP outputs unless no dedicated speaker exists.
+ */
+export function selectPreferredPhysicalDevice<T extends AudioDeviceLike>(
+  devices: readonly T[],
+  kind: 'audioinput' | 'audiooutput',
+  preferredOsName?: string
+): T | undefined {
+  const candidates = devices.filter(
+    (d) =>
+      d.kind === kind &&
+      (kind === 'audiooutput' ? isPhysicalOutputDevice(d) : isPhysicalInputDevice(d))
+  );
+  if (candidates.length === 0) return undefined;
+
+  const findByNormalizedName = (rawName: string): T | undefined => {
+    const target = stripDefaultPrefix(normalizeLabel(rawName));
+    if (!target) return undefined;
+    const exact = candidates.find(
+      (c) => stripDefaultPrefix(normalizeLabel(c.label)) === target
+    );
+    if (exact) return exact;
+    return candidates.find((c) => {
+      const candidateName = stripDefaultPrefix(normalizeLabel(c.label));
+      return Boolean(candidateName) && (candidateName.includes(target) || target.includes(candidateName));
+    });
+  };
+
+  if (preferredOsName) {
+    const osMatched = findByNormalizedName(preferredOsName);
+    if (osMatched) return osMatched;
+  }
+
+  const defaultAlias = devices.find((d) => d.kind === kind && d.deviceId === 'default');
+  if (defaultAlias && !isVirtualAudioDevice(defaultAlias)) {
+    if (defaultAlias.groupId) {
+      const byGroup = candidates.find((c) => c.groupId && c.groupId === defaultAlias.groupId);
+      if (byGroup) return byGroup;
+    }
+    const byDefaultLabel = findByNormalizedName(defaultAlias.label);
+    if (byDefaultLabel) return byDefaultLabel;
+  }
+
+  if (kind === 'audiooutput') {
+    const nonDisplay = candidates.find((c) => !isDisplayGpuAudioDevice(c));
+    if (nonDisplay) return nonDisplay;
+  }
+
+  return candidates[0];
+}
+
 export function selectAutoAudioDevices(
   inputs: AudioDeviceLike[],
   outputs: AudioDeviceLike[]
@@ -113,6 +213,29 @@ export function selectAutoAudioDevices(
       mode: 'exact-talksync',
       virtualInput: exactInput,
       virtualOutput: exactOutput,
+      warnings: [],
+    };
+  }
+
+  const vbOutputs = outputs.filter(isVbCableSpeakerRx);
+  const vbInputs = inputs.filter(isVbCableMicrophoneTx);
+  if (vbOutputs.length > 0 && vbInputs.length > 0) {
+    for (const out of vbOutputs) {
+      const tag = extractVbCableTag(out.label);
+      const matchedIn = vbInputs.find((inp) => extractVbCableTag(inp.label) === tag);
+      if (matchedIn) {
+        return {
+          mode: 'verified-vbcable',
+          virtualInput: matchedIn,
+          virtualOutput: out,
+          warnings: [],
+        };
+      }
+    }
+    return {
+      mode: 'verified-vbcable',
+      virtualInput: vbInputs[0],
+      virtualOutput: vbOutputs[0],
       warnings: [],
     };
   }

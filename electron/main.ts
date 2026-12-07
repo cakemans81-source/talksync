@@ -8,6 +8,10 @@ import inspector from 'inspector';
 import { execFile, spawn } from 'child_process';
 import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
 import {
+  AudioRoutingGuardManager,
+  type AudioRoutingStatus,
+} from './audioRoutingGuard';
+import {
   VirtualDriverManager,
   type VirtualDriverInstallResult,
   type VirtualDriverStatus,
@@ -163,15 +167,23 @@ let latestOverlayPayload: OverlaySubtitlePayload = {
 };
 
 const appAudioManager = new AppAudioCaptureManager();
+function getDriverSetupExePath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'bin', 'talksync-driver-setup.exe')
+    : path.resolve(__dirname, '../electron-bin/talksync-driver-setup.exe');
+}
+
 const virtualDriverManager = new VirtualDriverManager({
-  getHelperPath: () =>
-    app.isPackaged
-      ? path.join(process.resourcesPath, 'bin', 'talksync-driver-setup.exe')
-      : path.resolve(__dirname, '../electron-bin/talksync-driver-setup.exe'),
+  getHelperPath: getDriverSetupExePath,
   getDriverDirs: () =>
     app.isPackaged
       ? [path.join(process.resourcesPath, 'driver')]
       : [path.resolve(__dirname, '../electron-driver')],
+});
+
+const audioRoutingGuard = new AudioRoutingGuardManager({
+  getHelperPath: getDriverSetupExePath,
+  getStateFilePath: () => path.join(app.getPath('userData'), 'audio-routing-restore.json'),
 });
 
 function getAudioCaptureExePath(): string {
@@ -595,6 +607,7 @@ void app.whenReady().then(() => {
   });
 
   createWindow();
+  void audioRoutingGuard.initializeOnStartup();
 
   globalShortcut.register('CommandOrControl+Shift+O', () => {
     toggleOverlayWindow();
@@ -608,6 +621,7 @@ void app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   appAudioManager.stop();
+  audioRoutingGuard.restoreSyncOnQuit();
   globalShortcut.unregisterAll();
 });
 
@@ -809,7 +823,76 @@ ipcMain.handle('driver:install', async (event): Promise<VirtualDriverInstallResu
   if (!assertTrustedSender(event)) {
     return { ok: false, reason: 'Untrusted IPC sender' };
   }
-  return virtualDriverManager.installDriver();
+  const res = await virtualDriverManager.installDriver();
+  if (res.ok) {
+    await audioRoutingGuard.initializeOnStartup();
+  }
+  return res;
+});
+
+// ── Windows 기본 스피커 자동 복구 & Tx 가상 마이크 자동 전환/원복 ──
+ipcMain.handle('audio-routing:get-status', async (event): Promise<AudioRoutingStatus> => {
+  if (!assertTrustedSender(event)) {
+    return {
+      supported: false,
+      autoManageEnabled: false,
+      txSwitchedActive: false,
+      physicalSpeakerName: '',
+      physicalMicName: '',
+      virtualMicName: '',
+      speakerWasHealed: false,
+      micWasHealed: false,
+    };
+  }
+  return audioRoutingGuard.getStatus();
+});
+
+ipcMain.handle('audio-routing:set-auto-manage', async (event, enabled: boolean): Promise<AudioRoutingStatus> => {
+  if (!assertTrustedSender(event)) {
+    return {
+      supported: false,
+      autoManageEnabled: false,
+      txSwitchedActive: false,
+      physicalSpeakerName: '',
+      physicalMicName: '',
+      virtualMicName: '',
+      speakerWasHealed: false,
+      micWasHealed: false,
+    };
+  }
+  return audioRoutingGuard.setAutoManage(Boolean(enabled));
+});
+
+ipcMain.handle('audio-routing:activate-tx', async (event, preferredVirtualLabel?: string): Promise<AudioRoutingStatus> => {
+  if (!assertTrustedSender(event)) {
+    return {
+      supported: false,
+      autoManageEnabled: false,
+      txSwitchedActive: false,
+      physicalSpeakerName: '',
+      physicalMicName: '',
+      virtualMicName: '',
+      speakerWasHealed: false,
+      micWasHealed: false,
+    };
+  }
+  return audioRoutingGuard.activateTx(typeof preferredVirtualLabel === 'string' ? preferredVirtualLabel : undefined);
+});
+
+ipcMain.handle('audio-routing:restore', async (event): Promise<AudioRoutingStatus> => {
+  if (!assertTrustedSender(event)) {
+    return {
+      supported: false,
+      autoManageEnabled: false,
+      txSwitchedActive: false,
+      physicalSpeakerName: '',
+      physicalMicName: '',
+      virtualMicName: '',
+      speakerWasHealed: false,
+      micWasHealed: false,
+    };
+  }
+  return audioRoutingGuard.restore();
 });
 
 // ── 외부 브라우저 열기 (Google / Kakao OAuth · 결제 페이지) ───────
@@ -1002,6 +1085,7 @@ ipcMain.handle(
 
       sendUpdateProgress({ stage: 'installing', percent: 100 });
       appAudioManager.stop();
+      audioRoutingGuard.restoreSyncOnQuit();
 
       const child = spawn(tempPath, buildSilentInnoUpdateArgs(), {
         detached: true,

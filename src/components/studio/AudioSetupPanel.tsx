@@ -11,6 +11,7 @@ import {
   HeadphonesIcon,
   RadioIcon,
   RefreshIcon,
+  TactileSwitch,
   VolumeUpIcon,
 } from './StudioIcons';
 
@@ -107,7 +108,13 @@ export function AudioSetupPanel({
           <div className="flex items-center gap-2.5 py-2.5 px-4 bg-emerald-50 border border-emerald-200 rounded-2xl">
             <CheckCircleIcon size={16} className="text-emerald-600" />
             <span className="text-sm font-medium text-emerald-700">
-              {isKo ? 'TalkSync 전용 오디오 라우팅 자동 설정 완료' : 'TalkSync Audio Routing Ready'}
+              {autoAudio.bindingMode === 'verified-vbcable'
+                ? isKo
+                  ? '가상 오디오(VB-Cable) 자동 인식 및 스피커·마이크 자동 설정 완료'
+                  : 'VB-Cable Auto-Detected & Speaker/Mic Routing Ready'
+                : isKo
+                  ? 'TalkSync 전용 오디오 라우팅 자동 설정 완료'
+                  : 'TalkSync Audio Routing Ready'}
             </span>
             <button
               type="button"
@@ -124,6 +131,32 @@ export function AudioSetupPanel({
             <DeviceBadge icon={<RadioIcon size={12} />} label={isKo ? '송출' : 'Output'} value={autoAudio.labels.virtualMic} />
             <DeviceBadge icon={<VolumeUpIcon size={12} />} label={isKo ? '이어폰' : 'Earphone'} value={autoAudio.labels.earphone} />
           </div>
+
+          {/* Windows 기본 스피커·마이크 자동 복구/전환 가드 */}
+          {autoAudio.routingStatus?.supported && (
+            <div className="flex items-start justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200/80 flex-wrap">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-[11px] font-medium text-zinc-700 leading-relaxed">
+                  {isKo
+                    ? '스피커 설정을 바꿀 필요 없이 통역 중에는 원본음+번역음이 위 이어폰/스피커로 함께 출력되며, 중지·종료 시 원래 스피커·마이크로 자동 복구됩니다.'
+                    : 'No manual speaker changes needed — original and translated audio play together on your speaker/earphone and automatically revert when stopped or closed.'}
+                </p>
+                {autoAudio.routingStatus.speakerWasHealed && (
+                  <p className="text-[11px] text-emerald-700 font-medium">
+                    {isKo
+                      ? `✓ 가상 케이블에 빼앗긴 기본 스피커를 '${autoAudio.labels.earphone}'(으)로 자동 복구했습니다.`
+                      : `✓ Restored hijacked Windows default speaker to '${autoAudio.labels.earphone}'.`}
+                  </p>
+                )}
+              </div>
+              <TactileSwitch
+                checked={autoAudio.routingStatus.autoManageEnabled}
+                onChange={(enabled) => void autoAudio.setAutoManageRouting(enabled)}
+                label={isKo ? '종료 시 원래 스피커·마이크 자동 원복' : 'Auto-restore Speaker & Mic on Stop/Exit'}
+                accent="emerald"
+              />
+            </div>
+          )}
 
           {/* 고급 설정 (수동 오버라이드) */}
           {showAdvancedDevices && manualSelectors}

@@ -3,7 +3,10 @@
 import { useRef, useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react';
 import { attachVAD, type VADCallbacks, type VADOptions } from '@/lib/systemAudioCapture';
 import { enumerateAudioDevicesSafely } from '@/lib/audioDevicePrime';
-import { isPhysicalOutputDevice, isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
+import {
+  isVirtualAudioDevice,
+  selectPreferredPhysicalDevice,
+} from '@/lib/audioDeviceBinding';
 
 // ─────────────────────────────────────────────
 // AudioRouter — 입력 캡처(마이크/시스템 오디오) + VAD 연결 + 이어폰 재생
@@ -22,6 +25,7 @@ export type AudioDevice = {
   deviceId: string;
   label: string;
   kind: MediaDeviceKind;
+  groupId?: string;
 };
 
 class AudioRouter {
@@ -53,10 +57,10 @@ class AudioRouter {
     return {
       inputs: all
         .filter((d) => d.kind === 'audioinput')
-        .map((d) => ({ deviceId: d.deviceId, label: d.label || `마이크 (${d.deviceId.slice(0, 8)})`, kind: d.kind })),
+        .map((d) => ({ deviceId: d.deviceId, label: d.label || `마이크 (${d.deviceId.slice(0, 8)})`, kind: d.kind, groupId: d.groupId })),
       outputs: all
         .filter((d) => d.kind === 'audiooutput')
-        .map((d) => ({ deviceId: d.deviceId, label: d.label || `스피커 (${d.deviceId.slice(0, 8)})`, kind: d.kind })),
+        .map((d) => ({ deviceId: d.deviceId, label: d.label || `스피커 (${d.deviceId.slice(0, 8)})`, kind: d.kind, groupId: d.groupId })),
     };
   }
 
@@ -74,6 +78,7 @@ class AudioRouter {
         deviceId: d.deviceId,
         label: d.label || `스피커 (${d.deviceId.slice(0, 8)})`,
         kind: d.kind,
+        groupId: d.groupId,
       }));
     }
     const { outputs: primed } = await AudioRouter.enumerateDevices();
@@ -96,7 +101,7 @@ class AudioRouter {
     if (targetSinkId === 'default' || targetSinkId === 'communications') {
       try {
         const outputs = await AudioRouter.listOutputDevicesForGuard();
-        const physicalOutput = outputs.find(isPhysicalOutputDevice);
+        const physicalOutput = selectPreferredPhysicalDevice(outputs, 'audiooutput');
         if (physicalOutput) {
           targetSinkId = physicalOutput.deviceId;
           console.log('[AudioRouter] earphoneDeviceId가 default이므로 물리 장치 자동 대체 바인딩:', physicalOutput.label);

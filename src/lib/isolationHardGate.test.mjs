@@ -288,6 +288,90 @@ try {
     );
   }
 
+  // VB-Cable deterministic pair recognition + multi-cable channel pairing + physical speaker selection
+  {
+    const binding = require(join(outDir, 'audioDeviceBinding.js'));
+    const selectAutoAudioDevices = binding.selectAutoAudioDevices;
+    const selectPreferredPhysicalDevice = binding.selectPreferredPhysicalDevice;
+
+    const vbIn = {
+      deviceId: 'vb-in-mic',
+      kind: 'audioinput',
+      label: 'CABLE Output (VB-Audio Virtual Cable)',
+    };
+    const vbSel = selectAutoAudioDevices([mic, vbIn], [ear, vbOut]);
+    assert(
+      'VB-Cable Input/Output pair binds as verified-vbcable with zero warnings',
+      vbSel.mode === 'verified-vbcable' &&
+        vbSel.virtualOutput?.deviceId === vbOut.deviceId &&
+        vbSel.virtualInput?.deviceId === vbIn.deviceId &&
+        vbSel.warnings.length === 0
+    );
+
+    const vbAOut = {
+      deviceId: 'vb-a-out',
+      kind: 'audiooutput',
+      label: 'CABLE-A Input (VB-Audio Virtual Cable A)',
+    };
+    const vbBOut = {
+      deviceId: 'vb-b-out',
+      kind: 'audiooutput',
+      label: 'CABLE-B Input (VB-Audio Virtual Cable B)',
+    };
+    const vbBIn = {
+      deviceId: 'vb-b-in',
+      kind: 'audioinput',
+      label: 'CABLE-B Output (VB-Audio Virtual Cable B)',
+    };
+    const vbChanSel = selectAutoAudioDevices([mic, vbBIn], [ear, vbAOut, vbBOut]);
+    assert(
+      'Multi-cable VB-Audio pairs matching channel tags (CABLE-B <-> CABLE-B)',
+      vbChanSel.mode === 'verified-vbcable' &&
+        vbChanSel.virtualOutput?.deviceId === vbBOut.deviceId &&
+        vbChanSel.virtualInput?.deviceId === vbBIn.deviceId
+    );
+
+    const hdmiOut = {
+      deviceId: 'hdmi-1',
+      kind: 'audiooutput',
+      label: 'LG ULTRAGEAR (NVIDIA High Definition Audio)',
+      groupId: 'grp-hdmi',
+    };
+    const realtekOut = {
+      deviceId: 'realtek-1',
+      kind: 'audiooutput',
+      label: 'Speakers (Realtek(R) Audio)',
+      groupId: 'grp-realtek',
+    };
+    const defaultAlias = {
+      deviceId: 'default',
+      kind: 'audiooutput',
+      label: '기본값 - Speakers (Realtek(R) Audio)',
+      groupId: 'grp-realtek',
+    };
+    const pickedByGroup = selectPreferredPhysicalDevice([defaultAlias, hdmiOut, realtekOut, vbOut], 'audiooutput');
+    assert(
+      'selectPreferredPhysicalDevice matches default groupId over first HDMI output',
+      pickedByGroup?.deviceId === realtekOut.deviceId
+    );
+
+    const pickedByOsName = selectPreferredPhysicalDevice(
+      [hdmiOut, realtekOut, vbOut],
+      'audiooutput',
+      'Speakers (Realtek(R) Audio)'
+    );
+    assert(
+      'selectPreferredPhysicalDevice matches OS FriendlyName over first HDMI output',
+      pickedByOsName?.deviceId === realtekOut.deviceId
+    );
+
+    const pickedNonDisplayFallback = selectPreferredPhysicalDevice([hdmiOut, realtekOut, vbOut], 'audiooutput');
+    assert(
+      'selectPreferredPhysicalDevice skips NVIDIA monitor audio when no default alias is available',
+      pickedNonDisplayFallback?.deviceId === realtekOut.deviceId
+    );
+  }
+
   // disabled reason helper
   {
     const r = evaluateIsolationHardGate({

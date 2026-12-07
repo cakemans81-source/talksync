@@ -15,7 +15,7 @@
 
 import { useRef, useCallback, useState, useEffect } from 'react';
 import { WavAccumulator } from '@/lib/wavExporter';
-import { isPhysicalOutputDevice, isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
+import { isVirtualAudioDevice, selectPreferredPhysicalDevice } from '@/lib/audioDeviceBinding';
 import {
   GEMINI_LIVE_TRANSLATE_DISPLAY_NAME,
   GEMINI_LIVE_TRANSLATE_MODEL,
@@ -295,7 +295,7 @@ export function useGeminiLive() {
       try {
         const all = await navigator.mediaDevices.enumerateDevices();
         const outputs = all.filter((d) => d.kind === 'audiooutput');
-        const physicalOutput = outputs.find(isPhysicalOutputDevice);
+        const physicalOutput = selectPreferredPhysicalDevice(outputs, 'audiooutput');
         if (physicalOutput) {
           targetSinkId = physicalOutput.deviceId;
           console.log('[GeminiLive] outputDeviceId가 default이므로 물리 장치 자동 대체:', physicalOutput.label);

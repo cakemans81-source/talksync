@@ -64,6 +64,17 @@ export type VirtualDriverInstallResult = {
   status?: VirtualDriverStatus;
 };
 
+export type AudioRoutingStatus = {
+  supported: boolean;
+  autoManageEnabled: boolean;
+  txSwitchedActive: boolean;
+  physicalSpeakerName: string;
+  physicalMicName: string;
+  virtualMicName: string;
+  speakerWasHealed: boolean;
+  micWasHealed: boolean;
+};
+
 interface ElectronAPI {
   isElectron: true;
   getSystemAudioSourceId: () => Promise<string | null>;
@@ -94,6 +105,10 @@ interface ElectronAPI {
   saveWav: (buffer: ArrayBuffer, filename: string) => Promise<{ ok: boolean; path?: string; reason?: string }>;
   getVirtualDriverStatus?: () => Promise<VirtualDriverStatus>;
   installVirtualDriver?: () => Promise<VirtualDriverInstallResult>;
+  getAudioRoutingStatus?: () => Promise<AudioRoutingStatus>;
+  setAudioRoutingAutoManage?: (enabled: boolean) => Promise<AudioRoutingStatus>;
+  activateTxAudioRouting?: (preferredVirtualLabel?: string) => Promise<AudioRoutingStatus>;
+  restoreAudioRouting?: () => Promise<AudioRoutingStatus>;
 }
 
 declare global {

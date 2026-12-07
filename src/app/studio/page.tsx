@@ -1158,6 +1158,41 @@ function StudioPageContent() {
     wasTxActiveRef.current = isTxActive;
   }, [isTxActive, releaseChannelSession]);
 
+  const selectedVirtualMicLabel =
+    pipeline.devices.outputs.find((d) => d.deviceId === virtualMicDeviceId)?.label ||
+    autoAudio.labels.virtualMic ||
+    '';
+  const txRoutingActiveRef = useRef(false);
+
+  // Windows Electron: 내 말 송출(Tx) 시작 시 기본 마이크를 가상 마이크로 자동 전환하고
+  // 중지 또는 앱 종료 시 원래 물리 마이크로 자동 원복한다 (기본 스피커는 항상 물리 장치 유지).
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api) return;
+
+    if (isTxActive && virtualMicDeviceId !== 'default') {
+      if (!txRoutingActiveRef.current) {
+        txRoutingActiveRef.current = true;
+        void api.activateTxAudioRouting?.(selectedVirtualMicLabel || undefined);
+      }
+      return;
+    }
+
+    if (txRoutingActiveRef.current) {
+      txRoutingActiveRef.current = false;
+      void api.restoreAudioRouting?.();
+    }
+  }, [isTxActive, virtualMicDeviceId, selectedVirtualMicLabel]);
+
+  useEffect(() => {
+    return () => {
+      if (txRoutingActiveRef.current) {
+        txRoutingActiveRef.current = false;
+        void window.electronAPI?.restoreAudioRouting?.();
+      }
+    };
+  }, []);
+
   const isManagedMode = managed.authMode === 'managed' && managed.isManagedReady;
   const authReady = isManagedMode ? managed.canStartManaged : Boolean(apiKey);
   const authMissingLabel =
@@ -1822,9 +1857,7 @@ function StudioPageContent() {
                 sysLangLabel={meetingVoiceLanguageLabel}
                 hasVirtualMic={virtualMicDeviceId !== 'default'}
                 virtualMicLabel={
-                  pipeline.devices.outputs.find((d) => d.deviceId === virtualMicDeviceId)?.label ||
-                  autoAudio.labels.virtualMic ||
-                  'TalkSync Virtual Microphone'
+                  selectedVirtualMicLabel || 'TalkSync Virtual Microphone'
                 }
                 txVoice={txVoice}
                 previewInEarphone={micTx.previewInEarphone}

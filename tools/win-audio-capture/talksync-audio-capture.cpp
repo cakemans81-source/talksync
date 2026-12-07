@@ -46,6 +46,15 @@ struct ComPtr {
     ~ComPtr() { Reset(); }
     ComPtr(const ComPtr&) = delete;
     ComPtr& operator=(const ComPtr&) = delete;
+    ComPtr(ComPtr&& other) noexcept : ptr(other.ptr) { other.ptr = nullptr; }
+    ComPtr& operator=(ComPtr&& other) noexcept {
+        if (this != &other) {
+            Reset();
+            ptr = other.ptr;
+            other.ptr = nullptr;
+        }
+        return *this;
+    }
     void Reset() {
         if (ptr) {
             ptr->Release();
@@ -257,6 +266,59 @@ BOOL CALLBACK EnumWindowsProc(HWND hwnd, LPARAM lParam) {
     return TRUE;
 }
 
+struct RenderEndpointDevice {
+    std::wstring id;
+    ComPtr<IMMDevice> device;
+};
+
+std::vector<RenderEndpointDevice> CollectActiveRenderDevices(IMMDeviceEnumerator* enumerator) {
+    std::vector<RenderEndpointDevice> devices;
+    if (!enumerator) return devices;
+
+    auto appendUniqueDevice = [&](IMMDevice* rawDev) {
+        if (!rawDev) return;
+        std::wstring devId;
+        LPWSTR rawId = nullptr;
+        if (SUCCEEDED(rawDev->GetId(&rawId)) && rawId != nullptr) {
+            devId = rawId;
+            CoTaskMemFree(rawId);
+        }
+        for (const auto& existing : devices) {
+            if (!devId.empty() && existing.id == devId) return;
+        }
+        RenderEndpointDevice entry;
+        entry.id = std::move(devId);
+        rawDev->AddRef();
+        entry.device.ptr = rawDev;
+        devices.push_back(std::move(entry));
+    };
+
+    ComPtr<IMMDeviceCollection> coll;
+    if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, coll.Put())) && coll) {
+        UINT count = 0;
+        if (SUCCEEDED(coll->GetCount(&count))) {
+            for (UINT i = 0; i < count; ++i) {
+                ComPtr<IMMDevice> dev;
+                if (SUCCEEDED(coll->Item(i, dev.Put())) && dev) {
+                    appendUniqueDevice(dev.ptr);
+                }
+            }
+        }
+    }
+
+    if (devices.empty()) {
+        const ERole roles[] = { eMultimedia, eCommunications };
+        for (ERole role : roles) {
+            ComPtr<IMMDevice> dev;
+            if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, role, dev.Put())) && dev) {
+                appendUniqueDevice(dev.ptr);
+            }
+        }
+    }
+
+    return devices;
+}
+
 void MarkActiveAudioSessions(
     const std::map<DWORD, ProcEntry>& procs,
     const std::set<DWORD>& excludedPids,
@@ -267,13 +329,10 @@ void MarkActiveAudioSessions(
         return;
     }
 
-    const ERole roles[] = { eMultimedia, eCommunications };
-    for (ERole role : roles) {
-        ComPtr<IMMDevice> device;
-        if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, role, device.Put()))) continue;
-
+    auto devices = CollectActiveRenderDevices(enumerator.ptr);
+    for (const auto& ep : devices) {
         ComPtr<IAudioSessionManager2> mgr;
-        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
+        if (FAILED(ep.device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
 
         ComPtr<IAudioSessionEnumerator> sessionEnum;
         if (FAILED(mgr->GetSessionEnumerator(sessionEnum.Put()))) continue;
@@ -483,6 +542,7 @@ public:
 
         auto procs = SnapshotProcesses();
         const DWORD selfPid = GetCurrentProcessId();
+        const DWORD targetRootPid = ResolveRootAppPid(targetPid, procs);
         const float scale = ComputeEffectiveDuckScale(duckPercent);
 
         ComPtr<IMMDeviceEnumerator> enumerator;
@@ -490,13 +550,10 @@ public:
             return;
         }
 
-        const ERole roles[] = { eMultimedia, eCommunications };
-        for (ERole role : roles) {
-            ComPtr<IMMDevice> device;
-            if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, role, device.Put()))) continue;
-
+        auto devices = CollectActiveRenderDevices(enumerator.ptr);
+        for (const auto& ep : devices) {
             ComPtr<IAudioSessionManager2> mgr;
-            if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
+            if (FAILED(ep.device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
 
             ComPtr<IAudioSessionEnumerator> sessionEnum;
             if (FAILED(mgr->GetSessionEnumerator(sessionEnum.Put()))) continue;
@@ -513,19 +570,24 @@ public:
 
                 DWORD sessionPid = 0;
                 if (FAILED(ctrl2->GetProcessId(&sessionPid)) || sessionPid == 0 || sessionPid == selfPid) continue;
-                if (sessionPid != targetPid && !IsDescendantOf(sessionPid, targetPid, procs)) continue;
+                const bool matchesTarget =
+                    sessionPid == targetPid ||
+                    IsDescendantOf(sessionPid, targetPid, procs) ||
+                    ResolveRootAppPid(sessionPid, procs) == targetRootPid;
+                if (!matchesTarget) continue;
 
                 ComPtr<ISimpleAudioVolume> simpleVol;
                 if (FAILED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(simpleVol.Put())))) continue;
 
-                std::wstring key;
+                std::wstring instanceKey;
                 LPWSTR rawId = nullptr;
                 if (SUCCEEDED(ctrl2->GetSessionInstanceIdentifier(&rawId)) && rawId != nullptr) {
-                    key = rawId;
+                    instanceKey = rawId;
                     CoTaskMemFree(rawId);
                 } else {
-                    key = L"pid:" + std::to_wstring(sessionPid);
+                    instanceKey = L"pid:" + std::to_wstring(sessionPid);
                 }
+                const std::wstring key = ep.id + L"|" + instanceKey;
 
                 auto it = saved_.find(key);
                 if (it == saved_.end()) {
@@ -550,13 +612,10 @@ public:
             return;
         }
 
-        const ERole roles[] = { eMultimedia, eCommunications };
-        for (ERole role : roles) {
-            ComPtr<IMMDevice> device;
-            if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, role, device.Put()))) continue;
-
+        auto devices = CollectActiveRenderDevices(enumerator.ptr);
+        for (const auto& ep : devices) {
             ComPtr<IAudioSessionManager2> mgr;
-            if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
+            if (FAILED(ep.device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.Put())))) continue;
 
             ComPtr<IAudioSessionEnumerator> sessionEnum;
             if (FAILED(mgr->GetSessionEnumerator(sessionEnum.Put()))) continue;
@@ -574,14 +633,15 @@ public:
                 DWORD sessionPid = 0;
                 if (FAILED(ctrl2->GetProcessId(&sessionPid)) || sessionPid == 0) continue;
 
-                std::wstring key;
+                std::wstring instanceKey;
                 LPWSTR rawId = nullptr;
                 if (SUCCEEDED(ctrl2->GetSessionInstanceIdentifier(&rawId)) && rawId != nullptr) {
-                    key = rawId;
+                    instanceKey = rawId;
                     CoTaskMemFree(rawId);
                 } else {
-                    key = L"pid:" + std::to_wstring(sessionPid);
+                    instanceKey = L"pid:" + std::to_wstring(sessionPid);
                 }
+                const std::wstring key = ep.id + L"|" + instanceKey;
 
                 auto it = saved_.find(key);
                 if (it == saved_.end()) continue;

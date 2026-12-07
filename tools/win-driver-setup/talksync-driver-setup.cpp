@@ -5,6 +5,9 @@
 //   talksync-driver-setup.exe --status
 //   talksync-driver-setup.exe --dry-run <infPath>
 //   talksync-driver-setup.exe --install <infPath> [--allow-test-signed]
+//   talksync-driver-setup.exe --audio-snapshot [--preferred-virtual <hint>]
+//   talksync-driver-setup.exe --audio-set-defaults <rCon> <rMul> <rCom> <cCon> <cMul> <cCom>
+//   talksync-driver-setup.exe --audio-watchdog <parentPid> <rCon> <rMul> <rCom> <cCon> <cMul> <cCom>
 
 #ifndef UNICODE
 #define UNICODE
@@ -13,8 +16,15 @@
 #define _UNICODE
 #endif
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 
 #include <windows.h>
+#include <objbase.h>
+#include <mmdeviceapi.h>
+#include <mmreg.h>
+#include <propidl.h>
 #include <setupapi.h>
 #include <newdev.h>
 #include <cfgmgr32.h>
@@ -25,12 +35,14 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <cwctype>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
 
+#pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "setupapi.lib")
 #pragma comment(lib, "newdev.lib")
 #pragma comment(lib, "cfgmgr32.lib")
@@ -370,13 +382,536 @@ static void PrintStatusJson(const DevNodeSummary& s, const std::wstring& err = L
   std::cout << "}\n";
 }
 
+// ── CoreAudio Endpoint Snapshot & Default Endpoint Switcher (IPolicyConfig) ──
+
+static const PROPERTYKEY kPkeyDeviceFriendlyName = {
+  { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } },
+  14
+};
+
+// {870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}
+static const CLSID kClsidPolicyConfigClient = {
+  0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 }
+};
+
+// {F8679F50-850A-41CF-9C72-430F290290C8} (Windows 7 / 8 / 10 / 11 IPolicyConfig)
+static const IID kIidPolicyConfig = {
+  0xf8679f50, 0x850a, 0x41cf, { 0x9c, 0x72, 0x43, 0x0f, 0x29, 0x02, 0x90, 0xc8 }
+};
+
+// {568B9108-44BF-40B4-9006-86AFE5B5A620} (IPolicyConfigVista fallback)
+static const IID kIidPolicyConfigVista = {
+  0x568b9108, 0x44bf, 0x40b4, { 0x90, 0x06, 0x86, 0xaf, 0xe5, 0xb5, 0xa6, 0x20 }
+};
+
+struct IPolicyConfig : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, WAVEFORMATEX**) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, WAVEFORMATEX**) = 0;
+  virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(PCWSTR) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, WAVEFORMATEX*, WAVEFORMATEX*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, INT, PINT64, PINT64) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, PINT64) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, BOOL, const PROPERTYKEY*, PROPVARIANT*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, BOOL, const PROPERTYKEY*, PROPVARIANT*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+
+struct IPolicyConfigVista : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, WAVEFORMATEX**) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, WAVEFORMATEX**) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, WAVEFORMATEX*, WAVEFORMATEX*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, INT, PINT64, PINT64) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, PINT64) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, const PROPERTYKEY*, PROPVARIANT*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, const PROPERTYKEY*, PROPVARIANT*) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole) = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+
+template <typename T>
+struct ComScope {
+  T* ptr = nullptr;
+  ComScope() = default;
+  ~ComScope() { Reset(); }
+  ComScope(const ComScope&) = delete;
+  ComScope& operator=(const ComScope&) = delete;
+  void Reset() {
+    if (ptr) {
+      ptr->Release();
+      ptr = nullptr;
+    }
+  }
+  T** Put() {
+    Reset();
+    return &ptr;
+  }
+  T* operator->() const { return ptr; }
+  explicit operator bool() const { return ptr != nullptr; }
+};
+
+struct AudioEndpointInfo {
+  std::wstring id;
+  std::wstring name;
+  bool isVirtual = false;
+  bool isDisplayAudio = false;
+};
+
+struct RoleTriplet {
+  AudioEndpointInfo console;
+  AudioEndpointInfo multimedia;
+  AudioEndpointInfo communications;
+};
+
+static bool IsStereoMixName(const std::wstring& name) {
+  return ContainsCaseInsensitive(name, L"stereo mix") ||
+         ContainsCaseInsensitive(name, L"\uc2a4\ud14c\ub808\uc624 \ubbf9\uc2a4");
+}
+
+static bool IsVirtualAudioName(const std::wstring& name) {
+  static const wchar_t* kKeywords[] = {
+    L"talksync",
+    L"vb-audio",
+    L"vb-cable",
+    L"cable input",
+    L"cable output",
+    L"virtual",
+    L"voicemeeter",
+    L"blackhole",
+    L"soundflower",
+  };
+  for (const wchar_t* kw : kKeywords) {
+    if (ContainsCaseInsensitive(name, kw)) {
+      return true;
+    }
+  }
+  return IsStereoMixName(name);
+}
+
+static bool IsDisplayGpuAudioName(const std::wstring& name) {
+  static const wchar_t* kDisplayKeywords[] = {
+    L"nvidia",
+    L"amd high definition",
+    L"amd streaming",
+    L"intel(r) display",
+    L"hd audio driver for display",
+  };
+  for (const wchar_t* kw : kDisplayKeywords) {
+    if (ContainsCaseInsensitive(name, kw)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static std::wstring ReadEndpointFriendlyName(IMMDevice* device) {
+  if (!device) return L"";
+  ComScope<IPropertyStore> store;
+  if (FAILED(device->OpenPropertyStore(STGM_READ, store.Put())) || !store) {
+    return L"";
+  }
+  PROPVARIANT var;
+  PropVariantInit(&var);
+  std::wstring out;
+  if (SUCCEEDED(store->GetValue(kPkeyDeviceFriendlyName, &var)) && var.vt == VT_LPWSTR && var.pwszVal) {
+    out = var.pwszVal;
+  }
+  PropVariantClear(&var);
+  return out;
+}
+
+static AudioEndpointInfo ReadEndpointInfo(IMMDevice* device) {
+  AudioEndpointInfo info;
+  if (!device) return info;
+
+  LPWSTR rawId = nullptr;
+  if (SUCCEEDED(device->GetId(&rawId)) && rawId) {
+    info.id = rawId;
+    CoTaskMemFree(rawId);
+  }
+  info.name = ReadEndpointFriendlyName(device);
+  info.isVirtual = IsVirtualAudioName(info.name);
+  info.isDisplayAudio = IsDisplayGpuAudioName(info.name);
+  return info;
+}
+
+static std::vector<AudioEndpointInfo> EnumerateActiveEndpoints(IMMDeviceEnumerator* enumerator, EDataFlow flow) {
+  std::vector<AudioEndpointInfo> out;
+  if (!enumerator) return out;
+
+  ComScope<IMMDeviceCollection> coll;
+  if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, coll.Put())) || !coll) {
+    return out;
+  }
+
+  UINT count = 0;
+  if (FAILED(coll->GetCount(&count))) return out;
+
+  for (UINT i = 0; i < count; ++i) {
+    ComScope<IMMDevice> dev;
+    if (SUCCEEDED(coll->Item(i, dev.Put())) && dev) {
+      AudioEndpointInfo info = ReadEndpointInfo(dev.ptr);
+      if (!info.id.empty()) {
+        out.push_back(std::move(info));
+      }
+    }
+  }
+  return out;
+}
+
+static AudioEndpointInfo GetRoleEndpoint(IMMDeviceEnumerator* enumerator, EDataFlow flow, ERole role) {
+  AudioEndpointInfo out;
+  if (!enumerator) return out;
+  ComScope<IMMDevice> dev;
+  if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(flow, role, dev.Put())) && dev) {
+    out = ReadEndpointInfo(dev.ptr);
+  }
+  return out;
+}
+
+static RoleTriplet GetRoleTriplet(IMMDeviceEnumerator* enumerator, EDataFlow flow) {
+  RoleTriplet triplet;
+  triplet.console = GetRoleEndpoint(enumerator, flow, eConsole);
+  triplet.multimedia = GetRoleEndpoint(enumerator, flow, eMultimedia);
+  triplet.communications = GetRoleEndpoint(enumerator, flow, eCommunications);
+  return triplet;
+}
+
+static bool EndpointListContainsId(const std::vector<AudioEndpointInfo>& list, const std::wstring& id) {
+  if (id.empty()) return false;
+  for (const auto& ep : list) {
+    if (EqualsCaseInsensitive(ep.id, id)) return true;
+  }
+  return false;
+}
+
+static AudioEndpointInfo PickBestPhysicalEndpoint(
+    const std::vector<AudioEndpointInfo>& list,
+    const RoleTriplet& defaults,
+    bool preferNonDisplayRender) {
+  const AudioEndpointInfo* candidates[3] = { &defaults.console, &defaults.multimedia, &defaults.communications };
+  for (const AudioEndpointInfo* c : candidates) {
+    if (!c->id.empty() && !c->isVirtual && EndpointListContainsId(list, c->id)) {
+      return *c;
+    }
+  }
+
+  if (preferNonDisplayRender) {
+    for (const auto& ep : list) {
+      if (!ep.isVirtual && !ep.isDisplayAudio) {
+        return ep;
+      }
+    }
+  }
+
+  for (const auto& ep : list) {
+    if (!ep.isVirtual) {
+      return ep;
+    }
+  }
+
+  return AudioEndpointInfo{};
+}
+
+static AudioEndpointInfo PickPreferredVirtualMic(
+    const std::vector<AudioEndpointInfo>& captureList,
+    const std::wstring& preferredHint) {
+  auto isUsableVirtual = [](const AudioEndpointInfo& ep) {
+    return ep.isVirtual && !IsStereoMixName(ep.name);
+  };
+
+  if (!preferredHint.empty()) {
+    const bool hintTalkSync = ContainsCaseInsensitive(preferredHint, L"talksync");
+    const bool hintVbCable =
+      ContainsCaseInsensitive(preferredHint, L"vb-audio") ||
+      ContainsCaseInsensitive(preferredHint, L"vb-cable") ||
+      ContainsCaseInsensitive(preferredHint, L"cable input") ||
+      ContainsCaseInsensitive(preferredHint, L"cable output") ||
+      ContainsCaseInsensitive(preferredHint, L"virtual cable");
+
+    if (hintTalkSync) {
+      for (const auto& ep : captureList) {
+        if (isUsableVirtual(ep) && ContainsCaseInsensitive(ep.name, L"talksync")) {
+          return ep;
+        }
+      }
+    } else if (hintVbCable) {
+      // Match the exact VB-Cable channel variant if multiple cables exist (e.g. CABLE-A / CABLE-B)
+      static const wchar_t* kChannels[] = { L"cable-a", L"cable-b", L"cable-c", L"cable-d" };
+      for (const wchar_t* ch : kChannels) {
+        if (ContainsCaseInsensitive(preferredHint, ch)) {
+          for (const auto& ep : captureList) {
+            if (isUsableVirtual(ep) && ContainsCaseInsensitive(ep.name, ch)) {
+              return ep;
+            }
+          }
+        }
+      }
+      for (const auto& ep : captureList) {
+        if (isUsableVirtual(ep) &&
+            (ContainsCaseInsensitive(ep.name, L"vb-audio") || ContainsCaseInsensitive(ep.name, L"cable output"))) {
+          return ep;
+        }
+      }
+    }
+
+    for (const auto& ep : captureList) {
+      if (isUsableVirtual(ep) && ContainsCaseInsensitive(ep.name, preferredHint)) {
+        return ep;
+      }
+    }
+  }
+
+  for (const auto& ep : captureList) {
+    if (isUsableVirtual(ep) &&
+        ContainsCaseInsensitive(ep.name, L"talksync") &&
+        (ContainsCaseInsensitive(ep.name, L"microphone") ||
+         ContainsCaseInsensitive(ep.name, L"mic") ||
+         ContainsCaseInsensitive(ep.name, L"tx"))) {
+      return ep;
+    }
+  }
+
+  for (const auto& ep : captureList) {
+    if (isUsableVirtual(ep) &&
+        (ContainsCaseInsensitive(ep.name, L"vb-audio") || ContainsCaseInsensitive(ep.name, L"cable output"))) {
+      return ep;
+    }
+  }
+
+  for (const auto& ep : captureList) {
+    if (isUsableVirtual(ep)) {
+      return ep;
+    }
+  }
+
+  return AudioEndpointInfo{};
+}
+
+static bool SetSystemDefaultEndpoint(const std::wstring& endpointId, ERole role) {
+  if (endpointId.empty()) return false;
+
+  ComScope<IPolicyConfig> policy;
+  HRESULT hr = CoCreateInstance(
+    kClsidPolicyConfigClient, nullptr, CLSCTX_ALL, kIidPolicyConfig, reinterpret_cast<void**>(policy.Put()));
+  if (SUCCEEDED(hr) && policy) {
+    return SUCCEEDED(policy->SetDefaultEndpoint(endpointId.c_str(), role));
+  }
+
+  ComScope<IPolicyConfigVista> vista;
+  hr = CoCreateInstance(
+    kClsidPolicyConfigClient, nullptr, CLSCTX_ALL, kIidPolicyConfigVista, reinterpret_cast<void**>(vista.Put()));
+  if (SUCCEEDED(hr) && vista) {
+    return SUCCEEDED(vista->SetDefaultEndpoint(endpointId.c_str(), role));
+  }
+  return false;
+}
+
+static std::string FormatEndpointJson(const AudioEndpointInfo& ep) {
+  return std::string("{\"id\":\"") + EscapeJson(WideToUtf8(ep.id)) +
+         "\",\"name\":\"" + EscapeJson(WideToUtf8(ep.name)) +
+         "\",\"isVirtual\":" + (ep.isVirtual ? "true" : "false") + "}";
+}
+
+static int ApplyRoleDefaults(const std::wstring roleIds[6]) {
+  ComScope<IMMDeviceEnumerator> enumerator;
+  if (FAILED(CoCreateInstance(
+        __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+        reinterpret_cast<void**>(enumerator.Put()))) ||
+      !enumerator) {
+    return -1;
+  }
+
+  const auto renderList = EnumerateActiveEndpoints(enumerator.ptr, eRender);
+  const auto captureList = EnumerateActiveEndpoints(enumerator.ptr, eCapture);
+  const auto renderDefaults = GetRoleTriplet(enumerator.ptr, eRender);
+  const auto captureDefaults = GetRoleTriplet(enumerator.ptr, eCapture);
+  const auto bestPhysicalRender = PickBestPhysicalEndpoint(renderList, renderDefaults, true);
+  const auto bestPhysicalCapture = PickBestPhysicalEndpoint(captureList, captureDefaults, false);
+
+  const ERole roles[3] = { eConsole, eMultimedia, eCommunications };
+  int applied = 0;
+
+  for (int i = 0; i < 3; ++i) {
+    std::wstring targetId = roleIds[i];
+    if (targetId.empty() || targetId == L"-") continue;
+    if (!EndpointListContainsId(renderList, targetId)) {
+      if (!bestPhysicalRender.id.empty()) {
+        targetId = bestPhysicalRender.id;
+      } else {
+        continue;
+      }
+    }
+    if (SetSystemDefaultEndpoint(targetId, roles[i])) {
+      applied += 1;
+    }
+  }
+
+  for (int i = 0; i < 3; ++i) {
+    std::wstring targetId = roleIds[3 + i];
+    if (targetId.empty() || targetId == L"-") continue;
+    if (!EndpointListContainsId(captureList, targetId)) {
+      if (!bestPhysicalCapture.id.empty()) {
+        targetId = bestPhysicalCapture.id;
+      } else {
+        continue;
+      }
+    }
+    if (SetSystemDefaultEndpoint(targetId, roles[i])) {
+      applied += 1;
+    }
+  }
+
+  return applied;
+}
+
+static DWORD WINAPI WatchdogStdinThread(LPVOID param) {
+  HANDLE cancelEvent = static_cast<HANDLE>(param);
+  HANDLE hStdin = GetStdHandle(STD_INPUT_HANDLE);
+  if (hStdin != INVALID_HANDLE_VALUE && hStdin != nullptr) {
+    char buf[128]{};
+    std::string pending;
+    DWORD readBytes = 0;
+    while (ReadFile(hStdin, buf, sizeof(buf), &readBytes, nullptr) && readBytes > 0) {
+      pending.append(buf, buf + readBytes);
+      size_t nl = std::string::npos;
+      while ((nl = pending.find('\n')) != std::string::npos) {
+        std::string line = pending.substr(0, nl);
+        pending.erase(0, nl + 1);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "CANCEL") {
+          SetEvent(cancelEvent);
+          return 0;
+        }
+      }
+      if (pending.size() > 512) {
+        pending.clear();
+      }
+    }
+  }
+  // EOF/broken pipe without CANCEL does NOT cancel — parent process death triggers restore.
+  return 0;
+}
+
 int wmain(int argc, wchar_t* argv[]) {
   if (argc < 2) {
-    std::cout << "{\"ok\":false,\"error\":\"Usage: --status | --dry-run <inf> | --install <inf> [--allow-test-signed]\"}\n";
+    std::cout << "{\"ok\":false,\"error\":\"Usage: --status | --dry-run <inf> | --install <inf> [--allow-test-signed] | --audio-snapshot | --audio-set-defaults | --audio-watchdog\"}\n";
     return 1;
   }
 
   std::wstring cmd = argv[1];
+
+  if (cmd == L"--audio-snapshot") {
+    std::wstring preferredHint;
+    for (int i = 2; i < argc; ++i) {
+      if (std::wstring(argv[i]) == L"--preferred-virtual" && i + 1 < argc) {
+        preferredHint = argv[++i];
+      }
+    }
+
+    HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ComScope<IMMDeviceEnumerator> enumerator;
+    HRESULT enumHr = CoCreateInstance(
+      __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+      reinterpret_cast<void**>(enumerator.Put()));
+    if (FAILED(enumHr) || !enumerator) {
+      std::cout << "{\"ok\":false,\"error\":\"MMDeviceEnumerator failed\"}\n";
+      if (SUCCEEDED(comHr)) CoUninitialize();
+      return 1;
+    }
+
+    const auto renderList = EnumerateActiveEndpoints(enumerator.ptr, eRender);
+    const auto captureList = EnumerateActiveEndpoints(enumerator.ptr, eCapture);
+    const auto renderDefaults = GetRoleTriplet(enumerator.ptr, eRender);
+    const auto captureDefaults = GetRoleTriplet(enumerator.ptr, eCapture);
+    const auto bestRender = PickBestPhysicalEndpoint(renderList, renderDefaults, true);
+    const auto bestCapture = PickBestPhysicalEndpoint(captureList, captureDefaults, false);
+    const auto preferredVirtual = PickPreferredVirtualMic(captureList, preferredHint);
+
+    std::cout << "{"
+              << "\"ok\":true,"
+              << "\"render\":{"
+              << "\"console\":" << FormatEndpointJson(renderDefaults.console) << ","
+              << "\"multimedia\":" << FormatEndpointJson(renderDefaults.multimedia) << ","
+              << "\"communications\":" << FormatEndpointJson(renderDefaults.communications) << "},"
+              << "\"capture\":{"
+              << "\"console\":" << FormatEndpointJson(captureDefaults.console) << ","
+              << "\"multimedia\":" << FormatEndpointJson(captureDefaults.multimedia) << ","
+              << "\"communications\":" << FormatEndpointJson(captureDefaults.communications) << "},"
+              << "\"bestPhysicalRender\":" << FormatEndpointJson(bestRender) << ","
+              << "\"bestPhysicalCapture\":" << FormatEndpointJson(bestCapture) << ","
+              << "\"preferredVirtualMic\":" << FormatEndpointJson(preferredVirtual)
+              << "}\n";
+
+    enumerator.Reset();
+    if (SUCCEEDED(comHr)) CoUninitialize();
+    return 0;
+  }
+
+  if (cmd == L"--audio-set-defaults") {
+    if (argc < 8) {
+      std::cout << "{\"ok\":false,\"error\":\"Usage: --audio-set-defaults <rCon> <rMul> <rCom> <cCon> <cMul> <cCom>\"}\n";
+      return 1;
+    }
+    std::wstring roleIds[6] = { argv[2], argv[3], argv[4], argv[5], argv[6], argv[7] };
+    HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    int applied = ApplyRoleDefaults(roleIds);
+    if (SUCCEEDED(comHr)) CoUninitialize();
+    if (applied < 0) {
+      std::cout << "{\"ok\":false,\"error\":\"Failed to initialize CoreAudio enumerator\"}\n";
+      return 1;
+    }
+    std::cout << "{\"ok\":true,\"applied\":" << applied << "}\n";
+    return 0;
+  }
+
+  if (cmd == L"--audio-watchdog") {
+    if (argc < 9) {
+      return 1;
+    }
+    DWORD parentPid = static_cast<DWORD>(std::wcstoul(argv[2], nullptr, 10));
+    std::wstring roleIds[6] = { argv[3], argv[4], argv[5], argv[6], argv[7], argv[8] };
+
+    HANDLE hParent = parentPid != 0 ? OpenProcess(SYNCHRONIZE, FALSE, parentPid) : nullptr;
+    if (!hParent) {
+      // Parent process already exited before watchdog attached -> restore right away.
+      HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      ApplyRoleDefaults(roleIds);
+      if (SUCCEEDED(comHr)) CoUninitialize();
+      return 0;
+    }
+
+    HANDLE cancelEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!cancelEvent) {
+      CloseHandle(hParent);
+      return 1;
+    }
+
+    HANDLE stdinThread = CreateThread(nullptr, 0, WatchdogStdinThread, cancelEvent, 0, nullptr);
+    HANDLE waitHandles[2] = { cancelEvent, hParent };
+    DWORD waitRes = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+
+    if (waitRes == WAIT_OBJECT_0 + 1) {
+      // Parent exited without sending CANCEL (crash / Task Manager kill) -> restore immediately.
+      Sleep(150);
+      HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      ApplyRoleDefaults(roleIds);
+      if (SUCCEEDED(comHr)) CoUninitialize();
+    }
+
+    SetEvent(cancelEvent);
+    if (stdinThread) {
+      WaitForSingleObject(stdinThread, 200);
+      CloseHandle(stdinThread);
+    }
+    CloseHandle(cancelEvent);
+    CloseHandle(hParent);
+    return 0;
+  }
 
   if (cmd == L"--status") {
     DevNodeSummary s = QueryTalkSyncDevNodes();
