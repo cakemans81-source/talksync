@@ -1,7 +1,10 @@
 'use client';
 
 import type { MutableRefObject } from 'react';
-import { createNoisePumpingSuppressor } from './liveAudioDsp';
+import {
+  computeEffectiveSpeechThreshold,
+  createNoisePumpingSuppressor,
+} from './liveAudioDsp';
 
 const TARGET_SAMPLE_RATE = 16000;
 const CHUNK_SAMPLES = 1600; // 100ms @ 16kHz (official Gemini Live Translate chunk size)
@@ -61,6 +64,10 @@ export type DirectPcmStreamOptions = {
   suppressNoisePumping?: boolean;
   /** Override knee RMS for downward noise expander */
   noiseFloorKneeRms?: number;
+  /** Timestamp ref (ms) while counterpart RX audio plays on speakers so TX raises idle barge-in threshold */
+  duckWhileRef?: MutableRefObject<number>;
+  /** Elevated idle RMS threshold while duckWhileRef is active (default: idleRmsThreshold * 8) */
+  duckedRmsThreshold?: number;
 };
 
 /**
@@ -82,6 +89,8 @@ export async function attachDirectPcmStream(
     highPassHz = 0,
     suppressNoisePumping = true,
     noiseFloorKneeRms,
+    duckWhileRef,
+    duckedRmsThreshold,
   } = options;
 
   const ctx = new AudioContext({
@@ -136,10 +145,17 @@ export async function attachDirectPcmStream(
     }
 
     const rms = computeChunkRms(chunk);
+    const isDucked = Boolean(duckWhileRef && Date.now() < duckWhileRef.current);
+    const effectiveThreshold = computeEffectiveSpeechThreshold({
+      baseRms: idleRmsThreshold,
+      duckedRms: duckedRmsThreshold ?? idleRmsThreshold * 8,
+      isDucked,
+      currentlyStreaming: streaming,
+    });
     const conditioned = noiseSuppressor ? noiseSuppressor.processChunk(chunk) : chunk;
     const b64 = float32ToPcm16LeBase64(conditioned);
 
-    if (rms >= idleRmsThreshold) {
+    if (rms >= effectiveThreshold) {
       if (!streaming) {
         streaming = true;
         silentFrames = 0;

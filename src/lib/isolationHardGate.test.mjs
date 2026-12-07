@@ -390,6 +390,25 @@ try {
         vbFallback16ch.virtualOutput?.deviceId === vb16chOut.deviceId &&
         vbFallback16ch.virtualInput?.deviceId === vbIn.deviceId
     );
+
+    assert(
+      'mapVirtualOutputToMeetingMicLabel maps VB-Cable, CABLE-A, CABLE In 16ch, and TalkSync outputs cleanly',
+      binding.mapVirtualOutputToMeetingMicLabel('TalkSync Voice Bridge (Tx Input)') === 'TalkSync Virtual Microphone (Tx)' &&
+        binding.mapVirtualOutputToMeetingMicLabel('CABLE-A Input (VB-Audio Virtual Cable A)') === 'CABLE-A Output (VB-Audio Virtual Cable A)' &&
+        binding.mapVirtualOutputToMeetingMicLabel('CABLE In 16ch (VB-Audio Virtual Cable)') === 'CABLE Output (VB-Audio Virtual Cable)'
+    );
+
+    assert(
+      'isDeviceMatchingDefaultAlias returns true for matching physical default and false when default is virtual',
+      binding.isDeviceMatchingDefaultAlias(realtekOut, defaultAlias) === true &&
+        binding.isDeviceMatchingDefaultAlias(hdmiOut, defaultAlias) === false &&
+        binding.isDeviceMatchingDefaultAlias(realtekOut, {
+          deviceId: 'default',
+          kind: 'audiooutput',
+          label: '기본값 - CABLE Input (VB-Audio Virtual Cable)',
+          groupId: 'grp-vb',
+        }) === false
+    );
   }
 
   // disabled reason helper

@@ -23,6 +23,7 @@ type TargetAppTranslatePanelProps = {
   level: number;
   targetLanguageLabel: string;
   liveState: TargetAppLiveState;
+  isPreparing?: boolean;
   error: string | null;
   apiKeyReady: boolean;
   authMissingLabel?: string;
@@ -50,6 +51,7 @@ export function TargetAppTranslatePanel({
   level,
   targetLanguageLabel,
   liveState,
+  isPreparing = false,
   error,
   apiKeyReady,
   authMissingLabel,
@@ -71,7 +73,7 @@ export function TargetAppTranslatePanel({
   const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
   const isCapturing = captureState === 'capturing';
   const isStartingCapture = captureState === 'starting';
-  const isConnecting = liveState === 'connecting';
+  const isConnecting = liveState === 'connecting' || isPreparing;
   const isTranslating = liveState === 'translating';
   const isStopping = liveState === 'stopping';
   const hasSelection = selectedPid !== null && apps.some((a) => a.pid === selectedPid);

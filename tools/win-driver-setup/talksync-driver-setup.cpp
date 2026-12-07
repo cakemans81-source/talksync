@@ -24,6 +24,7 @@
 #include <objbase.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
+#include <endpointvolume.h>
 #include <propidl.h>
 #include <setupapi.h>
 #include <newdev.h>
@@ -713,6 +714,30 @@ static bool SetSystemDefaultEndpoint(const std::wstring& endpointId, ERole role)
   return false;
 }
 
+static void EnsureCaptureEndpointReady(IMMDeviceEnumerator* enumerator, const std::wstring& endpointId) {
+  if (!enumerator || endpointId.empty()) return;
+  ComScope<IMMDevice> device;
+  if (FAILED(enumerator->GetDevice(endpointId.c_str(), device.Put())) || !device) {
+    return;
+  }
+
+  ComScope<IAudioEndpointVolume> epVol;
+  if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(epVol.Put()))) ||
+      !epVol) {
+    return;
+  }
+
+  BOOL muted = FALSE;
+  if (SUCCEEDED(epVol->GetMute(&muted)) && muted) {
+    epVol->SetMute(FALSE, nullptr);
+  }
+
+  float level = 1.0f;
+  if (SUCCEEDED(epVol->GetMasterVolumeLevelScalar(&level)) && level < 0.85f) {
+    epVol->SetMasterVolumeLevelScalar(1.0f, nullptr);
+  }
+}
+
 static std::string FormatEndpointJson(const AudioEndpointInfo& ep) {
   return std::string("{\"id\":\"") + EscapeJson(WideToUtf8(ep.id)) +
          "\",\"name\":\"" + EscapeJson(WideToUtf8(ep.name)) +
@@ -753,6 +778,7 @@ static int ApplyRoleDefaults(const std::wstring roleIds[6]) {
     }
   }
 
+  std::vector<std::wstring> ensuredCaptureIds;
   for (int i = 0; i < 3; ++i) {
     std::wstring targetId = roleIds[3 + i];
     if (targetId.empty() || targetId == L"-") continue;
@@ -765,6 +791,10 @@ static int ApplyRoleDefaults(const std::wstring roleIds[6]) {
     }
     if (SetSystemDefaultEndpoint(targetId, roles[i])) {
       applied += 1;
+      if (std::find(ensuredCaptureIds.begin(), ensuredCaptureIds.end(), targetId) == ensuredCaptureIds.end()) {
+        ensuredCaptureIds.push_back(targetId);
+        EnsureCaptureEndpointReady(enumerator.ptr, targetId);
+      }
     }
   }
 

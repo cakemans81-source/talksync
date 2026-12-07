@@ -32,6 +32,14 @@ export type ManagedStartResult = {
   fallbackToByok?: boolean;
 };
 
+export type ManagedDualStartResult = {
+  rxToken: string;
+  txToken: string;
+  liveModel: string;
+  holdId: string;
+  fallbackToByok?: boolean;
+};
+
 type ChannelHandler = {
   onRotateToken: (nextToken: string) => void;
   onForceStop: (reason: string) => void;
@@ -611,6 +619,198 @@ export function useManagedLiveSession({
     [acquireChannelSession]
   );
 
+  const acquireDualChannelSession = useCallback(
+    async (
+      rxHandlers: ChannelHandler,
+      txHandlers: ChannelHandler
+    ): Promise<ManagedDualStartResult | null> => {
+      if (pendingAcquireRef.current) {
+        const pending = await pendingAcquireRef.current;
+        if (!pending.ok || activeRef.current !== pending.ctx) {
+          return null;
+        }
+      }
+
+      if (activeRef.current) {
+        const [rxRes, txRes] = await Promise.all([
+          attachToExistingHold(activeRef.current, 'rx', rxHandlers),
+          attachToExistingHold(activeRef.current, 'tx', txHandlers),
+        ]);
+        if (!rxRes || !txRes) {
+          if (rxRes?.fallbackToByok || txRes?.fallbackToByok) {
+            return { rxToken: '', txToken: '', liveModel: '', holdId: '', fallbackToByok: true };
+          }
+          return null;
+        }
+        return {
+          rxToken: rxRes.ephemeralToken,
+          txToken: txRes.ephemeralToken,
+          liveModel: rxRes.liveModel || txRes.liveModel,
+          holdId: rxRes.holdId || txRes.holdId,
+        };
+      }
+
+      const currentBalance = wallet?.balanceSeconds ?? 0;
+      if (evaluateBalanceAlert(currentBalance) === 'exhausted') {
+        onToastRef.current(
+          isKoreanUi()
+            ? '잔여 통역 시간이 부족합니다(최소 10초 필요). 이용권을 충전해 주세요.'
+            : 'Insufficient balance (at least 10 seconds required). Please top up.'
+        );
+        openBillingPage();
+        return null;
+      }
+
+      cancelledDuringAcquireRef.current = false;
+      let mintedDualTokens: [string, string] = ['', ''];
+
+      const acquirePromise = (async (): Promise<
+        | { ok: true; ctx: ActiveSessionContext; ephemeralToken: string; liveModel: string }
+        | { ok: false; fallbackToByok?: boolean }
+      > => {
+        const sessionGroupId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `ts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+        const minted = await mintLiveSessionToken({ sessionGroupId, tokenCount: 2 });
+        if (!minted.ok) {
+          if (minted.code === 'GEMINI_KEY_MISSING') {
+            setAuthMode('byok');
+            return { ok: false, fallbackToByok: true };
+          }
+          if (minted.code === 'INSUFFICIENT_BALANCE') {
+            setWallet((prev) => (prev ? { ...prev, balanceSeconds: 0 } : prev));
+            onToastRef.current(
+              isKoreanUi()
+                ? '보유하신 통역 시간이 부족합니다. 시간 이용권을 충전해 주세요.'
+                : 'Insufficient Time Pass balance. Please top up to continue.'
+            );
+            openBillingPage();
+          } else {
+            onToastRef.current(minted.error);
+          }
+          return { ok: false };
+        }
+
+        if (cancelledDuringAcquireRef.current) {
+          void settleLiveSessionHold(minted.holdId, true);
+          return { ok: false };
+        }
+
+        const tokens =
+          minted.ephemeralTokens && minted.ephemeralTokens.length >= 2
+            ? [minted.ephemeralTokens[0], minted.ephemeralTokens[1]]
+            : [minted.ephemeralToken, minted.ephemeralToken];
+        mintedDualTokens = [tokens[0], tokens[1]];
+
+        const baseBalanceSeconds = minted.remainingBalanceSeconds + minted.heldSeconds;
+        setWallet((prev) =>
+          prev
+            ? { ...prev, balanceSeconds: baseBalanceSeconds, liveModel: minted.liveModel }
+            : prev
+        );
+
+        const channels = new Map<ManagedChannelId, ChannelHandler>();
+        channels.set('rx', rxHandlers);
+        channels.set('tx', txHandlers);
+
+        const ctx: ActiveSessionContext = {
+          holdId: minted.holdId,
+          heldSeconds: minted.heldSeconds,
+          sessionGroupId,
+          sessionStartedAtMs: Date.now(),
+          baseBalanceSeconds,
+          warnedHour: false,
+          warnedLow1m: false,
+          everReady: false,
+          channels,
+        };
+        activeRef.current = ctx;
+        setSessionDisplayBaseSeconds(baseBalanceSeconds);
+        setSessionElapsedSeconds(0);
+        setSessionActive(true);
+
+        scheduleRenewal(ctx);
+
+        if (tickerRef.current) {
+          clearInterval(tickerRef.current);
+        }
+        tickerRef.current = setInterval(() => {
+          const current = activeRef.current;
+          if (!current) return;
+
+          const elapsed = Math.max(0, Math.floor((Date.now() - current.sessionStartedAtMs) / 1000));
+          setSessionElapsedSeconds(elapsed);
+
+          const approxRemaining = Math.max(0, current.baseBalanceSeconds - elapsed);
+          if (!current.warnedLow1m && approxRemaining > 0 && approxRemaining <= 60) {
+            current.warnedLow1m = true;
+            onToastRef.current(
+              isKoreanUi()
+                ? '⏱ 잔여 통역 시간이 1분 이하입니다. 곧 세션이 종료될 수 있습니다.'
+                : '⏱ Less than 1 minute of Time Pass balance remaining.'
+            );
+          }
+
+          if (!current.warnedHour && elapsed >= SESSION_WARN_SECONDS) {
+            current.warnedHour = true;
+            onToastRef.current(
+              isKoreanUi()
+                ? '⏱ 연속 통역 1시간이 경과했습니다. 최대 2시간 경과 시 안전하게 자동 종료됩니다.'
+                : '⏱ 1 hour continuous session reached. Auto-stops at 2 hours for safety.'
+            );
+          }
+
+          if (elapsed >= MAX_SESSION_SECONDS) {
+            const holdToSettle = current.holdId;
+            forceStopAllChannels(
+              current,
+              isKoreanUi()
+                ? '연속 통역 최대 시간(2시간)에 도달하여 자동 종료되었습니다.'
+                : 'Session automatically stopped at the 2-hour maximum duration.'
+            );
+            void settleLiveSessionHold(holdToSettle, false).then((res) => {
+              if (res.ok) {
+                setWallet((prev) =>
+                  prev ? { ...prev, balanceSeconds: res.balanceSeconds } : prev
+                );
+              }
+            });
+          }
+        }, 1000);
+
+        return {
+          ok: true,
+          ctx,
+          ephemeralToken: tokens[0],
+          liveModel: minted.liveModel,
+        };
+      })();
+
+      pendingAcquireRef.current = acquirePromise;
+      try {
+        const created = await acquirePromise;
+        if (!created.ok) {
+          return created.fallbackToByok
+            ? { rxToken: '', txToken: '', liveModel: '', holdId: '', fallbackToByok: true }
+            : null;
+        }
+        return {
+          rxToken: mintedDualTokens[0],
+          txToken: mintedDualTokens[1],
+          liveModel: created.liveModel,
+          holdId: created.ctx.holdId,
+        };
+      } finally {
+        if (pendingAcquireRef.current === acquirePromise) {
+          pendingAcquireRef.current = null;
+        }
+      }
+    },
+    [attachToExistingHold, forceStopAllChannels, openBillingPage, scheduleRenewal, wallet?.balanceSeconds]
+  );
+
   // 탭/앱 비정상 종료(pagehide / beforeunload) 시 동기 keepalive 정산 호출
   useEffect(() => {
     const handleUnload = () => {
@@ -663,6 +863,7 @@ export function useManagedLiveSession({
     refreshWallet,
     openBillingPage,
     acquireChannelSession,
+    acquireDualChannelSession,
     releaseChannelSession,
     markSessionReady,
     beginManagedSession,

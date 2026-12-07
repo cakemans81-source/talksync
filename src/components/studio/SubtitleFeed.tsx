@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import Image from 'next/image';
 import brandIcon from '@/app/icon.png';
+import type { CaptureTargetApp } from '@/lib/appAudioCapture';
 import type { AutoAudioState } from '@/hooks/useAutoAudioSetup';
 import { formatRemainingTime } from '@/lib/billing';
 import { splitSubtitlesByChannel } from '@/lib/overlaySubtitleFormat';
@@ -10,12 +11,18 @@ import { LiveStatusIndicator, type LivePhase } from './GeminiLivePanel';
 import { useStudioI18n } from './StudioI18nProvider';
 import {
   AlertIcon,
+  BoltIcon,
   BookOpenIcon,
+  CheckCircleIcon,
   ClockIcon,
   CopyIcon,
   DownloadIcon,
+  GlobeIcon,
   HeadphonesIcon,
+  HeadphonesWaveIcon,
   MicIcon,
+  PlayIcon,
+  RefreshIcon,
   SettingsGearIcon,
   SparklesIcon,
   TrashIcon,
@@ -54,6 +61,7 @@ export function SubtitleFeed({
   isTxActive = false,
   rxLangLabel,
   txLangLabel,
+  readyBanner,
   onClear,
   onOpenSummary,
   onDownloadTranscript,
@@ -66,6 +74,7 @@ export function SubtitleFeed({
   isTxActive?: boolean;
   rxLangLabel?: string;
   txLangLabel?: string;
+  readyBanner?: string | null;
   onClear?: () => void;
   onOpenSummary?: () => void;
   onDownloadTranscript?: () => void;
@@ -324,6 +333,15 @@ export function SubtitleFeed({
         </div>
       </div>
 
+      {readyBanner && (
+        <div className="flex items-center justify-center shrink-0">
+          <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
+            <CheckCircleIcon size={13} className="text-emerald-600" />
+            <span>{readyBanner}</span>
+          </div>
+        </div>
+      )}
+
       {/* 본문: 좌(RX) · 우(TX) 분리 레인 vs 단일 통합 타임라인 */}
       {effectiveSplit ? (
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -444,12 +462,25 @@ export function SubtitleFeed({
   );
 }
 
-// ── 심플 빈 상태 가이드 ──
+// ── 심플 빈 상태 가이드 (중앙 온보딩 · 원클릭 시작 허브) ──
 export function UsageGuide({
   apiKeyReady,
   isManagedMode = false,
   isElectron = true,
   balanceSeconds = 0,
+  hasSharedTab = false,
+  sharedTabLabel = '',
+  isSelectingTab = false,
+  desktopApps = [],
+  selectedDesktopPid = null,
+  isScanningApps = false,
+  isPreparing = false,
+  onSelectDesktopPid,
+  onRefreshDesktopApps,
+  onShareTab,
+  onStartRx,
+  onStartSimultaneous,
+  onOpenMeetingMicModal,
   onOpenApiKey,
   onOpenBilling,
   onOpenGlossary,
@@ -462,14 +493,30 @@ export function UsageGuide({
   autoAudioState?: AutoAudioState;
   cableDetected?: boolean;
   earphoneSelected?: boolean;
+  hasSharedTab?: boolean;
+  sharedTabLabel?: string;
+  isSelectingTab?: boolean;
+  desktopApps?: CaptureTargetApp[];
+  selectedDesktopPid?: number | null;
+  isScanningApps?: boolean;
+  isPreparing?: boolean;
+  onSelectDesktopPid?: (pid: number | null) => void;
+  onRefreshDesktopApps?: () => void;
+  onShareTab?: () => void;
+  onStartRx?: () => void;
+  onStartSimultaneous?: () => void;
+  onOpenMeetingMicModal?: () => void;
   onOpenApiKey: () => void;
   onOpenBilling?: () => void;
   onOpenGlossary?: () => void;
   onOpenGuide?: () => void;
 }) {
   const { uiLang, isKo } = useStudioI18n();
+  const hasDesktopSelection =
+    selectedDesktopPid !== null && desktopApps.some((a) => a.pid === selectedDesktopPid);
+
   return (
-    <div className="select-none flex flex-col items-center justify-center h-full text-center px-6 py-10 gap-5">
+    <div className="select-none flex flex-col items-center justify-center h-full text-center px-6 py-8 gap-4">
       <div className="w-16 h-16 bg-white border border-zinc-200/90 rounded-[20px] flex items-center justify-center shadow-[0_8px_24px_rgba(79,51,214,0.12),0_1px_3px_rgba(0,0,0,0.06)]">
         <Image
           src={brandIcon}
@@ -480,26 +527,177 @@ export function UsageGuide({
         />
       </div>
 
-      <div className="space-y-1.5 max-w-md">
+      <div className="space-y-1.5 max-w-lg">
         <h2 className="text-base font-bold text-zinc-900">
           {isElectron
             ? isKo
-              ? '아래에서 회의 앱을 선택하고 [통역 시작]을 누르세요'
-              : 'Select a meeting app below and click [Start]'
-            : isKo
-              ? '아래에서 [탭 공유] 후 [통역 시작]을 누르세요'
-              : 'Click [Share Tab] below and press [Start]'}
+              ? '회의 앱을 선택하고 바로 통역을 시작하세요'
+              : 'Select a meeting app and start translating'
+            : hasSharedTab
+              ? isKo
+                ? '탭 오디오 연결 완료! 통역 방식을 선택하세요'
+                : 'Tab audio connected! Choose how to translate'
+              : isKo
+                ? '먼저 통역할 브라우저 탭 소리를 가져오세요'
+                : 'First, bring in audio from a browser tab'}
         </h2>
         <p className="text-xs text-zinc-500 leading-relaxed">
           {isElectron
             ? isKo
-              ? 'WeChat · Teams · Zoom 상대방 음성을 드라이버 없이 바로 번역하고, 필요 시 내 말 통역도 함께 켤 수 있습니다.'
-              : 'Translate incoming audio from WeChat, Teams, or Zoom with zero drivers, and turn on mic voice translation whenever you need to speak.'
-            : isKo
-              ? 'Teams 웹 · Google Meet · YouTube 탭 음성을 실시간 번역하고, 통역 종료 후 AI 회의록으로 정리합니다.'
-              : 'Translate audio from Teams Web, Google Meet, or YouTube tabs in real time, then generate AI meeting notes afterwards.'}
+              ? 'WeChat · Teams · Zoom 상대방 음성을 드라이버 없이 번역하고, 버튼 하나로 내 말 동시 통역까지 함께 시작할 수 있습니다.'
+              : 'Translate incoming audio from WeChat, Teams, or Zoom with zero drivers, or start simultaneous listen + speak with one click.'
+            : hasSharedTab
+              ? isKo
+                ? `연결됨: ${sharedTabLabel || '선택한 탭'} — YouTube·강의 시청은 [듣기만 시작], 회의는 [듣기+말하기 동시 시작]을 누르세요.`
+                : `Connected: ${sharedTabLabel || 'Selected tab'} — Choose Listen Only for videos or Simultaneous for meetings.`
+              : isKo
+                ? '화면 공개가 아니라 YouTube · Google Meet · Teams 웹 탭의 소리만 가져옵니다. 창에서 하단 "탭 오디오도 공유"를 켜 주세요.'
+                : 'Not broadcasting your screen — only capturing audio from YouTube, Meet, or Teams tabs. Be sure to enable "Share tab audio".'}
         </p>
       </div>
+
+      {/* 중앙 메인 액션 CTA (사용자 시선이 머무는 정중앙 위치) */}
+      {isElectron ? (
+        <div className="w-full max-w-md bg-white/90 border border-zinc-200/90 rounded-2xl p-3.5 shadow-sm space-y-2.5">
+          {onSelectDesktopPid && (
+            <div className="flex items-center gap-2">
+              <select
+                value={selectedDesktopPid ?? ''}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  onSelectDesktopPid(Number.isInteger(v) && v > 0 ? v : null);
+                }}
+                disabled={isPreparing}
+                className="ts-select flex-1 min-w-0 h-9 px-3 text-xs rounded-xl text-zinc-800 font-medium"
+              >
+                {desktopApps.length === 0 ? (
+                  <option value="">
+                    {isKo ? '실행 중인 회의 앱 없음 (Zoom / Teams / WeChat)' : 'No running audio apps (Zoom / Teams / WeChat)'}
+                  </option>
+                ) : (
+                  desktopApps.map((app) => (
+                    <option key={app.pid} value={app.pid}>
+                      {app.hasActiveAudio ? '● ' : ''}
+                      {app.title} ({app.name})
+                    </option>
+                  ))
+                )}
+              </select>
+              {onRefreshDesktopApps && (
+                <button
+                  type="button"
+                  onClick={onRefreshDesktopApps}
+                  disabled={isScanningApps || isPreparing}
+                  title={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps'}
+                  className="ts-btn ts-btn-surface h-9 w-9 shrink-0 rounded-xl text-zinc-700"
+                >
+                  <RefreshIcon size={14} className={isScanningApps ? 'animate-spin text-emerald-600' : ''} />
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            {onStartRx && (
+              <button
+                type="button"
+                disabled={!hasDesktopSelection || isPreparing}
+                onClick={onStartRx}
+                className="ts-btn ts-btn-emerald h-10 px-4 rounded-xl text-xs font-semibold flex-1 min-w-[140px]"
+              >
+                <HeadphonesWaveIcon size={14} />
+                <span>{isKo ? '상대방 듣기 시작' : 'Listen Only (RX)'}</span>
+              </button>
+            )}
+            {onStartSimultaneous && (
+              <button
+                type="button"
+                disabled={isPreparing}
+                onClick={onStartSimultaneous}
+                className="ts-btn ts-btn-primary h-10 px-4 rounded-xl text-xs font-semibold flex-1 min-w-[165px]"
+              >
+                <BoltIcon size={14} />
+                <span>{isKo ? '듣기 + 말하기 동시 시작' : 'Simultaneous RX + TX'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : !hasSharedTab ? (
+        <div className="w-full max-w-md space-y-2.5">
+          {onShareTab && (
+            <button
+              type="button"
+              disabled={isSelectingTab}
+              onClick={onShareTab}
+              className="ts-btn ts-btn-blue w-full h-11 px-5 rounded-2xl text-sm font-bold shadow-[0_6px_20px_rgba(37,99,235,0.22)]"
+            >
+              <GlobeIcon size={16} />
+              <span>
+                {isSelectingTab
+                  ? isKo
+                    ? '브라우저 탭 선택 중...'
+                    : 'Selecting browser tab...'
+                  : isKo
+                    ? '1단계: 통역할 탭 소리 가져오기 (탭 공유)'
+                    : 'Step 1: Bring Tab Audio (Share Tab)'}
+              </span>
+            </button>
+          )}
+          <div className="flex items-center justify-center gap-2 flex-wrap text-[11px] text-zinc-500">
+            <span className="px-2 py-0.5 rounded-full bg-white border border-zinc-200/80">
+              {isKo ? '① Chrome 탭 선택' : '1. Pick Chrome Tab'}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-white border border-zinc-200/80">
+              {isKo ? '② 영상/회의 클릭' : '2. Click Video/Call'}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80 font-semibold">
+              {isKo ? '③ "탭 오디오도 공유" 체크' : '3. Enable "Share tab audio"'}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="w-full max-w-md bg-white/95 border border-emerald-200/90 rounded-2xl p-3.5 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 min-w-0 truncate">
+              <CheckCircleIcon size={14} className="text-emerald-600 shrink-0" />
+              <span className="truncate">{sharedTabLabel || (isKo ? '탭 오디오 연결됨' : 'Tab audio connected')}</span>
+            </span>
+            {onShareTab && (
+              <button
+                type="button"
+                onClick={onShareTab}
+                className="ts-btn ts-btn-surface px-2.5 py-1 rounded-lg text-[11px] font-medium shrink-0"
+              >
+                {isKo ? '다른 탭 선택' : 'Change Tab'}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            {onStartRx && (
+              <button
+                type="button"
+                disabled={isPreparing}
+                onClick={onStartRx}
+                className="ts-btn ts-btn-emerald h-10 px-4 rounded-xl text-xs font-semibold flex-1 min-w-[140px]"
+              >
+                <PlayIcon size={12} />
+                <span>{isKo ? '듣기만 시작 (영상)' : 'Listen Only'}</span>
+              </button>
+            )}
+            {onStartSimultaneous && (
+              <button
+                type="button"
+                disabled={isPreparing}
+                onClick={onStartSimultaneous}
+                className="ts-btn ts-btn-primary h-10 px-4 rounded-xl text-xs font-semibold flex-1 min-w-[165px]"
+              >
+                <BoltIcon size={13} />
+                <span>{isKo ? '듣기 + 말하기 동시 시작' : 'Listen + Speak'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {!apiKeyReady && (
         isManagedMode && onOpenBilling ? (
@@ -527,8 +725,18 @@ export function UsageGuide({
         )
       )}
 
-      {(onOpenGlossary || onOpenGuide) && (
-        <div className="flex items-center justify-center gap-2.5 flex-wrap">
+      {(onOpenMeetingMicModal || onOpenGlossary || onOpenGuide) && (
+        <div className="flex items-center justify-center gap-2 flex-wrap">
+          {onOpenMeetingMicModal && (
+            <button
+              type="button"
+              onClick={onOpenMeetingMicModal}
+              className="ts-btn ts-btn-tinted-violet text-xs font-semibold px-3.5 py-2 rounded-xl"
+            >
+              <MicIcon size={13} />
+              <span>{isKo ? 'Teams · Discord 마이크 자동 설정' : 'Teams · Discord Mic Setup'}</span>
+            </button>
+          )}
           {onOpenGlossary && (
             <button
               type="button"

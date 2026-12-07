@@ -21,17 +21,18 @@ import {
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
 import { decryptApiKey, cacheApiKeyInSession, getCachedApiKey, clearCachedApiKey, saveKeyLocally, loadKeyLocally } from '@/lib/crypto';
 import { getSupabaseClient, getCurrentUser, loadEncryptedKey } from '@/lib/supabase';
-import {
-  consumePendingElectronDeepLinkOnce,
-  launchDesktopAppWithHandoff,
-  processElectronAuthDeepLink,
-} from '@/lib/desktopAuthHandoff';
-import { fetchOrInitWallet } from '@/lib/walletClient';
+import { launchDesktopAppWithHandoff, consumePendingElectronDeepLinkOnce, processElectronAuthDeepLink } from '@/lib/desktopAuthHandoff';
 import { loadUserSettings, saveUserSettings } from '@/lib/userSettings';
 import { BrowserTabTranslatePanel } from '@/components/audio/BrowserTabTranslatePanel';
 import { MicTxTranslatePanel } from '@/components/audio/MicTxTranslatePanel';
 import { TargetAppTranslatePanel } from '@/components/audio/TargetAppTranslatePanel';
 import { useAutoAudioSetup } from '@/hooks/useAutoAudioSetup';
+import { ConnectionCountdownOverlay } from '@/components/studio/ConnectionCountdownOverlay';
+import {
+  MeetingMicSetupModal,
+  shouldAutoOpenPostShareModal,
+  type DesktopPresetApplyResult,
+} from '@/components/studio/MeetingMicSetupModal';
 import {
   evaluateIsolationHardGate,
   isolationGateDisabledReason,
@@ -179,8 +180,16 @@ function StudioPageContent() {
   }, []);
   const [liveToast, setLiveToast] = useState<string | null>(null);
   const [showConsentModal, setShowConsentModal] = useState(false);
+  const [showMeetingMicModal, setShowMeetingMicModal] = useState(false);
+  const [preparingChannels, setPreparingChannels] = useState<{ rx: boolean; tx: boolean }>({
+    rx: false,
+    tx: false,
+  });
+  const [countdownSessionKey, setCountdownSessionKey] = useState(0);
+  const [readyBanner, setReadyBanner] = useState<string | null>(null);
   const pendingConsentActionRef = useRef<(() => void) | null>(null);
   const managed = useManagedLiveSession({ onToast: setLiveToast, isElectron });
+  const { refreshWallet } = managed;
   // VAD 발화 감지 중 (onSpeechStart → onSpeechEnd 구간)
   const [isVADProcessing, setIsVADProcessing] = useState(false);
   // Gemini 응답 오디오 재생 중 (muteUntilRef 폴링으로 감지)
@@ -274,6 +283,12 @@ function StudioPageContent() {
     setSummaryVia(null);
     setSummaryError(null);
   }, []);
+  const anySessionActiveRef = useRef(false);
+  const clearSubtitlesIfFresh = useCallback(() => {
+    if (!anySessionActiveRef.current) {
+      clearSubtitles();
+    }
+  }, [clearSubtitles]);
 
   const capturedMicIdRef = useRef<string | null>(null);
   const ensureMicCapture = useCallback(
@@ -289,20 +304,12 @@ function StudioPageContent() {
 
   const selfTest = useVoiceSelfTest();
 
-  // 입(Tx) — 내 말 실시간 통역 송출 전용 세션
-  const micTx = useMicTxTranslate({
-    getMicStream,
-    ensureMicCapture,
-    onTranscript: upsertTranscript,
-    onMissingAuth: openApiKeyModal,
-  });
-
   // Browser Tab Live Translate Rx — 탭 오디오 캡처 + 전용 Gemini Live 세션
   const browserTabRx = useBrowserTabRx({
     sourceVolumePercent: effectiveSourceVolume,
     earphoneDeviceId,
     onTranscript: upsertTranscript,
-    onSessionStart: clearSubtitles,
+    onSessionStart: clearSubtitlesIfFresh,
     onMissingApiKey: openApiKeyModal,
   });
   const browserTabAudio = browserTabRx.audio;
@@ -311,10 +318,20 @@ function StudioPageContent() {
   const targetAppRx = useTargetAppRx({
     sourceVolumePercent: effectiveSourceVolume,
     onTranscript: upsertTranscript,
-    onSessionStart: clearSubtitles,
+    onSessionStart: clearSubtitlesIfFresh,
     onMissingApiKey: openApiKeyModal,
   });
   const targetAppCapture = targetAppRx.capture;
+
+  // 입(Tx) — 내 말 실시간 통역 송출 전용 세션 (RX 더빙 재생 중 스피커 잔향 재번역 억제 연동)
+  const micTx = useMicTxTranslate({
+    getMicStream,
+    ensureMicCapture,
+    rxSpeakingUntilRef:
+      isElectron === false ? browserTabRx.speakingUntilRef : targetAppRx.speakingUntilRef,
+    onTranscript: upsertTranscript,
+    onMissingAuth: openApiKeyModal,
+  });
 
   const listenLanguageLabel = getLanguageDisplayLabel(micLang, uiLang);
   const meetingVoiceLanguageLabel = getLanguageDisplayLabel(sysLang, uiLang);
@@ -437,8 +454,8 @@ function StudioPageContent() {
       setCustomGlossary(sanitizeGlossaryEntries(savedSettings.customGlossary));
     }
 
-    const walletRes = await fetchOrInitWallet();
-    const managedAvailable = walletRes.status === 'ready' && walletRes.wallet.managedEnabled;
+    const walletSnapshot = await refreshWallet();
+    const managedAvailable = Boolean(walletSnapshot?.managedEnabled);
 
     // 1순위: 세션 캐시 (동일 세션 내 빠른 접근 — 로그아웃 시 clearCachedApiKey로 제거됨)
     const cached = getCachedApiKey();
@@ -469,7 +486,7 @@ function StudioPageContent() {
     } else if (!managedAvailable) {
       setShowApiModal(true); // Managed 미구성 환경 최초 로그인 → BYOK API 키 입력 요청
     }
-  }, []);
+  }, [refreshWallet]);
 
   useEffect(() => {
     let active = true;
@@ -795,6 +812,10 @@ function StudioPageContent() {
     return { apiKey };
   }
 
+  function markCountdownStart() {
+    setCountdownSessionKey((k) => k + 1);
+  }
+
   function handleStartMicTx() {
     selfTest.dismiss();
     runWithAudioConsent(() => {
@@ -841,32 +862,44 @@ function StudioPageContent() {
 
   async function startMicTxWithAuth() {
     if (micTx.isRunning()) return;
+    if (!preparingChannels.rx && !isRxActive) {
+      markCountdownStart();
+    }
+    setPreparingChannels((prev) => ({ ...prev, tx: true }));
 
-    const creds = await acquireCredentials(
-      'tx',
-      (nextToken) => micTx.rotateEphemeralToken(nextToken),
-      (reason) => {
-        setLiveToast(reason);
-        micTx.stop();
-        void managed.releaseChannelSession('tx');
+    try {
+      const creds = await acquireCredentials(
+        'tx',
+        (nextToken) => micTx.rotateEphemeralToken(nextToken),
+        (reason) => {
+          setLiveToast(reason);
+          micTx.stop();
+          void managed.releaseChannelSession('tx');
+        }
+      );
+      if (!creds) {
+        setPreparingChannels((prev) => ({ ...prev, tx: false }));
+        return;
       }
-    );
-    if (!creds) return;
 
-    const ok = await micTx.start({
-      apiKey: creds.apiKey,
-      ephemeralToken: creds.ephemeralToken,
-      model: creds.model,
-      sysLang,
-      txVoice,
-      micDeviceId,
-      earphoneDeviceId,
-      virtualMicDeviceId,
-      domainPreset,
-      customGlossary,
-    });
-    if (!ok) {
-      void managed.releaseChannelSession('tx');
+      const ok = await micTx.start({
+        apiKey: creds.apiKey,
+        ephemeralToken: creds.ephemeralToken,
+        model: creds.model,
+        sysLang,
+        txVoice,
+        micDeviceId,
+        earphoneDeviceId,
+        virtualMicDeviceId,
+        domainPreset,
+        customGlossary,
+      });
+      if (!ok) {
+        void managed.releaseChannelSession('tx');
+        setPreparingChannels((prev) => ({ ...prev, tx: false }));
+      }
+    } catch {
+      setPreparingChannels((prev) => ({ ...prev, tx: false }));
     }
   }
 
@@ -1007,34 +1040,50 @@ function StudioPageContent() {
       return;
     }
 
-    const captureReady = await targetAppRx.ensureCapture();
-    if (!captureReady) return;
+    if (!preparingChannels.tx && !isTxActive) {
+      markCountdownStart();
+    }
+    setPreparingChannels((prev) => ({ ...prev, rx: true }));
 
-    const creds = await acquireCredentials(
-      'rx',
-      (nextToken) => targetAppRx.rotateEphemeralToken(nextToken),
-      (reason) => {
-        setLiveToast(reason);
-        void targetAppRx.stopAll();
-        void managed.releaseChannelSession('rx');
+    try {
+      const captureReady = await targetAppRx.ensureCapture();
+      if (!captureReady) {
+        setPreparingChannels((prev) => ({ ...prev, rx: false }));
+        return;
       }
-    );
-    if (!creds) return;
 
-    const ok = await targetAppRx.start({
-      apiKey: creds.apiKey,
-      ephemeralToken: creds.ephemeralToken,
-      model: creds.model,
-      liveActive,
-      browserTabActive: browserTabRx.isRunning(),
-      micLang,
-      liveVoice,
-      earphoneDeviceId,
-      domainPreset,
-      customGlossary,
-    });
-    if (!ok) {
-      void managed.releaseChannelSession('rx', true);
+      const creds = await acquireCredentials(
+        'rx',
+        (nextToken) => targetAppRx.rotateEphemeralToken(nextToken),
+        (reason) => {
+          setLiveToast(reason);
+          void targetAppRx.stopAll();
+          void managed.releaseChannelSession('rx');
+        }
+      );
+      if (!creds) {
+        setPreparingChannels((prev) => ({ ...prev, rx: false }));
+        return;
+      }
+
+      const ok = await targetAppRx.start({
+        apiKey: creds.apiKey,
+        ephemeralToken: creds.ephemeralToken,
+        model: creds.model,
+        liveActive,
+        browserTabActive: browserTabRx.isRunning(),
+        micLang,
+        liveVoice,
+        earphoneDeviceId,
+        domainPreset,
+        customGlossary,
+      });
+      if (!ok) {
+        void managed.releaseChannelSession('rx', true);
+        setPreparingChannels((prev) => ({ ...prev, rx: false }));
+      }
+    } catch {
+      setPreparingChannels((prev) => ({ ...prev, rx: false }));
     }
   }
 
@@ -1070,31 +1119,262 @@ function StudioPageContent() {
       return;
     }
 
-    const creds = await acquireCredentials(
-      'rx',
-      (nextToken) => browserTabRx.rotateEphemeralToken(nextToken),
-      (reason) => {
-        setLiveToast(reason);
-        browserTabRx.stop();
-        void managed.releaseChannelSession('rx');
-      }
-    );
-    if (!creds) return;
-
-    const ok = await browserTabRx.start({
-      apiKey: creds.apiKey,
-      ephemeralToken: creds.ephemeralToken,
-      model: creds.model,
-      liveActive,
-      micLang,
-      liveVoice,
-      earphoneDeviceId,
-      domainPreset,
-      customGlossary,
-    });
-    if (!ok) {
-      void managed.releaseChannelSession('rx', true);
+    if (!preparingChannels.tx && !isTxActive) {
+      markCountdownStart();
     }
+    setPreparingChannels((prev) => ({ ...prev, rx: true }));
+
+    try {
+      const creds = await acquireCredentials(
+        'rx',
+        (nextToken) => browserTabRx.rotateEphemeralToken(nextToken),
+        (reason) => {
+          setLiveToast(reason);
+          browserTabRx.stop();
+          void managed.releaseChannelSession('rx');
+        }
+      );
+      if (!creds) {
+        setPreparingChannels((prev) => ({ ...prev, rx: false }));
+        return;
+      }
+
+      const ok = await browserTabRx.start({
+        apiKey: creds.apiKey,
+        ephemeralToken: creds.ephemeralToken,
+        model: creds.model,
+        liveActive,
+        micLang,
+        liveVoice,
+        earphoneDeviceId,
+        domainPreset,
+        customGlossary,
+      });
+      if (!ok) {
+        void managed.releaseChannelSession('rx', true);
+        setPreparingChannels((prev) => ({ ...prev, rx: false }));
+      }
+    } catch {
+      setPreparingChannels((prev) => ({ ...prev, rx: false }));
+    }
+  }
+
+  function handleStartSimultaneous() {
+    selfTest.dismiss();
+    runWithAudioConsent(() => {
+      void startSimultaneousWithAuth();
+    });
+  }
+
+  async function startSimultaneousWithAuth() {
+    if (isRxActive && isTxActive) return;
+
+    if (isElectron === true) {
+      const fallbackPid = targetAppCapture.selectedPid ?? targetAppCapture.apps[0]?.pid ?? null;
+      if (!fallbackPid) {
+        setLiveToast(
+          isKo
+            ? '먼저 위챗 · 팀즈 · 디스코드 등 통역할 회의 앱을 선택하거나 새로고침해 주세요.'
+            : 'Please select a running meeting app (Teams / Discord / WeChat) first.'
+        );
+        return;
+      }
+      if (!targetAppCapture.selectedPid) {
+        targetAppCapture.setSelectedPid(fallbackPid);
+      }
+    } else if (!browserTabRx.hasLiveTrack()) {
+      setLiveToast(
+        isKo
+          ? '먼저 통역할 브라우저 탭 소리를 [탭 공유]로 선택해 주세요.'
+          : 'Please share a browser tab with audio first.'
+      );
+      return;
+    }
+
+    markCountdownStart();
+    setPreparingChannels({ rx: true, tx: true });
+
+    try {
+      let rxCreds: { apiKey?: string; ephemeralToken?: string; model?: string } | null = null;
+      let txCreds: { apiKey?: string; ephemeralToken?: string; model?: string } | null = null;
+
+      if (managed.authMode === 'managed' && managed.isManagedReady) {
+        const dual = await managed.acquireDualChannelSession(
+          {
+            onRotateToken: (nextToken) => {
+              if (isElectron === true) {
+                targetAppRx.rotateEphemeralToken(nextToken);
+              } else {
+                browserTabRx.rotateEphemeralToken(nextToken);
+              }
+            },
+            onForceStop: (reason) => {
+              setLiveToast(reason);
+              if (isElectron === true) {
+                void targetAppRx.stopAll();
+              } else {
+                browserTabRx.stop();
+              }
+              void managed.releaseChannelSession('rx');
+            },
+          },
+          {
+            onRotateToken: (nextToken) => micTx.rotateEphemeralToken(nextToken),
+            onForceStop: (reason) => {
+              setLiveToast(reason);
+              micTx.stop();
+              void managed.releaseChannelSession('tx');
+            },
+          }
+        );
+
+        if (!dual) {
+          setPreparingChannels({ rx: false, tx: false });
+          return;
+        }
+        if (dual.fallbackToByok) {
+          if (apiKey) {
+            rxCreds = { apiKey };
+            txCreds = { apiKey };
+          } else {
+            openApiKeyModal();
+            setPreparingChannels({ rx: false, tx: false });
+            return;
+          }
+        } else {
+          const normalizedModel = dual.liveModel.startsWith('models/')
+            ? dual.liveModel
+            : `models/${dual.liveModel}`;
+          rxCreds = { ephemeralToken: dual.rxToken, model: normalizedModel };
+          txCreds = { ephemeralToken: dual.txToken, model: normalizedModel };
+        }
+      } else {
+        if (!apiKey) {
+          if (!userId) setShowLoginModal(true);
+          else openApiKeyModal();
+          setPreparingChannels({ rx: false, tx: false });
+          return;
+        }
+        rxCreds = { apiKey };
+        txCreds = { apiKey };
+      }
+
+      const startRxTask = async (): Promise<boolean> => {
+        if (isElectron === true) {
+          const pid = targetAppCapture.selectedPid ?? targetAppCapture.apps[0]?.pid;
+          const okCap = await targetAppRx.ensureCapture(pid ?? undefined);
+          if (!okCap) return false;
+          return targetAppRx.start({
+            apiKey: rxCreds?.apiKey,
+            ephemeralToken: rxCreds?.ephemeralToken,
+            model: rxCreds?.model,
+            liveActive,
+            browserTabActive: browserTabRx.isRunning(),
+            micLang,
+            liveVoice,
+            earphoneDeviceId,
+            domainPreset,
+            customGlossary,
+            pid: pid ?? undefined,
+          });
+        }
+        return browserTabRx.start({
+          apiKey: rxCreds?.apiKey,
+          ephemeralToken: rxCreds?.ephemeralToken,
+          model: rxCreds?.model,
+          liveActive,
+          micLang,
+          liveVoice,
+          earphoneDeviceId,
+          domainPreset,
+          customGlossary,
+        });
+      };
+
+      const startTxTask = async (): Promise<boolean> =>
+        micTx.start({
+          apiKey: txCreds?.apiKey,
+          ephemeralToken: txCreds?.ephemeralToken,
+          model: txCreds?.model,
+          sysLang,
+          txVoice,
+          micDeviceId,
+          earphoneDeviceId,
+          virtualMicDeviceId,
+          domainPreset,
+          customGlossary,
+        });
+
+      const [rxOk, txOk] = await Promise.all([startRxTask(), startTxTask()]);
+      if (!rxOk) {
+        setPreparingChannels((prev) => ({ ...prev, rx: false }));
+        void managed.releaseChannelSession('rx', !txOk);
+      }
+      if (!txOk) {
+        setPreparingChannels((prev) => ({ ...prev, tx: false }));
+        void managed.releaseChannelSession('tx', !rxOk);
+      }
+    } catch {
+      setPreparingChannels({ rx: false, tx: false });
+    }
+  }
+
+  function handleCancelPreparingOrConnecting() {
+    setPreparingChannels({ rx: false, tx: false });
+    if (isElectron === true) {
+      void targetAppRx.stopAll();
+    } else {
+      browserTabRx.stop();
+    }
+    micTx.stop();
+    void managed.endManagedSession(true);
+  }
+
+  async function handleApplyDesktopPreset(targetApp: 'teams' | 'discord'): Promise<DesktopPresetApplyResult> {
+    const labelHint = selectedVirtualMicLabel || undefined;
+    let routingOk = true;
+    let virtualMicName = labelHint || 'TalkSync Virtual Microphone (Tx)';
+
+    if (isElectron && window.electronAPI?.activateTxAudioRouting) {
+      try {
+        const res = await window.electronAPI.activateTxAudioRouting(labelHint);
+        routingOk = Boolean(res?.txSwitchedActive);
+        if (res?.virtualMicName) {
+          virtualMicName = res.virtualMicName;
+        }
+      } catch {
+        routingOk = false;
+      }
+    }
+
+    let appsList = targetAppCapture.apps;
+    if (appsList.length === 0) {
+      try {
+        await targetAppCapture.refreshApps();
+      } catch {
+        /* ignore */
+      }
+      appsList = targetAppCapture.apps;
+    }
+
+    const pattern = targetApp === 'teams' ? /teams|ms-teams/i : /discord/i;
+    const matched = appsList.find((a) => pattern.test(`${a.name} ${a.title}`));
+    if (matched) {
+      targetAppCapture.setSelectedPid(matched.pid);
+    }
+
+    return {
+      ok: routingOk,
+      matchedAppName: matched ? `${matched.title} (${matched.name})` : undefined,
+      virtualMicName,
+      message: routingOk
+        ? isKo
+          ? `Windows 기본 마이크를 '${virtualMicName}'(으)로 전환하고 입력 감도를 100%로 최적화했습니다.`
+          : `Switched Windows default microphone to '${virtualMicName}' at 100% level.`
+        : isKo
+          ? '가상 오디오 드라이버를 먼저 확인해 주세요. (하단 수동 장치 안내 참고)'
+          : 'Please check your virtual audio driver first.',
+    };
   }
 
   // Isolation hard-gate is source of truth; virtualCableReady remains for banner timing only
@@ -1113,10 +1393,92 @@ function StudioPageContent() {
   const isRxActive = liveActive || isBrowserTabActive || isTargetAppActive;
   const isTxActive = micTx.txState === 'connecting' || micTx.txState === 'transmitting';
   const anySessionActive = isRxActive || isTxActive;
+  const isRxPreparingOrConnecting =
+    preparingChannels.rx ||
+    browserTabRx.panelLiveState === 'connecting' ||
+    targetAppRx.panelLiveState === 'connecting';
+  const isTxPreparingOrConnecting =
+    preparingChannels.tx || micTx.txState === 'connecting';
+  const isRxTranslatingReady =
+    browserTabRx.panelLiveState === 'translating' ||
+    targetAppRx.panelLiveState === 'translating' ||
+    (liveActive && geminiLive.state === 'ready');
+  const isTxTransmittingReady = micTx.txState === 'transmitting';
+  const isPreparingOrConnecting = isRxPreparingOrConnecting || isTxPreparingOrConnecting;
+  const isAnyChannelReady = isRxTranslatingReady || isTxTransmittingReady;
 
   const wasRxActiveRef = useRef(false);
   const wasTxActiveRef = useRef(false);
+  const prevBrowserSharedRef = useRef(false);
+  const prevPreparingRef = useRef(false);
   const { releaseChannelSession, markSessionReady } = managed;
+
+  useEffect(() => {
+    anySessionActiveRef.current = anySessionActive;
+  }, [anySessionActive]);
+
+  useEffect(() => {
+    const clearRx =
+      preparingChannels.rx &&
+      browserTabRx.panelLiveState !== 'connecting' &&
+      targetAppRx.panelLiveState !== 'connecting' &&
+      (isRxTranslatingReady ||
+        browserTabRx.panelLiveState === 'error' ||
+        targetAppRx.panelLiveState === 'error' ||
+        browserTabRx.panelLiveState === 'stopped' ||
+        targetAppRx.panelLiveState === 'stopped');
+    const clearTx =
+      preparingChannels.tx &&
+      micTx.txState !== 'connecting' &&
+      (isTxTransmittingReady || micTx.txState === 'error');
+    if (!clearRx && !clearTx) return;
+    const t = window.setTimeout(() => {
+      setPreparingChannels((prev) => ({
+        rx: clearRx ? false : prev.rx,
+        tx: clearTx ? false : prev.tx,
+      }));
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [
+    preparingChannels.rx,
+    preparingChannels.tx,
+    browserTabRx.panelLiveState,
+    targetAppRx.panelLiveState,
+    micTx.txState,
+    isRxTranslatingReady,
+    isTxTransmittingReady,
+  ]);
+
+  useEffect(() => {
+    const wasPreparing = prevPreparingRef.current;
+    prevPreparingRef.current = isPreparingOrConnecting;
+    if (wasPreparing && !isPreparingOrConnecting && isAnyChannelReady) {
+      const showTimer = window.setTimeout(() => {
+        setReadyBanner(
+          isKo ? '✓ 통역 준비 완료! 지금 말씀하세요' : '✓ Translation Ready! Speak now'
+        );
+      }, 0);
+      const hideTimer = window.setTimeout(() => {
+        setReadyBanner(null);
+      }, 2000);
+      return () => {
+        window.clearTimeout(showTimer);
+        window.clearTimeout(hideTimer);
+      };
+    }
+  }, [isPreparingOrConnecting, isAnyChannelReady, isKo]);
+
+  useEffect(() => {
+    const sharedNow = browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack;
+    const justShared = sharedNow && !prevBrowserSharedRef.current;
+    prevBrowserSharedRef.current = sharedNow;
+    if (justShared && isElectron === false && !anySessionActive && shouldAutoOpenPostShareModal()) {
+      const t = window.setTimeout(() => {
+        setShowMeetingMicModal(true);
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+  }, [browserTabAudio.state, browserTabAudio.hasAudioTrack, isElectron, anySessionActive]);
 
   useEffect(() => {
     const anyReady =
@@ -1199,6 +1561,7 @@ function StudioPageContent() {
         : isKo
           ? 'API 키 필요'
           : 'Set Key';
+  const showCountdownCenter = isPreparingOrConnecting && liveSubtitles.length === 0;
   const showSubtitleFeed = anySessionActive || liveSubtitles.length > 0;
   const feedPhase: LivePhase = liveActive
     ? livePhase
@@ -1357,6 +1720,38 @@ function StudioPageContent() {
             setShowLoginModal(false);
             setLoginModalError(null);
           }}
+        />
+      )}
+
+      {/* 탭 공유 후 · 회의 앱(Teams/Discord) 마이크 설정 모달 */}
+      {showMeetingMicModal && (
+        <MeetingMicSetupModal
+          isElectron={isElectron === true}
+          hasVirtualMic={virtualMicDeviceId !== 'default'}
+          virtualMicOutputId={virtualMicDeviceId}
+          virtualMicOutputLabel={selectedVirtualMicLabel}
+          sharedSourceLabel={isElectron === true ? undefined : browserTabAudio.sourceLabel}
+          runningApps={targetAppCapture.apps}
+          routingStatus={autoAudio.routingStatus}
+          onSelectListenOnly={() => {
+            if (isElectron === true) {
+              handleStartTargetApp();
+            } else {
+              handleStartBrowserTab();
+            }
+          }}
+          onApplyDesktopPreset={handleApplyDesktopPreset}
+          onStartSimultaneous={handleStartSimultaneous}
+          onLaunchDesktopApp={
+            isElectron === false
+              ? () => void launchDesktopAppWithHandoff({ onNotice: setLiveToast })
+              : undefined
+          }
+          onOpenAudioSettings={() => {
+            setSettingsTab('audio');
+            setShowSettingsModal(true);
+          }}
+          onClose={() => setShowMeetingMicModal(false)}
         />
       )}
 
@@ -1753,7 +2148,17 @@ function StudioPageContent() {
         {/* ── 메인 자막 영역 ── */}
         <main className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-3 flex flex-col">
           <div className="max-w-5xl w-full mx-auto flex-1 min-h-0 flex flex-col">
-            {showSubtitleFeed ? (
+            {showCountdownCenter ? (
+              <ConnectionCountdownOverlay
+                key={countdownSessionKey}
+                isPreparingRx={isRxPreparingOrConnecting}
+                isPreparingTx={isTxPreparingOrConnecting}
+                rxLangLabel={listenLanguageLabel}
+                txLangLabel={meetingVoiceLanguageLabel}
+                isElectron={isElectron === true}
+                onCancel={handleCancelPreparingOrConnecting}
+              />
+            ) : showSubtitleFeed ? (
               <SubtitleFeed
                 subtitles={liveSubtitles}
                 phase={feedPhase}
@@ -1761,6 +2166,7 @@ function StudioPageContent() {
                 isTxActive={isTxActive}
                 rxLangLabel={listenLanguageLabel}
                 txLangLabel={meetingVoiceLanguageLabel}
+                readyBanner={readyBanner}
                 onClear={clearSubtitles}
                 onOpenSummary={handleOpenSummary}
                 onDownloadTranscript={handleDownloadTranscript}
@@ -1772,6 +2178,19 @@ function StudioPageContent() {
                 isManagedMode={isManagedMode}
                 isElectron={isElectron !== false}
                 balanceSeconds={managed.displayBalanceSeconds}
+                hasSharedTab={browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack}
+                sharedTabLabel={browserTabAudio.sourceLabel}
+                isSelectingTab={browserTabAudio.state === 'selecting'}
+                desktopApps={targetAppCapture.apps}
+                selectedDesktopPid={targetAppCapture.selectedPid}
+                isScanningApps={targetAppCapture.isScanning}
+                isPreparing={isPreparingOrConnecting}
+                onSelectDesktopPid={targetAppCapture.setSelectedPid}
+                onRefreshDesktopApps={() => void targetAppCapture.refreshApps()}
+                onShareTab={browserTabRx.startCapture}
+                onStartRx={isElectron === true ? handleStartTargetApp : handleStartBrowserTab}
+                onStartSimultaneous={handleStartSimultaneous}
+                onOpenMeetingMicModal={() => setShowMeetingMicModal(true)}
                 onOpenApiKey={openApiKeyModal}
                 onOpenBilling={managed.openBillingPage}
                 onOpenGlossary={() => setShowGlossaryModal(true)}
@@ -1797,6 +2216,7 @@ function StudioPageContent() {
                   level={targetAppCapture.level}
                   targetLanguageLabel={listenLanguageLabel}
                   liveState={targetAppRx.panelLiveState}
+                  isPreparing={preparingChannels.rx}
                   error={targetAppRx.error}
                   apiKeyReady={authReady}
                   authMissingLabel={authMissingLabel}
@@ -1825,6 +2245,7 @@ function StudioPageContent() {
                   targetLanguageLabel={listenLanguageLabel}
                   txLanguageLabel={meetingVoiceLanguageLabel}
                   liveState={browserTabRx.panelLiveState}
+                  isPreparing={preparingChannels.rx}
                   liveError={browserTabRx.error}
                   apiKeyReady={authReady}
                   authMissingLabel={authMissingLabel}
@@ -1846,6 +2267,7 @@ function StudioPageContent() {
 
               <MicTxTranslatePanel
                 txState={micTx.txState}
+                isPreparing={preparingChannels.tx}
                 txError={micTx.txError}
                 txWarning={micTx.txWarning}
                 micLangLabel={listenLanguageLabel}

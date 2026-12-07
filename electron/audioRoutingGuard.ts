@@ -568,9 +568,9 @@ export class AudioRoutingGuardManager {
 
       await this.execAsync(exePath, [
         '--audio-set-defaults',
-        renderPlan.roles.console.id || '-',
-        renderPlan.roles.multimedia.id || '-',
-        renderPlan.roles.communications.id || '-',
+        renderPlan.needsHeal ? (renderPlan.roles.console.id || '-') : '-',
+        renderPlan.needsHeal ? (renderPlan.roles.multimedia.id || '-') : '-',
+        renderPlan.needsHeal ? (renderPlan.roles.communications.id || '-') : '-',
         virtualMic.id,
         virtualMic.id,
         virtualMic.id,

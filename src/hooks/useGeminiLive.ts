@@ -15,7 +15,11 @@
 
 import { useRef, useCallback, useState, useEffect } from 'react';
 import { WavAccumulator } from '@/lib/wavExporter';
-import { isVirtualAudioDevice, selectPreferredPhysicalDevice } from '@/lib/audioDeviceBinding';
+import {
+  isDeviceMatchingDefaultAlias,
+  isVirtualAudioDevice,
+  selectPreferredPhysicalDevice,
+} from '@/lib/audioDeviceBinding';
 import {
   GEMINI_LIVE_TRANSLATE_DISPLAY_NAME,
   GEMINI_LIVE_TRANSLATE_MODEL,
@@ -295,13 +299,18 @@ export function useGeminiLive() {
       try {
         const all = await navigator.mediaDevices.enumerateDevices();
         const outputs = all.filter((d) => d.kind === 'audiooutput');
+        const defaultOut = outputs.find((d) => d.deviceId === 'default');
         const physicalOutput = selectPreferredPhysicalDevice(outputs, 'audiooutput');
         if (physicalOutput) {
-          targetSinkId = physicalOutput.deviceId;
-          console.log('[GeminiLive] outputDeviceId가 default이므로 물리 장치 자동 대체:', physicalOutput.label);
+          if (isDeviceMatchingDefaultAlias(physicalOutput, defaultOut)) {
+            // OS default가 이미 동일 물리 스피커이므로 setSinkId 우회를 생략해 Chromium WebRTC AEC를 살린다
+            targetSinkId = undefined;
+          } else {
+            targetSinkId = physicalOutput.deviceId;
+            console.log('[GeminiLive] outputDeviceId가 default이므로 물리 장치 자동 대체:', physicalOutput.label);
+          }
         } else {
           const hasAnyVirtualOut = outputs.some(isVirtualAudioDevice);
-          const defaultOut = outputs.find((d) => d.deviceId === 'default');
           if (!hasAnyVirtualOut && (!defaultOut || !isVirtualAudioDevice(defaultOut))) {
             // 가상 오디오 드라이버 미설치(또는 default alias만 노출) 환경 → OS 기본 물리 출력 허용
             targetSinkId = undefined;
@@ -315,14 +324,17 @@ export function useGeminiLive() {
         earphoneSinkReadyRef.current = false;
       }
     } else {
-      // 지정된 장치가 가상 디바이스인지 검증하여 차단
+      // 지정된 장치가 가상 디바이스인지 검증하여 차단 (이미 OS 기본 물리 장치와 같으면 setSinkId 생략해 AEC 유지)
       try {
         const all = await navigator.mediaDevices.enumerateDevices();
         const outputs = all.filter((d) => d.kind === 'audiooutput');
+        const defaultOut = outputs.find((d) => d.deviceId === 'default');
         const currentDevice = outputs.find((d) => d.deviceId === targetSinkId);
         if (currentDevice && isVirtualAudioDevice(currentDevice)) {
           console.error('[GeminiLive] [누수 방쇄] 가상 장치로의 이어폰 출력이 감지되어 차단합니다:', currentDevice.label);
           earphoneSinkReadyRef.current = false;
+        } else if (isDeviceMatchingDefaultAlias(currentDevice, defaultOut)) {
+          targetSinkId = undefined;
         }
       } catch (e) {
         console.error('[GeminiLive] 장치 검증 오류:', e);
@@ -517,10 +529,17 @@ export function useGeminiLive() {
         throw e;
       }
 
-      // AudioContext 미리 초기화 (재생 장치 라우팅 포함)
-      const ctx = await getCtx(config.outputDeviceId);
-      if (isStale()) return;
-      nextPlayTimeRef.current = ctx.currentTime;
+      // 이어폰/로컬 AudioContext 미리 초기화 — TX가 가상 마이크 송출 전용 + 미리듣기 OFF이면 불필요한 AudioContext 생성 생략
+      const hasVirtualTarget = Boolean(config.virtualMicDeviceId && config.virtualMicDeviceId !== 'default');
+      if (!config.muteLocalOutput || !hasVirtualTarget) {
+        const ctx = await getCtx(config.outputDeviceId);
+        if (isStale()) return;
+        nextPlayTimeRef.current = ctx.currentTime;
+      } else if (ctxRef.current) {
+        ctxRef.current.close().catch(() => {});
+        ctxRef.current = null;
+        nextPlayTimeRef.current = 0;
+      }
 
       // TalkSync Tx AudioContext 초기화
       if (config.virtualMicDeviceId && config.virtualMicDeviceId !== 'default') {
@@ -895,8 +914,10 @@ export function useGeminiLive() {
       vbCtxRef.current.close().catch(() => {});
       vbCtxRef.current = null;
     }
-    if (ctxRef.current && ctxRef.current.state === 'running') {
-      ctxRef.current.suspend().catch(() => {});
+    if (ctxRef.current) {
+      ctxRef.current.close().catch(() => {});
+      ctxRef.current = null;
+      nextPlayTimeRef.current = 0;
     }
     reconnectCountRef.current = 0;
     setTxError(null);
@@ -935,11 +956,15 @@ export function useGeminiLive() {
     if (configRef.current) {
       configRef.current = { ...configRef.current, muteLocalOutput: !enabled };
     }
-    if (!enabled) {
+    if (enabled) {
+      if (!ctxRef.current || ctxRef.current.state === 'closed') {
+        void getCtx(configRef.current?.outputDeviceId);
+      }
+    } else {
       stopScheduledSources(activeSourcesRef.current, nextPlayTimeRef, ctxRef.current);
       muteUntilRef.current = 0;
     }
-  }, []);
+  }, [getCtx]);
 
   // ── 언마운트 정리 ────────────────────────────────────────────
   useEffect(() => {

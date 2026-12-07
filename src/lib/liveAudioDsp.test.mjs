@@ -73,10 +73,35 @@ try {
   const {
     LIVE_INITIAL_JITTER_BUFFER_SEC,
     computeChunkScheduleTiming,
+    computeEffectiveSpeechThreshold,
     applyBurstStartSoftFadeIn,
     createNoisePumpingSuppressor,
     createPcm16Base64Conditioner,
   } = require(join(outDir, 'liveAudioDsp.js'));
+
+  assert(
+    'computeEffectiveSpeechThreshold raises threshold during idle RX ducking and lowers during active speech',
+    computeEffectiveSpeechThreshold({
+      baseRms: 0.0014,
+      duckedRms: 0.014,
+      isDucked: false,
+      currentlyStreaming: false,
+    }) === 0.0014 &&
+      computeEffectiveSpeechThreshold({
+        baseRms: 0.0014,
+        duckedRms: 0.014,
+        isDucked: true,
+        currentlyStreaming: false,
+      }) === 0.014 &&
+      Math.abs(
+        computeEffectiveSpeechThreshold({
+          baseRms: 0.0014,
+          duckedRms: 0.014,
+          isDucked: true,
+          currentlyStreaming: true,
+        }) - 0.0035
+      ) < 1e-9
+  );
 
   assert(
     'LIVE_INITIAL_JITTER_BUFFER_SEC is boosted to 0.13 (130ms)',

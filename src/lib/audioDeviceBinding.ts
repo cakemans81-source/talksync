@@ -41,6 +41,57 @@ function stripDefaultPrefix(normalizedLabel: string): string {
     .trim();
 }
 
+/**
+ * Checks whether a concrete audio device matches Chromium's `default` pseudo-device alias
+ * (and confirms that `default` is a physical device rather than a virtual audio cable).
+ * Used to skip redundant AudioContext.setSinkId() calls so Chrome's WebRTC AEC remains active.
+ */
+export function isDeviceMatchingDefaultAlias(
+  targetDevice: AudioDeviceLike | undefined,
+  defaultAlias: AudioDeviceLike | undefined
+): boolean {
+  if (!targetDevice || !defaultAlias) return false;
+  if (isVirtualAudioDevice(defaultAlias)) return false;
+  if (defaultAlias.groupId && targetDevice.groupId && defaultAlias.groupId === targetDevice.groupId) {
+    return true;
+  }
+  const targetClean = stripDefaultPrefix(normalizeLabel(targetDevice.label));
+  const defaultClean = stripDefaultPrefix(normalizeLabel(defaultAlias.label));
+  if (!targetClean || !defaultClean) return false;
+  return (
+    targetClean === defaultClean ||
+    targetClean.includes(defaultClean) ||
+    defaultClean.includes(targetClean)
+  );
+}
+
+/**
+ * Maps a virtual speaker output label (e.g. `CABLE Input`, `CABLE-A Input`,
+ * `TalkSync Voice Bridge (Tx Input)`) to the exact microphone label that a user
+ * selects inside Teams / Discord / Zoom.
+ */
+export function mapVirtualOutputToMeetingMicLabel(outputLabel: string): string {
+  const trimmed = outputLabel.trim();
+  const normalized = normalizeLabel(trimmed);
+  if (!normalized) return 'TalkSync Virtual Microphone (Tx)';
+
+  if (normalized.includes('talksync')) {
+    return 'TalkSync Virtual Microphone (Tx)';
+  }
+
+  const cableMatch = /\bcable(?:-([a-z0-9]+))?\s+(?:input|in\s+16ch)\b/i.exec(trimmed);
+  if (cableMatch) {
+    const tag = cableMatch[1]?.toUpperCase();
+    const replaced = trimmed.replace(
+      /\bcable(?:-[a-z0-9]+)?\s+(?:input|in\s+16ch)\b/i,
+      tag ? `CABLE-${tag} Output` : 'CABLE Output'
+    );
+    return replaced;
+  }
+
+  return trimmed;
+}
+
 function hasStandaloneToken(label: string, token: 'rx' | 'tx'): boolean {
   return new RegExp(`(^|[^a-z0-9])${token}([^a-z0-9]|$)`, 'i').test(label);
 }

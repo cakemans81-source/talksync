@@ -1,6 +1,6 @@
 {
   "name": "talksync",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "Real-time AI bidirectional voice translation & instant voice replication for WeChat, Teams, Zoom & Web",
   "author": "TalkSync",
   "private": true,

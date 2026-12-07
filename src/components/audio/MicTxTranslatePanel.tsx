@@ -20,6 +20,7 @@ import type { VoiceSelfTestState } from '@/components/studio/useVoiceSelfTest';
 
 export function MicTxTranslatePanel({
   txState,
+  isPreparing = false,
   txError,
   txWarning,
   sysLangLabel,
@@ -47,6 +48,7 @@ export function MicTxTranslatePanel({
   onDismissSelfTest,
 }: {
   txState: MicTxState;
+  isPreparing?: boolean;
   txError: string | null;
   txWarning: string | null;
   micLangLabel?: string;
@@ -77,7 +79,7 @@ export function MicTxTranslatePanel({
   const { uiLang, isKo } = useStudioI18n();
   const voiceOptions = getLiveVoiceOptions(uiLang);
   const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
-  const isConnecting = txState === 'connecting';
+  const isConnecting = txState === 'connecting' || isPreparing;
   const isTransmitting = txState === 'transmitting';
   const isActive = isConnecting || isTransmitting;
   const isSelfTestBusy =

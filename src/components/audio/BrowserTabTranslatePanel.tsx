@@ -31,6 +31,7 @@ type BrowserTabTranslatePanelProps = {
   targetLanguageLabel: string;
   txLanguageLabel?: string;
   liveState: BrowserTabLiveTranslateState;
+  isPreparing?: boolean;
   liveError: string | null;
   apiKeyReady: boolean;
   authMissingLabel?: string;
@@ -57,6 +58,7 @@ export function BrowserTabTranslatePanel({
   hasAudioTrack,
   targetLanguageLabel,
   liveState,
+  isPreparing = false,
   liveError,
   apiKeyReady,
   authMissingLabel,
@@ -79,7 +81,7 @@ export function BrowserTabTranslatePanel({
   const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
   const isSelecting = state === 'selecting';
   const isSharing = state === 'sharing';
-  const isLiveConnecting = liveState === 'connecting';
+  const isLiveConnecting = liveState === 'connecting' || isPreparing;
   const isLiveTranslating = liveState === 'translating';
   const isLiveStopping = liveState === 'stopping';
   const canStartTranslate = isSharing && hasAudioTrack && !isLiveConnecting && !isLiveTranslating && !isLiveStopping;

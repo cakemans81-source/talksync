@@ -1,7 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isPhysicalOutputDevice, isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
+import {
+  isDeviceMatchingDefaultAlias,
+  isPhysicalOutputDevice,
+  isVirtualAudioDevice,
+} from '@/lib/audioDeviceBinding';
 
 export type BrowserTabAudioCaptureState =
   | 'idle'
@@ -23,14 +27,18 @@ async function applySinkToMonitorCtx(ctx: AudioContextWithSink, requestedSinkId:
   try {
     const all = await navigator.mediaDevices.enumerateDevices();
     const outputs = all.filter((d) => d.kind === 'audiooutput');
+    const defaultOut = outputs.find((d) => d.deviceId === 'default');
 
     if (!targetSinkId || targetSinkId === 'default' || targetSinkId === 'communications') {
       const physical = outputs.find(isPhysicalOutputDevice);
       if (physical) {
-        targetSinkId = physical.deviceId;
+        if (isDeviceMatchingDefaultAlias(physical, defaultOut)) {
+          targetSinkId = undefined;
+        } else {
+          targetSinkId = physical.deviceId;
+        }
       } else {
         const hasAnyVirtualOut = outputs.some(isVirtualAudioDevice);
-        const defaultOut = outputs.find((d) => d.deviceId === 'default');
         if (hasAnyVirtualOut || (defaultOut && isVirtualAudioDevice(defaultOut))) {
           return;
         }
@@ -40,6 +48,9 @@ async function applySinkToMonitorCtx(ctx: AudioContextWithSink, requestedSinkId:
       const matched = outputs.find((d) => d.deviceId === targetSinkId);
       if (matched && isVirtualAudioDevice(matched)) {
         return;
+      }
+      if (isDeviceMatchingDefaultAlias(matched, defaultOut)) {
+        targetSinkId = undefined;
       }
     }
 

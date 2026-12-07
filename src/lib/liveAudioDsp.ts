@@ -11,6 +11,25 @@ export const LIVE_BURST_FADE_IN_MS = 8;
 const DEFAULT_OUTPUT_SAMPLE_RATE = 24000;
 const DEFAULT_INPUT_SAMPLE_RATE = 16000;
 
+/**
+ * RX(상대방 번역 음성)가 스피커로 출력되는 동안 TX 마이크가 스피커 잔향을 재번역하지 않도록
+ * RMS 진입 문턱값을 동적으로 조정한다(대기 중에는 높은 barge-in 문턱값, 발화 중에는 유지).
+ */
+export function computeEffectiveSpeechThreshold(opts: {
+  baseRms: number;
+  duckedRms: number;
+  isDucked: boolean;
+  currentlyStreaming: boolean;
+}): number {
+  if (!opts.isDucked) {
+    return opts.baseRms;
+  }
+  if (!opts.currentlyStreaming) {
+    return Math.max(opts.baseRms, opts.duckedRms);
+  }
+  return Math.max(opts.baseRms, Math.min(opts.duckedRms, opts.baseRms * 2.5));
+}
+
 export function selectAdaptivePlaybackRate(backlogSec: number): number {
   if (backlogSec <= 1.2) return 1.0;
   if (backlogSec <= 2.5) return 1.06;

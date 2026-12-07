@@ -169,7 +169,7 @@ try {
     const persistedMid = JSON.parse(readFileSync(stateFile, 'utf8'));
 
     assert(
-      'activateTx switches capture defaults to virtual mic while keeping speaker physical and arming watchdog',
+      'activateTx switches capture defaults to virtual mic while avoiding redundant speaker resets and arming watchdog',
       txStatus.txSwitchedActive === true &&
         persistedMid.txSwitchedActive === true &&
         Boolean(watchdogCall) &&
@@ -177,7 +177,9 @@ try {
         watchdogCall[2] === '99999' &&
         watchdogCall[6] === mic.id &&
         Boolean(switchCall) &&
-        switchCall[1] === spk.id &&
+        switchCall[1] === '-' &&
+        switchCall[2] === '-' &&
+        switchCall[3] === '-' &&
         switchCall[4] === vbMic.id &&
         switchCall[5] === vbMic.id &&
         switchCall[6] === vbMic.id

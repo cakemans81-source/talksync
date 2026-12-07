@@ -326,6 +326,7 @@ export function useTargetAppRx({
     error: rxError ?? appAudio.error,
     dubbingEnabled,
     setDubbingEnabled,
+    speakingUntilRef: geminiLive.muteUntilRef,
     isRunning: () => startedRef.current,
     ensureCapture,
     rotateEphemeralToken: geminiLive.rotateEphemeralToken,

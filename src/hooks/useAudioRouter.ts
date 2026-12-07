@@ -199,6 +199,17 @@ class AudioRouter {
     };
     if (this.micDeviceId && this.micDeviceId !== 'default' && this.micDeviceId !== 'communications') {
       audioConstraints.deviceId = { exact: this.micDeviceId };
+    } else {
+      try {
+        const all = await enumerateAudioDevicesSafely();
+        const inputs = all.filter((d) => d.kind === 'audioinput');
+        const physMic = selectPreferredPhysicalDevice(inputs, 'audioinput');
+        if (physMic?.deviceId) {
+          audioConstraints.deviceId = { exact: physMic.deviceId };
+        }
+      } catch {
+        // 장치 열거 실패 시 기본 constraints 사용
+      }
     }
     const nextStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
     // 재호출 시 이전 마이크 트랙/소스 정리 (새 캡처 성공 후 교체 → 실패 시 기존 캡처 유지)

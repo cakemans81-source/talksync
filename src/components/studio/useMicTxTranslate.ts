@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import type { GlossaryEntry } from '@/lib/customGlossary';
 import { attachDirectPcmStream } from '@/lib/directPcmStream';
@@ -18,11 +18,13 @@ export type MicTxState = 'idle' | 'connecting' | 'transmitting' | 'error';
 export function useMicTxTranslate({
   getMicStream,
   ensureMicCapture,
+  rxSpeakingUntilRef,
   onTranscript,
   onMissingAuth,
 }: {
   getMicStream: () => MediaStream | null;
   ensureMicCapture: (micDeviceId: string) => Promise<void>;
+  rxSpeakingUntilRef?: MutableRefObject<number>;
   onTranscript?: (ev: LiveTranscriptEvent & { speaker: 'tx'; speakerLabel?: string }) => void;
   onMissingAuth: () => void;
 }) {
@@ -32,6 +34,7 @@ export function useMicTxTranslate({
     disconnect,
     disableCustomTTS,
     sendAudioChunk,
+    sendAudioStreamEnd,
     setMonitorOutput,
     setTranscriptCallback,
     rotateEphemeralToken,
@@ -123,15 +126,19 @@ export function useMicTxTranslate({
         micStream,
         {
           onAudioChunk: (base64) => sendAudioChunk(base64, 16000),
+          onStreamPause: () => sendAudioStreamEnd(),
         },
         {
-          // 물리 마이크는 WebRTC AEC(echoCancellation: true)가 동작하므로 muteUntilRef 차단 없이
-          // 미리듣기 중에도 연속 발화를 끊김 없이 양방향(full-duplex) 전송한다.
+          // 물리 마이크는 WebRTC AEC(echoCancellation: true)가 동작하므로, RX 더빙 출력 중에는
+          // mute 차단 대신 진입 문턱값(duckedRmsThreshold)만 높여 스피커 에코 재번역을 막고 직접 발화는 통과시킨다.
           idleRmsThreshold: 0.0014,
           maxTrailingSilentFrames: 25,
           warmupDropChunks: 1,
           highPassHz: 85,
           suppressNoisePumping: true,
+          ...(rxSpeakingUntilRef
+            ? { duckWhileRef: rxSpeakingUntilRef, duckedRmsThreshold: 0.014 }
+            : {}),
         }
       )
         .then((cleanup) => {
@@ -181,7 +188,9 @@ export function useMicTxTranslate({
     txGeminiLive.state,
     txGeminiLive.error,
     getMicStream,
+    rxSpeakingUntilRef,
     sendAudioChunk,
+    sendAudioStreamEnd,
     disconnect,
     stop,
   ]);
