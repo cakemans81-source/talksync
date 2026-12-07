@@ -4,6 +4,41 @@
  * CommonJS 테스트 하네스 호환을 위해 경로 별칭(@/) 없이 작성합니다.
  */
 
+export type SubtitleChannelSpeaker = 'rx' | 'tx';
+
+export function isRxSubtitleItem(
+  item: { speaker?: SubtitleChannelSpeaker } | null | undefined
+): boolean {
+  return Boolean(item) && item?.speaker !== 'tx';
+}
+
+export function pickLatestRxSubtitle<T extends { speaker?: SubtitleChannelSpeaker }>(
+  items: readonly T[]
+): T | null {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
+    if (isRxSubtitleItem(item)) {
+      return item;
+    }
+  }
+  return null;
+}
+
+export function splitSubtitlesByChannel<T extends { speaker?: SubtitleChannelSpeaker }>(
+  items: readonly T[]
+): { rx: T[]; tx: T[] } {
+  const rx: T[] = [];
+  const tx: T[] = [];
+  for (const item of items) {
+    if (item.speaker === 'tx') {
+      tx.push(item);
+    } else {
+      rx.push(item);
+    }
+  }
+  return { rx, tx };
+}
+
 export function extractRollingSubtitleTail(rawText: string, maxChars = 160): string {
   const normalized = String(rawText ?? '').replace(/\s+/g, ' ').trim();
   if (!normalized || normalized.length <= maxChars) {

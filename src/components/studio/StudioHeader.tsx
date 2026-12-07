@@ -183,7 +183,7 @@ export function StudioHeader({
         <div className="flex items-center gap-1.5 bg-emerald-50/75 border border-emerald-200/80 rounded-xl pl-2.5 pr-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
           <HeadphonesIcon size={13} className="text-emerald-700" />
           <span className="text-[11px] font-semibold text-emerald-800 whitespace-nowrap">
-            {isKo ? '자동감지 →' : 'Auto →'}
+            {isKo ? '듣기 번역 →' : 'Listen →'}
           </span>
           <LanguageSelectPopover
             value={micLang}
@@ -201,7 +201,7 @@ export function StudioHeader({
         <div className="flex items-center gap-1.5 bg-violet-50/75 border border-violet-200/80 rounded-xl pl-2.5 pr-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
           <MicIcon size={13} className="text-violet-700" />
           <span className="text-[11px] font-semibold text-violet-800 whitespace-nowrap">
-            {isKo ? '송출 →' : 'Send →'}
+            {isKo ? '내 말 송출 →' : 'Speak →'}
           </span>
           <LanguageSelectPopover
             value={sysLang}

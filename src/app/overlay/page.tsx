@@ -7,7 +7,7 @@ import {
   useOverlayPointerDrag,
 } from '@/components/overlay/OverlayResizableShell';
 import { StudioI18nProvider, useStudioI18n } from '@/components/studio/StudioI18nProvider';
-import { extractRollingSubtitleTail } from '@/lib/overlaySubtitleFormat';
+import { extractRollingSubtitleTail, pickLatestRxSubtitle } from '@/lib/overlaySubtitleFormat';
 import type { OverlaySubtitlePayload, OverlayWindowState } from '@/types/electron';
 
 const FONT_SIZES = [16, 20, 24, 28, 34, 42] as const;
@@ -94,12 +94,11 @@ function OverlayPageContent() {
     };
   }, []);
 
-  const latestItem = payload.subtitles[payload.subtitles.length - 1] ?? null;
+  const latestItem = pickLatestRxSubtitle(payload.subtitles);
   const displayText = latestItem
     ? extractRollingSubtitleTail(latestItem.text || latestItem.sourceText || '', 360)
     : '';
   const isFinal = latestItem ? latestItem.isFinal !== false : true;
-  const isTx = latestItem?.speaker === 'tx';
 
   const selectFontPx = (nextPx: SubtitleFontPx) => {
     setFontPx(nextPx);
@@ -173,14 +172,8 @@ function OverlayPageContent() {
                 </span>
               )}
               {latestItem && (
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 ${
-                    isTx
-                      ? 'bg-indigo-500/35 text-indigo-200'
-                      : 'bg-emerald-500/30 text-emerald-200'
-                  }`}
-                >
-                  {isTx ? (isKo ? '송출' : 'Tx') : isKo ? '수신' : 'Rx'}
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold shrink-0 bg-emerald-500/30 text-emerald-200">
+                  {isKo ? '듣기' : 'RX'}
                 </span>
               )}
               {winState.clickThrough && (
@@ -313,8 +306,8 @@ function OverlayPageContent() {
               <p className="text-sm text-zinc-400 text-center py-2">
                 {payload.active
                   ? isKo
-                    ? '말소리가 감지되면 자막이 여기에 깔끔하게 표시됩니다...'
-                    : 'Subtitles will appear here automatically as speech is detected...'
+                    ? '상대방 또는 영상 음성이 감지되면 번역 자막이 여기에 표시됩니다...'
+                    : 'Incoming speech or video subtitles will appear here automatically...'
                   : isKo
                     ? '통역을 시작하면 실시간 자막이 여기에 표시됩니다. 테두리를 드래그해 크기를 조절해 보세요.'
                     : 'Start translating to view live subtitles here. Drag edges to resize.'}

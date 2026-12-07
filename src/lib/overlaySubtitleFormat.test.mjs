@@ -43,7 +43,12 @@ try {
     { stdio: 'pipe' }
   );
 
-  const { extractRollingSubtitleTail } = require(join(outDir, 'overlaySubtitleFormat.js'));
+  const {
+    extractRollingSubtitleTail,
+    isRxSubtitleItem,
+    pickLatestRxSubtitle,
+    splitSubtitlesByChannel,
+  } = require(join(outDir, 'overlaySubtitleFormat.js'));
 
   assert(
     'short text is normalized and preserved',
@@ -67,6 +72,30 @@ try {
   assert(
     'long spaceless Thai stream preserves latest characters',
     thaiTail.length === 160 && thaiTail.endsWith('ตอนจบล่าสุด')
+  );
+
+  const mixedTurns = [
+    { id: 'rx-1', speaker: 'rx', text: '첫 번째 영상 자막' },
+    { id: 'tx-1', speaker: 'tx', text: 'Xin chào' },
+    { id: 'rx-2', text: '최신 상대방/영상 자막' },
+    { id: 'tx-2', speaker: 'tx', text: 'Tôi đang nghe' },
+    { id: 'tx-3', speaker: 'tx', text: 'Cảm ơn' },
+  ];
+  assert(
+    'pickLatestRxSubtitle keeps latest RX turn even when newer TX turns follow',
+    pickLatestRxSubtitle(mixedTurns)?.id === 'rx-2' && isRxSubtitleItem(mixedTurns[2]) === true
+  );
+  assert(
+    'pickLatestRxSubtitle returns null when empty or TX-only',
+    pickLatestRxSubtitle([]) === null &&
+      pickLatestRxSubtitle([{ id: 'tx-only', speaker: 'tx', text: 'Hello' }]) === null
+  );
+
+  const split = splitSubtitlesByChannel(mixedTurns);
+  assert(
+    'splitSubtitlesByChannel separates RX and TX preserving chronological order',
+    split.rx.map((x) => x.id).join(',') === 'rx-1,rx-2' &&
+      split.tx.map((x) => x.id).join(',') === 'tx-1,tx-2,tx-3'
   );
 } finally {
   rmSync(outDir, { recursive: true, force: true });

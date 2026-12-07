@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   OverlayMoveHandle,
   OverlayResizableShell,
   useOverlayPointerDrag,
 } from '@/components/overlay/OverlayResizableShell';
 import { StudioI18nProvider, useStudioI18n } from '@/components/studio/StudioI18nProvider';
+import { isRxSubtitleItem } from '@/lib/overlaySubtitleFormat';
 import type { OverlaySubtitlePayload, OverlayWindowState } from '@/types/electron';
 
 const TRANSCRIPT_FONT_SIZES = [12, 14, 16, 18, 22] as const;
@@ -44,7 +45,16 @@ function TranscriptOverlayContent() {
   const [fontPx, setFontPx] = useState<TranscriptFontPx>(14);
   const [showFontPicker, setShowFontPicker] = useState(false);
   const [opacity, setOpacity] = useState<OpacityPreset>('85');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'rx'>('all');
   const endRef = useRef<HTMLDivElement>(null);
+
+  const visibleSubtitles = useMemo(
+    () =>
+      channelFilter === 'rx'
+        ? payload.subtitles.filter((item) => isRxSubtitleItem(item))
+        : payload.subtitles,
+    [payload.subtitles, channelFilter]
+  );
 
   const headerDragHandlers = useOverlayPointerDrag('move', Boolean(winState.clickThrough));
 
@@ -86,7 +96,7 @@ function TranscriptOverlayContent() {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [payload.subtitles]);
+  }, [visibleSubtitles]);
 
   const selectFontPx = (nextPx: TranscriptFontPx) => {
     setFontPx(nextPx);
@@ -139,9 +149,9 @@ function TranscriptOverlayContent() {
               <span className="font-semibold text-white/95 truncate">
                 📄 {isKo ? '원문 · 번역' : 'Source · Translation'}
               </span>
-              {payload.subtitles.length > 0 && (
+              {visibleSubtitles.length > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-zinc-200 shrink-0">
-                  {payload.subtitles.length}
+                  {visibleSubtitles.length}
                 </span>
               )}
             </div>
@@ -151,6 +161,22 @@ function TranscriptOverlayContent() {
               onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
               onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
             >
+              <button
+                type="button"
+                onClick={() => setChannelFilter((prev) => (prev === 'all' ? 'rx' : 'all'))}
+                title={
+                  isKo
+                    ? '전체 대화 보기 또는 상대방(듣기) 자막만 필터링'
+                    : 'Toggle between all turns and incoming listening (RX) only'
+                }
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-medium transition-colors ${
+                  channelFilter === 'rx'
+                    ? 'bg-emerald-500/75 hover:bg-emerald-500 text-white'
+                    : 'bg-white/10 hover:bg-white/20 text-zinc-100'
+                }`}
+              >
+                {isKo ? (channelFilter === 'rx' ? '듣기만' : '전체') : channelFilter === 'rx' ? 'RX Only' : 'All'}
+              </button>
               <div className="inline-flex items-center rounded-lg bg-white/10 overflow-hidden">
                 <button
                   type="button"
@@ -234,7 +260,7 @@ function TranscriptOverlayContent() {
             onMouseEnter={() => window.electronAPI?.setOverlayHoverControls(true)}
             onMouseLeave={() => window.electronAPI?.setOverlayHoverControls(false)}
           >
-            {payload.subtitles.length === 0 ? (
+            {visibleSubtitles.length === 0 ? (
               <div className="h-full flex items-center justify-center text-center px-4">
                 <p className="text-xs text-zinc-400 leading-relaxed">
                   {payload.active
@@ -247,7 +273,7 @@ function TranscriptOverlayContent() {
                 </p>
               </div>
             ) : (
-              payload.subtitles.map((item) => {
+              visibleSubtitles.map((item) => {
                 const isTx = item.speaker === 'tx';
                 return (
                   <div

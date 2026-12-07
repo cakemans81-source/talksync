@@ -106,7 +106,6 @@ function StudioPageContent() {
   const geminiLive = useGeminiLive();
   const { setMuteUntil, setTranscriptCallback: setLiveTranscriptCallback } = geminiLive;
   const autoAudio = useAutoAudioSetup();
-  const subtitleEndRef = useRef<HTMLDivElement>(null);
 
   const [userId, setUserId] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -428,13 +427,6 @@ function StudioPageContent() {
   useEffect(() => {
     setLiveTranscriptCallback(upsertTranscript);
   }, [setLiveTranscriptCallback, upsertTranscript]);
-
-  // ── V2 자막 자동 스크롤 ──────────────────────────────────
-  useEffect(() => {
-    if (liveSubtitles.length > 0) {
-      subtitleEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [liveSubtitles]);
 
   // ── 인증 체크 + 딥링크 핸드오프 + API 키/설정 로드 ─────────────────
   const hydrateAuthenticatedUser = useCallback(async (uid: string) => {
@@ -1759,13 +1751,16 @@ function StudioPageContent() {
         )}
 
         {/* ── 메인 자막 영역 ── */}
-        <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
-          <div className="max-w-6xl mx-auto h-full">
+        <main className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-3 flex flex-col">
+          <div className="max-w-5xl w-full mx-auto flex-1 min-h-0 flex flex-col">
             {showSubtitleFeed ? (
               <SubtitleFeed
                 subtitles={liveSubtitles}
                 phase={feedPhase}
-                endRef={subtitleEndRef}
+                isRxActive={isRxActive}
+                isTxActive={isTxActive}
+                rxLangLabel={listenLanguageLabel}
+                txLangLabel={meetingVoiceLanguageLabel}
                 onClear={clearSubtitles}
                 onOpenSummary={handleOpenSummary}
                 onDownloadTranscript={handleDownloadTranscript}
