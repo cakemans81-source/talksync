@@ -135,7 +135,7 @@ export default function LanguageSelectPopover({
       {open && (
         <div
           role="listbox"
-          className="ts-modal-panel absolute left-0 top-full mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-2xl p-2.5 z-50"
+          className="ts-modal-panel absolute left-0 max-sm:left-auto max-sm:right-0 top-full mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-2xl p-2.5 z-50"
         >
           <div className="relative mb-2">
             <input

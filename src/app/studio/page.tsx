@@ -24,15 +24,13 @@ import { getSupabaseClient, getCurrentUser, loadEncryptedKey } from '@/lib/supab
 import { launchDesktopAppWithHandoff, consumePendingElectronDeepLinkOnce, processElectronAuthDeepLink } from '@/lib/desktopAuthHandoff';
 import { loadUserSettings, saveUserSettings } from '@/lib/userSettings';
 import { BrowserTabTranslatePanel } from '@/components/audio/BrowserTabTranslatePanel';
-import { MicTxTranslatePanel } from '@/components/audio/MicTxTranslatePanel';
-import { TargetAppTranslatePanel } from '@/components/audio/TargetAppTranslatePanel';
 import { useAutoAudioSetup } from '@/hooks/useAutoAudioSetup';
-import { ConnectionCountdownOverlay } from '@/components/studio/ConnectionCountdownOverlay';
 import {
   MeetingMicSetupModal,
   shouldAutoOpenPostShareModal,
   type DesktopPresetApplyResult,
 } from '@/components/studio/MeetingMicSetupModal';
+import { UnifiedStudioWorkspace } from '@/components/studio/UnifiedStudioWorkspace';
 import {
   evaluateIsolationHardGate,
   isolationGateDisabledReason,
@@ -75,11 +73,7 @@ import {
   GlobeIcon,
 } from '@/components/studio/StudioIcons';
 import { StudioLoginModal } from '@/components/studio/StudioLoginModal';
-import {
-  StudioSettingsModal,
-  type StudioSettingsTab,
-} from '@/components/studio/StudioSettingsModal';
-import { SubtitleFeed, UsageGuide } from '@/components/studio/SubtitleFeed';
+import { StudioSettingsModal, type StudioSettingsTab } from '@/components/studio/StudioSettingsModal';
 import { useBrowserTabRx } from '@/components/studio/useBrowserTabRx';
 import { useLiveCustomTTS } from '@/components/studio/useLiveCustomTTS';
 import { useMicTxTranslate } from '@/components/studio/useMicTxTranslate';
@@ -1330,6 +1324,21 @@ function StudioPageContent() {
     void managed.endManagedSession(true);
   }
 
+  function handleStopAll() {
+    setPreparingChannels({ rx: false, tx: false });
+    if (liveActive) {
+      handleLiveStop();
+      return;
+    }
+    if (isElectron === true) {
+      void targetAppRx.stopAll();
+    } else {
+      browserTabRx.stop();
+    }
+    micTx.stop();
+    void managed.endManagedSession();
+  }
+
   async function handleApplyDesktopPreset(targetApp: 'teams' | 'discord'): Promise<DesktopPresetApplyResult> {
     const labelHint = selectedVirtualMicLabel || undefined;
     let routingOk = true;
@@ -1561,8 +1570,6 @@ function StudioPageContent() {
         : isKo
           ? 'API 키 필요'
           : 'Set Key';
-  const showCountdownCenter = isPreparingOrConnecting && liveSubtitles.length === 0;
-  const showSubtitleFeed = anySessionActive || liveSubtitles.length > 0;
   const feedPhase: LivePhase = liveActive
     ? livePhase
     : browserTabRx.panelLiveState === 'translating' || targetAppRx.panelLiveState === 'translating'
@@ -1994,12 +2001,10 @@ function StudioPageContent() {
       )}
 
       <div className="flex flex-col h-screen bg-[#f4f5f7]">
-        {/* ── 심플 헤더 ── */}
+        {/* ── 심플 헤더 (상시 고정 탭공유 / 회의앱 선택 포함) ── */}
         <StudioHeader
           liveActive={liveActive}
           anySessionActive={anySessionActive}
-          micLang={micLang}
-          sysLang={sysLang}
           domainPreset={domainPreset}
           glossaryCount={customGlossary.length}
           apiKey={apiKey}
@@ -2012,8 +2017,19 @@ function StudioPageContent() {
           overlayOpen={overlayState.open}
           overlayClickThrough={overlayState.clickThrough}
           overlayTranscriptOpen={Boolean(overlayState.transcriptOpen)}
-          onMicLangChange={handleMicLangChange}
-          onSysLangChange={handleSysLangChange}
+          tabCaptureState={browserTabAudio.state}
+          sharedTabLabel={browserTabAudio.sourceLabel}
+          hasSharedTabAudio={browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack}
+          onStartTabShare={browserTabRx.startCapture}
+          onStopTabShare={browserTabRx.stopCapture}
+          desktopApps={targetAppCapture.apps}
+          selectedDesktopPid={targetAppCapture.selectedPid}
+          isScanningApps={targetAppCapture.isScanning}
+          isRxBusy={isRxActive || isRxPreparingOrConnecting}
+          onSelectDesktopPid={targetAppCapture.setSelectedPid}
+          onRefreshDesktopApps={() => void targetAppCapture.refreshApps()}
+          hasVirtualMic={virtualMicDeviceId !== 'default'}
+          onOpenMeetingMicModal={() => setShowMeetingMicModal(true)}
           onToggleOverlay={() => void window.electronAPI?.toggleOverlay()}
           onToggleTranscriptOverlay={() => void window.electronAPI?.toggleTranscriptOverlay?.()}
           onUnlockOverlay={() => void window.electronAPI?.setOverlayClickThrough(false)}
@@ -2145,164 +2161,127 @@ function StudioPageContent() {
           </div>
         )}
 
-        {/* ── 메인 자막 영역 ── */}
-        <main className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-3 flex flex-col">
-          <div className="max-w-5xl w-full mx-auto flex-1 min-h-0 flex flex-col">
-            {showCountdownCenter ? (
-              <ConnectionCountdownOverlay
-                key={countdownSessionKey}
-                isPreparingRx={isRxPreparingOrConnecting}
-                isPreparingTx={isTxPreparingOrConnecting}
-                rxLangLabel={listenLanguageLabel}
-                txLangLabel={meetingVoiceLanguageLabel}
-                isElectron={isElectron === true}
-                onCancel={handleCancelPreparingOrConnecting}
-              />
-            ) : showSubtitleFeed ? (
-              <SubtitleFeed
-                subtitles={liveSubtitles}
-                phase={feedPhase}
-                isRxActive={isRxActive}
-                isTxActive={isTxActive}
-                rxLangLabel={listenLanguageLabel}
-                txLangLabel={meetingVoiceLanguageLabel}
-                readyBanner={readyBanner}
-                onClear={clearSubtitles}
-                onOpenSummary={handleOpenSummary}
-                onDownloadTranscript={handleDownloadTranscript}
-                onCopyTranscript={() => void handleCopyTranscript()}
-              />
-            ) : (
-              <UsageGuide
-                apiKeyReady={authReady}
-                isManagedMode={isManagedMode}
-                isElectron={isElectron !== false}
-                balanceSeconds={managed.displayBalanceSeconds}
-                hasSharedTab={browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack}
-                sharedTabLabel={browserTabAudio.sourceLabel}
-                isSelectingTab={browserTabAudio.state === 'selecting'}
-                desktopApps={targetAppCapture.apps}
-                selectedDesktopPid={targetAppCapture.selectedPid}
-                isScanningApps={targetAppCapture.isScanning}
-                isPreparing={isPreparingOrConnecting}
-                onSelectDesktopPid={targetAppCapture.setSelectedPid}
-                onRefreshDesktopApps={() => void targetAppCapture.refreshApps()}
-                onShareTab={browserTabRx.startCapture}
-                onStartRx={isElectron === true ? handleStartTargetApp : handleStartBrowserTab}
-                onStartSimultaneous={handleStartSimultaneous}
-                onOpenMeetingMicModal={() => setShowMeetingMicModal(true)}
-                onOpenApiKey={openApiKeyModal}
-                onOpenBilling={managed.openBillingPage}
-                onOpenGlossary={() => setShowGlossaryModal(true)}
-                onOpenGuide={() => {
-                  setSettingsTab('guide');
-                  setShowSettingsModal(true);
-                }}
-              />
-            )}
-          </div>
-        </main>
-
-        {/* ── 하단 고정 2카드 컨트롤 도크 ── */}
-        <div className="bg-white/95 backdrop-blur-md border-t border-zinc-200/80 px-4 sm:px-6 pt-2.5 pb-3 shadow-[0_-8px_28px_rgba(15,23,42,0.05)]">
-          <div className="max-w-5xl mx-auto space-y-2.5">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {isElectron === true ? (
-                <TargetAppTranslatePanel
-                  apps={targetAppCapture.apps}
-                  selectedPid={targetAppCapture.selectedPid}
-                  captureState={targetAppCapture.state}
-                  isScanning={targetAppCapture.isScanning}
-                  level={targetAppCapture.level}
-                  targetLanguageLabel={listenLanguageLabel}
-                  liveState={targetAppRx.panelLiveState}
-                  isPreparing={preparingChannels.rx}
-                  error={targetAppRx.error}
-                  apiKeyReady={authReady}
-                  authMissingLabel={authMissingLabel}
-                  dubbingEnabled={targetAppRx.dubbingEnabled}
-                  liveVoice={liveVoice}
-                  sourceVolumePercent={sourceVolumePercent}
-                  sourceMuted={sourceMuted}
-                  onVoiceChange={setLiveVoice}
-                  onToggleDubbing={targetAppRx.setDubbingEnabled}
-                  onToggleSourceMute={handleToggleSourceMute}
-                  onSourceVolumeChange={handleSourceVolumeChange}
-                  onSelectPid={targetAppCapture.setSelectedPid}
-                  onRefreshApps={() => void targetAppCapture.refreshApps()}
-                  onStartCapture={() => void targetAppCapture.startCapture()}
-                  onStopCapture={() => void targetAppRx.stopAll()}
-                  onStartTranslate={handleStartTargetApp}
-                  onStopTranslate={() => void targetAppRx.stopAll()}
-                />
-              ) : (
-                <BrowserTabTranslatePanel
-                  state={browserTabAudio.state}
-                  sourceLabel={browserTabAudio.sourceLabel}
-                  error={browserTabAudio.error}
-                  level={browserTabAudio.level}
-                  hasAudioTrack={browserTabAudio.hasAudioTrack}
-                  targetLanguageLabel={listenLanguageLabel}
-                  txLanguageLabel={meetingVoiceLanguageLabel}
-                  liveState={browserTabRx.panelLiveState}
-                  isPreparing={preparingChannels.rx}
-                  liveError={browserTabRx.error}
-                  apiKeyReady={authReady}
-                  authMissingLabel={authMissingLabel}
-                  dubbingEnabled={browserTabRx.dubbingEnabled}
-                  liveVoice={liveVoice}
-                  sourceVolumePercent={sourceVolumePercent}
-                  sourceMuted={sourceMuted}
-                  canControlSourceVolume={browserTabAudio.canControlSourceVolume}
-                  onVoiceChange={setLiveVoice}
-                  onToggleDubbing={browserTabRx.setDubbingEnabled}
-                  onToggleSourceMute={handleToggleSourceMute}
-                  onSourceVolumeChange={handleSourceVolumeChange}
-                  onStartCapture={browserTabRx.startCapture}
-                  onStopCapture={browserTabRx.stopCapture}
-                  onStartTranslate={handleStartBrowserTab}
-                  onStopTranslate={browserTabRx.stop}
-                />
-              )}
-
-              <MicTxTranslatePanel
-                txState={micTx.txState}
-                isPreparing={preparingChannels.tx}
-                txError={micTx.txError}
-                txWarning={micTx.txWarning}
-                micLangLabel={listenLanguageLabel}
-                sysLangLabel={meetingVoiceLanguageLabel}
-                hasVirtualMic={virtualMicDeviceId !== 'default'}
-                virtualMicLabel={
-                  selectedVirtualMicLabel || 'TalkSync Virtual Microphone'
+        {/* ── 2박스 통합 워크스페이스: 왼쪽 [상대방 듣기 RX] + 언어 | 오른쪽 [내 말 보내기 TX] + 언어 ── */}
+        <main className="flex-1 min-h-0 px-4 sm:px-6 pt-3 pb-2 flex flex-col">
+          <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-2">
+            <UnifiedStudioWorkspace
+              isElectron={isElectron === true}
+              subtitles={liveSubtitles}
+              phase={feedPhase}
+              readyBanner={readyBanner}
+              micLang={micLang}
+              sysLang={sysLang}
+              rxLangLabel={listenLanguageLabel}
+              txLangLabel={meetingVoiceLanguageLabel}
+              onMicLangChange={handleMicLangChange}
+              onSysLangChange={handleSysLangChange}
+              apiKeyReady={authReady}
+              authMissingLabel={authMissingLabel}
+              glossaryCount={customGlossary.length}
+              hasRxSource={
+                isElectron === true
+                  ? targetAppCapture.selectedPid !== null &&
+                    targetAppCapture.apps.some((a) => a.pid === targetAppCapture.selectedPid)
+                  : browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack
+              }
+              rxLevel={isElectron === true ? targetAppCapture.level : browserTabAudio.level}
+              isRxActive={isRxActive}
+              isRxPreparing={preparingChannels.rx}
+              isRxConnecting={
+                isElectron === true
+                  ? targetAppRx.panelLiveState === 'connecting'
+                  : browserTabRx.panelLiveState === 'connecting'
+              }
+              isRxStopping={
+                isElectron === true
+                  ? targetAppRx.panelLiveState === 'stopping'
+                  : browserTabRx.panelLiveState === 'stopping'
+              }
+              dubbingEnabled={
+                isElectron === true ? targetAppRx.dubbingEnabled : browserTabRx.dubbingEnabled
+              }
+              liveVoice={liveVoice}
+              sourceVolumePercent={sourceVolumePercent}
+              sourceMuted={sourceMuted}
+              rxUnsupportedVolumeHint={
+                isElectron === false &&
+                browserTabAudio.state === 'sharing' &&
+                !browserTabAudio.canControlSourceVolume
+                  ? isKo
+                    ? '[Chrome 탭] 단위로 공유하면 원음 음소거·볼륨 조절을 사용할 수 있습니다.'
+                    : 'Share a single Chrome Tab (not entire screen) to mute or adjust original volume.'
+                  : undefined
+              }
+              rxError={
+                isElectron === true
+                  ? targetAppRx.error
+                  : (browserTabRx.error ?? browserTabAudio.error)
+              }
+              onStartTabShare={browserTabRx.startCapture}
+              onVoiceChange={setLiveVoice}
+              onToggleDubbing={
+                isElectron === true ? targetAppRx.setDubbingEnabled : browserTabRx.setDubbingEnabled
+              }
+              onToggleSourceMute={handleToggleSourceMute}
+              onSourceVolumeChange={handleSourceVolumeChange}
+              onStartRx={isElectron === true ? handleStartTargetApp : handleStartBrowserTab}
+              onStopRx={() => {
+                setPreparingChannels((prev) => ({ ...prev, rx: false }));
+                if (isElectron === true) {
+                  void targetAppRx.stopAll();
+                } else {
+                  browserTabRx.stop();
                 }
-                txVoice={txVoice}
-                previewInEarphone={micTx.previewInEarphone}
-                apiKeyReady={authReady}
-                authMissingLabel={authMissingLabel}
-                getMicLevel={getMicLevel}
-                selfTestState={selfTest.state}
-                selfTestRemainingMs={selfTest.remainingMs}
-                selfTestSourceText={selfTest.sourceText}
-                selfTestTranslatedText={selfTest.translatedText}
-                selfTestError={selfTest.error}
-                onVoiceChange={setTxVoice}
-                onTogglePreview={micTx.setPreviewInEarphone}
-                onOpenAudioSettings={() => {
-                  setSettingsTab('audio');
-                  setShowSettingsModal(true);
-                }}
-                onStart={handleStartMicTx}
-                onStop={micTx.stop}
-                onStartSelfTest={handleStartSelfTest}
-                onFinishSelfTestEarly={selfTest.finishEarly}
-                onReplaySelfTest={selfTest.replay}
-                onStopSelfTestPlayback={selfTest.stopPlayback}
-                onDismissSelfTest={selfTest.dismiss}
-              />
-            </div>
+              }}
+              hasVirtualMic={virtualMicDeviceId !== 'default'}
+              virtualMicLabel={selectedVirtualMicLabel || 'TalkSync Virtual Microphone'}
+              txVoice={txVoice}
+              previewInEarphone={micTx.previewInEarphone}
+              isTxActive={isTxActive}
+              isTxPreparing={preparingChannels.tx}
+              isTxConnecting={micTx.txState === 'connecting'}
+              txError={micTx.txError}
+              txWarning={micTx.txWarning}
+              getMicLevel={getMicLevel}
+              selfTestState={selfTest.state}
+              selfTestRemainingMs={selfTest.remainingMs}
+              selfTestSourceText={selfTest.sourceText}
+              selfTestTranslatedText={selfTest.translatedText}
+              selfTestError={selfTest.error}
+              onTxVoiceChange={setTxVoice}
+              onTogglePreview={micTx.setPreviewInEarphone}
+              onStartTx={handleStartMicTx}
+              onStopTx={() => {
+                setPreparingChannels((prev) => ({ ...prev, tx: false }));
+                micTx.stop();
+              }}
+              onStartSelfTest={handleStartSelfTest}
+              onFinishSelfTestEarly={selfTest.finishEarly}
+              onReplaySelfTest={selfTest.replay}
+              onStopSelfTestPlayback={selfTest.stopPlayback}
+              onDismissSelfTest={selfTest.dismiss}
+              rxCountdownKey={countdownSessionKey}
+              txCountdownKey={countdownSessionKey}
+              onStartSimultaneous={handleStartSimultaneous}
+              onStopAll={handleStopAll}
+              onCancelPreparing={handleCancelPreparingOrConnecting}
+              onOpenMeetingMicModal={() => setShowMeetingMicModal(true)}
+              onOpenAudioSettings={() => {
+                setSettingsTab('audio');
+                setShowSettingsModal(true);
+              }}
+              onOpenGlossary={() => setShowGlossaryModal(true)}
+              onOpenGuide={() => {
+                setSettingsTab('guide');
+                setShowSettingsModal(true);
+              }}
+              onClearSubtitles={clearSubtitles}
+              onOpenSummary={handleOpenSummary}
+              onDownloadTranscript={handleDownloadTranscript}
+              onCopyTranscript={() => void handleCopyTranscript()}
+            />
 
-            <div className="flex items-center justify-between text-[11px] text-zinc-500 flex-wrap gap-2 px-1">
+            <div className="flex items-center justify-between text-[11px] text-zinc-500 flex-wrap gap-2 px-1 shrink-0">
               <span>
                 {isKo
                   ? '상대방 듣기 + 내 말 보내기 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.'
@@ -2318,7 +2297,7 @@ function StudioPageContent() {
               </button>
             </div>
           </div>
-        </div>
+        </main>
       </div>
     </>
   );
