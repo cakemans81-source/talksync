@@ -440,7 +440,15 @@ export function UnifiedStudioWorkspace({
       {/* ── 상단 컨트롤 & 대본 액션 바 ── */}
       <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <LiveStatusIndicator phase={phase} />
+          {rxLiveOrConnecting || txLiveOrConnecting ? (
+            <LiveStatusIndicator phase={phase} />
+          ) : (
+            <span
+              className="w-2 h-2 rounded-full bg-zinc-300 shrink-0"
+              aria-hidden="true"
+              title={isKo ? '대기 중' : 'Standby'}
+            />
+          )}
           <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-white border border-zinc-200/80 text-zinc-600 tabular-nums">
             {isKo
               ? `듣기 ${rxItems.length} · 송출 ${txItems.length}`

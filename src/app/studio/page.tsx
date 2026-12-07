@@ -1572,9 +1572,9 @@ function StudioPageContent() {
           : 'Set Key';
   const feedPhase: LivePhase = liveActive
     ? livePhase
-    : browserTabRx.panelLiveState === 'translating' || targetAppRx.panelLiveState === 'translating'
-      ? 'listening'
-      : 'processing';
+    : isPreparingOrConnecting
+      ? 'processing'
+      : 'listening';
 
   useEffect(() => {
     window.electronAPI?.pushOverlaySubtitles?.({
