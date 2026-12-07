@@ -31,6 +31,7 @@ try {
     [
       require.resolve('typescript/bin/tsc'),
       join(__dirname, 'appAudioCapture.ts'),
+      join(__dirname, 'meetingPreset.ts'),
       '--outDir',
       outDir,
       '--module',
@@ -115,6 +116,18 @@ try {
   assert('filters invalid pids', sorted.length === 3);
   assert('sorts active audio first', sorted[0].pid === 300);
   assert('sorts priority communication apps next', sorted[1].pid === 200 && sorted[2].pid === 100);
+
+  const { findMeetingPresetApp } = require(join(outDir, 'meetingPreset.js'));
+  const meetingApps = parseAndSortCaptureTargets(JSON.stringify([
+    { pid: 1, name: 'chrome.exe', title: 'Zoom, Teams and Discord', hasActiveAudio: true },
+    { pid: 2, name: 'Discord.exe', title: 'General', hasActiveAudio: false },
+    { pid: 3, name: 'ZOOM.EXE', title: 'Meeting', hasActiveAudio: false },
+    { pid: 4, name: 'ms-teams.exe', title: 'Chat', hasActiveAudio: false },
+  ]));
+  for (const [mode, pid] of [['discord', 2], ['zoom', 3], ['teams', 4]]) {
+    assert(`${mode} preset selects its desktop process`, findMeetingPresetApp(mode, meetingApps)?.pid === pid);
+    assert(`${mode} preset ignores browser titles`, !findMeetingPresetApp(mode, meetingApps.slice(0, 1)));
+  }
 
   // 5. Conditional Windows native helper smoke
   if (process.platform === 'win32') {

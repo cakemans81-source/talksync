@@ -262,7 +262,7 @@ export function StudioHeader({
               <button
                 type="button"
                 onClick={onOpenMeetingMicModal}
-                title={isKo ? 'Teams · Discord 마이크 자동 설정' : 'Teams & Discord Mic Setup'}
+                title={isKo ? '회의 앱 설정' : 'Meeting app setup'}
                 className="ts-btn ts-btn-tinted-violet h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0"
               >
                 <span
@@ -271,7 +271,7 @@ export function StudioHeader({
                   }`}
                 />
                 <MicIcon size={12} />
-                <span>{isKo ? '마이크 설정' : 'Mic Setup'}</span>
+                <span>{isKo ? '회의 앱 설정' : 'Meeting app setup'}</span>
               </button>
             )}
           </div>
@@ -343,7 +343,7 @@ export function StudioHeader({
                   }`}
                 />
                 <MicIcon size={12} />
-                <span>{isKo ? 'Teams·Discord 마이크' : 'Teams·Discord Mic'}</span>
+                <span>{isKo ? '회의 앱 설정' : 'Meeting app setup'}</span>
               </button>
             )}
           </div>

@@ -1222,7 +1222,7 @@ export function UnifiedStudioWorkspace({
                             onClick={onOpenMeetingMicModal}
                             className="ts-btn ts-btn-surface px-3 py-1.5 rounded-xl text-xs font-semibold text-zinc-700"
                           >
-                            <span>{isKo ? 'Teams · Discord 마이크 설정' : 'Teams · Discord Setup'}</span>
+                            <span>{isKo ? '회의 앱 설정' : 'Meeting app setup'}</span>
                           </button>
                         </div>
                       </>

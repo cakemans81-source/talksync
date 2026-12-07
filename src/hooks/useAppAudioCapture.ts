@@ -7,7 +7,7 @@ export type AppAudioCaptureState = 'idle' | 'starting' | 'capturing' | 'ended' |
 
 export function useAppAudioCapture() {
   const [apps, setApps] = useState<CaptureTargetApp[]>([]);
-  const [selectedPid, setSelectedPid] = useState<number | null>(null);
+  const [selectedPid, setSelectedPidState] = useState<number | null>(null);
   const [state, setState] = useState<AppAudioCaptureState>('idle');
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -16,53 +16,48 @@ export function useAppAudioCapture() {
   const chunkHandlerRef = useRef<((chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) | null>(null);
   const selectedPidRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    selectedPidRef.current = selectedPid;
-  }, [selectedPid]);
+  const scanState = useRef({ generation: 0 });
+  const setSelectedPid = useCallback((pid: number | null) => {
+    selectedPidRef.current = pid;
+    setSelectedPidState(pid);
+  }, []);
+  const getSelectedPid = useCallback(() => selectedPidRef.current, []);
 
-  const refreshApps = useCallback(async () => {
+  const refreshApps = useCallback(async (autoSelect = true) => {
     const api = window.electronAPI;
-    if (!api?.listAudioApps) return;
+    if (!api?.listAudioApps) return null;
+    const scan = scanState.current;
+    const generation = ++scan.generation;
     setIsScanning(true);
     try {
       const res = await api.listAudioApps();
+      if (generation !== scan.generation) return null;
       if (!res.ok) {
         setError(res.reason ?? '실행 중인 앱 목록을 가져오지 못했습니다.');
-        return;
+        return null;
       }
       setApps(res.apps);
       setError(null);
-      if (res.apps.length > 0) {
-        const current = selectedPidRef.current;
-        if (!current || !res.apps.some((a) => a.pid === current)) {
-          setSelectedPid(res.apps[0].pid);
-        }
-      } else {
-        setSelectedPid(null);
+      if (!res.apps.some((app) => app.pid === selectedPidRef.current)) {
+        setSelectedPid(autoSelect ? res.apps[0]?.pid ?? null : null);
       }
+      return res.apps;
     } catch (e) {
-      setError(e instanceof Error ? e.message : '앱 목록 스캔 실패');
+      if (generation === scan.generation) {
+        setError(e instanceof Error ? e.message : '앱 목록 스캔 실패');
+      }
+      return null;
     } finally {
-      setIsScanning(false);
+      if (generation === scan.generation) setIsScanning(false);
     }
-  }, []);
+  }, [setSelectedPid]);
 
   useEffect(() => {
     const api = window.electronAPI;
     if (!api?.isElectron) return;
 
-    void api.listAudioApps().then((res) => {
-      if (!res.ok) {
-        setError(res.reason ?? '실행 중인 앱 목록을 가져오지 못했습니다.');
-        return;
-      }
-      setApps(res.apps);
-      if (res.apps.length > 0) {
-        setSelectedPid((prev) =>
-          prev && res.apps.some((a) => a.pid === prev) ? prev : res.apps[0].pid
-        );
-      }
-    }).catch(() => {});
+    const scan = scanState.current;
+    const initialScan = window.setTimeout(() => { void refreshApps(); }, 0);
 
     const unsubChunk = api.onAppAudioChunk((chunk) => {
       setLevel(chunk.level);
@@ -76,11 +71,13 @@ export function useAppAudioCapture() {
     });
 
     return () => {
+      window.clearTimeout(initialScan);
+      ++scan.generation;
       unsubChunk();
       unsubEnded();
       void api.stopAppAudioCapture();
     };
-  }, []);
+  }, [refreshApps]);
 
   const startCapture = useCallback(async (pidOverride?: number): Promise<boolean> => {
     const api = window.electronAPI;
@@ -116,7 +113,7 @@ export function useAppAudioCapture() {
       setError(e instanceof Error ? e.message : '앱 오디오 캡처 시작 실패');
       return false;
     }
-  }, []);
+  }, [setSelectedPid]);
 
   const stopCapture = useCallback(async () => {
     const api = window.electronAPI;
@@ -143,6 +140,7 @@ export function useAppAudioCapture() {
   return {
     apps,
     selectedPid,
+    getSelectedPid,
     setSelectedPid,
     selectedApp,
     state,

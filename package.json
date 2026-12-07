@@ -84,6 +84,14 @@
     ],
     "extraResources": [
       {
+        "from": "scripts/discord-voice.ps1",
+        "to": "bin/discord-voice.ps1"
+      },
+      {
+        "from": "scripts/discord-voice-recovery.ps1",
+        "to": "bin/discord-voice-recovery.ps1"
+      },
+      {
         "from": "electron-bin",
         "to": "bin",
         "filter": [

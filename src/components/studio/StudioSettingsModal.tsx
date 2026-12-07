@@ -458,7 +458,7 @@ export function StudioSettingsModal({
                       </li>
                       <li>
                         <strong className="text-zinc-800">2. 내 말 송출(Tx):</strong>{' '}
-                        위챗 PC <strong className="text-zinc-800">설정 → 오디오 → 마이크</strong>를 가상 마이크 장치로 선택하고, 오른쪽 <strong className="text-violet-700">내 말 통역 시작</strong>을 누르세요.
+                        위챗 PC <strong className="text-zinc-800">설정 → 오디오 → 마이크</strong>가 시스템 기본 장치를 따르는지 확인한 뒤 <strong className="text-violet-700">내 말 통역 시작</strong>을 누르세요.
                       </li>
                       <li>
                         <strong className="text-zinc-800">3. 소싱 팁:</strong> 일반·통역 탭에서 프리셋을{' '}
@@ -485,7 +485,7 @@ export function StudioSettingsModal({
                       </li>
                       <li>
                         <strong className="text-zinc-800">2. Send Your Translated Voice (Tx):</strong>{' '}
-                        In WeChat Desktop <strong className="text-zinc-800">Settings → Audio → Microphone</strong>, select your virtual microphone device and click <strong className="text-violet-700">Start Mic</strong> on the right.
+                        In WeChat Desktop, check that <strong className="text-zinc-800">Settings → Audio → Microphone</strong> uses the system default, then click <strong className="text-violet-700">Start Mic</strong>.
                       </li>
                       <li>
                         <strong className="text-zinc-800">3. Sourcing Tip:</strong> Select the{' '}
@@ -512,11 +512,10 @@ export function StudioSettingsModal({
                     </li>
                     <li>
                       <strong className="text-zinc-800">2. 내 말 송출(Tx):</strong>{' '}
-                      Teams <strong className="text-zinc-800">설정 → 장치 → 마이크</strong>를 가상 마이크 장치로 지정하고, 오른쪽 <strong className="text-violet-700">내 말 통역 시작</strong>을 켜세요.
+                      Teams <strong className="text-zinc-800">설정 → 장치 → 마이크</strong>가 시스템 기본 장치를 따르는지 확인한 뒤 <strong className="text-violet-700">내 말 통역 시작</strong>을 누르세요.
                     </li>
                     <li>
-                      <strong className="text-zinc-800">3. Teams 필수 팁:</strong> Teams 오디오 설정에서{' '}
-                      <strong>노이즈 억제 → 낮음(또는 끄기)</strong>으로 두면 AI 번역 음성이 끊기지 않습니다.
+                      Teams에서 마이크나 노이즈 억제를 직접 바꾸면 그 설정은 회의 후에도 유지됩니다.
                     </li>
                   </ol>
                 ) : (
@@ -528,11 +527,10 @@ export function StudioSettingsModal({
                     </li>
                     <li>
                       <strong className="text-zinc-800">2. Send Your Translated Voice (Tx):</strong>{' '}
-                      In Teams <strong className="text-zinc-800">Settings → Devices → Microphone</strong>, select your virtual mic device and click <strong className="text-violet-700">Start Mic</strong> on the right.
+                      In Teams, check that <strong className="text-zinc-800">Settings → Devices → Microphone</strong> uses the system default, then click <strong className="text-violet-700">Start Mic</strong>.
                     </li>
                     <li>
-                      <strong className="text-zinc-800">3. Teams Audio Tip:</strong> Set{' '}
-                      <strong>Noise Suppression → Low (or Off)</strong> in Teams so your translated AI voice is never clipped.
+                      Microphone and noise suppression settings you change in Teams stay selected after the call.
                     </li>
                   </ol>
                 )}

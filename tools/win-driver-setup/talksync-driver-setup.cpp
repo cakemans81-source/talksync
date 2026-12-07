@@ -6,8 +6,9 @@
 //   talksync-driver-setup.exe --dry-run <infPath>
 //   talksync-driver-setup.exe --install <infPath> [--allow-test-signed]
 //   talksync-driver-setup.exe --audio-snapshot [--preferred-virtual <hint>]
-//   talksync-driver-setup.exe --audio-set-defaults <rCon> <rMul> <rCom> <cCon> <cMul> <cCom>
-//   talksync-driver-setup.exe --audio-watchdog <parentPid> <rCon> <rMul> <rCom> <cCon> <cMul> <cCom>
+//   talksync-driver-setup.exe --audio-set-defaults <6 role IDs> [--parent-pid <pid>]
+//   talksync-driver-setup.exe --audio-restore <6 role IDs> [--if-current <endpointId>]
+//   talksync-driver-setup.exe --audio-watchdog <parentPid> <6 role IDs> [--if-current <endpointId>]
 
 #ifndef UNICODE
 #define UNICODE
@@ -24,7 +25,6 @@
 #include <objbase.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
-#include <endpointvolume.h>
 #include <propidl.h>
 #include <setupapi.h>
 #include <newdev.h>
@@ -34,13 +34,15 @@
 #include <wintrust.h>
 #include <wincrypt.h>
 
-#include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <cwctype>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "ole32.lib")
@@ -714,124 +716,206 @@ static bool SetSystemDefaultEndpoint(const std::wstring& endpointId, ERole role)
   return false;
 }
 
-static void EnsureCaptureEndpointReady(IMMDeviceEnumerator* enumerator, const std::wstring& endpointId) {
-  if (!enumerator || endpointId.empty()) return;
-  ComScope<IMMDevice> device;
-  if (FAILED(enumerator->GetDevice(endpointId.c_str(), device.Put())) || !device) {
-    return;
-  }
-
-  ComScope<IAudioEndpointVolume> epVol;
-  if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(epVol.Put()))) ||
-      !epVol) {
-    return;
-  }
-
-  BOOL muted = FALSE;
-  if (SUCCEEDED(epVol->GetMute(&muted)) && muted) {
-    epVol->SetMute(FALSE, nullptr);
-  }
-
-  float level = 1.0f;
-  if (SUCCEEDED(epVol->GetMasterVolumeLevelScalar(&level)) && level < 0.85f) {
-    epVol->SetMasterVolumeLevelScalar(1.0f, nullptr);
-  }
-}
-
 static std::string FormatEndpointJson(const AudioEndpointInfo& ep) {
   return std::string("{\"id\":\"") + EscapeJson(WideToUtf8(ep.id)) +
          "\",\"name\":\"" + EscapeJson(WideToUtf8(ep.name)) +
          "\",\"isVirtual\":" + (ep.isVirtual ? "true" : "false") + "}";
 }
 
-static int ApplyRoleDefaults(const std::wstring roleIds[6]) {
+struct AudioRoleApplyResult {
+  int applied = 0;
+  int failed = 0;
+  const char* error = nullptr;
+};
+
+class AudioDefaultsLock {
+ public:
+  AudioDefaultsLock() : handle_(CreateMutexW(nullptr, FALSE, L"Local\\TalkSyncAudioDefaults")) {
+    if (!handle_) return;
+    const DWORD wait = WaitForSingleObject(handle_, INFINITE);
+    acquired_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+  }
+  ~AudioDefaultsLock() {
+    if (acquired_) ReleaseMutex(handle_);
+    if (handle_) CloseHandle(handle_);
+  }
+  AudioDefaultsLock(const AudioDefaultsLock&) = delete;
+  AudioDefaultsLock& operator=(const AudioDefaultsLock&) = delete;
+  bool Acquired() const { return acquired_; }
+
+ private:
+  HANDLE handle_;
+  bool acquired_ = false;
+};
+
+static bool IsParentRunning(HANDLE parent) {
+  return !parent || WaitForSingleObject(parent, 0) == WAIT_TIMEOUT;
+}
+
+static AudioRoleApplyResult ApplyRoleDefaults(
+    const std::wstring roleIds[6], bool restore, const std::wstring& ifCurrent, HANDLE parent = nullptr) {
+  AudioDefaultsLock lock;
+  if (!lock.Acquired()) return {0, 0, "Failed to lock CoreAudio defaults"};
+  if (!IsParentRunning(parent)) return {0, 0, "Parent process exited"};
+
   ComScope<IMMDeviceEnumerator> enumerator;
   if (FAILED(CoCreateInstance(
         __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
         reinterpret_cast<void**>(enumerator.Put()))) ||
       !enumerator) {
-    return -1;
+    return {0, 0, "Failed to initialize CoreAudio enumerator"};
   }
 
   const auto renderList = EnumerateActiveEndpoints(enumerator.ptr, eRender);
   const auto captureList = EnumerateActiveEndpoints(enumerator.ptr, eCapture);
-  const auto renderDefaults = GetRoleTriplet(enumerator.ptr, eRender);
-  const auto captureDefaults = GetRoleTriplet(enumerator.ptr, eCapture);
-  const auto bestPhysicalRender = PickBestPhysicalEndpoint(renderList, renderDefaults, true);
-  const auto bestPhysicalCapture = PickBestPhysicalEndpoint(captureList, captureDefaults, false);
-
   const ERole roles[3] = { eConsole, eMultimedia, eCommunications };
-  int applied = 0;
+  std::wstring targetIds[6];
+  std::wstring untouchedIds[6];
+  bool attemptedWriteInFlow[2]{};
+  bool confirmedWrites[6]{};
+  AudioRoleApplyResult result;
 
-  for (int i = 0; i < 3; ++i) {
-    std::wstring targetId = roleIds[i];
-    if (targetId.empty() || targetId == L"-") continue;
-    if (!EndpointListContainsId(renderList, targetId)) {
-      if (!bestPhysicalRender.id.empty()) {
-        targetId = bestPhysicalRender.id;
-      } else {
+  // Resolve all requested changes before writing any defaults.
+  for (int i = 0; i < 6; ++i) {
+    if (roleIds[i].empty() || roleIds[i] == L"-") continue;
+    const EDataFlow flow = i < 3 ? eRender : eCapture;
+    const auto& list = i < 3 ? renderList : captureList;
+    if (!ifCurrent.empty()) {
+      const auto current = GetRoleEndpoint(enumerator.ptr, flow, roles[i % 3]);
+      if (current.id.empty()) {
+        ++result.failed;
+        result.error = "Current endpoint could not be read; audio restoration is pending";
+        continue;
+      }
+      if (EqualsCaseInsensitive(current.id, roleIds[i])) {
+        untouchedIds[i] = current.id;
+        continue;
+      }
+      if (!EqualsCaseInsensitive(current.id, ifCurrent)) {
+        untouchedIds[i] = current.id;
+        // A previous restore may have propagated a sibling role's original endpoint.
+        // The same value can also be a user choice, so keep it without dropping the journal.
+        const int firstRole = i < 3 ? 0 : 3;
+        for (int sibling = firstRole; sibling < firstRole + 3; ++sibling) {
+          if (sibling != i && roleIds[sibling] != L"-" &&
+              EqualsCaseInsensitive(current.id, roleIds[sibling])) {
+            ++result.failed;
+            result.error = "Endpoint matches another role's original; audio restoration is pending";
+            break;
+          }
+        }
         continue;
       }
     }
-    if (SetSystemDefaultEndpoint(targetId, roles[i])) {
-      applied += 1;
+
+    if (EndpointListContainsId(list, roleIds[i])) {
+      targetIds[i] = roleIds[i];
+    } else {
+      // Keep the saved ID pending until the original endpoint is available again.
+      ++result.failed;
+      result.error = restore
+        ? "Original endpoint is unavailable; audio restoration is pending"
+        : "Requested endpoint is unavailable";
     }
   }
+  if (result.failed) return result;
 
-  std::vector<std::wstring> ensuredCaptureIds;
-  for (int i = 0; i < 3; ++i) {
-    std::wstring targetId = roleIds[3 + i];
-    if (targetId.empty() || targetId == L"-") continue;
-    if (!EndpointListContainsId(captureList, targetId)) {
-      if (!bestPhysicalCapture.id.empty()) {
-        targetId = bestPhysicalCapture.id;
-      } else {
+  for (int i = 0; i < 6; ++i) {
+    if (targetIds[i].empty()) continue;
+    if (!IsParentRunning(parent)) {
+      result.error = "Parent process exited";
+      return result;
+    }
+    const EDataFlow flow = i < 3 ? eRender : eCapture;
+    const ERole role = roles[i % 3];
+    const auto current = GetRoleEndpoint(enumerator.ptr, flow, role);
+    if (EqualsCaseInsensitive(current.id, targetIds[i])) continue;
+    if (!ifCurrent.empty()) {
+      if (current.id.empty()) {
+        targetIds[i].clear();
+        ++result.failed;
         continue;
       }
-    }
-    if (SetSystemDefaultEndpoint(targetId, roles[i])) {
-      applied += 1;
-      if (std::find(ensuredCaptureIds.begin(), ensuredCaptureIds.end(), targetId) == ensuredCaptureIds.end()) {
-        ensuredCaptureIds.push_back(targetId);
-        EnsureCaptureEndpointReady(enumerator.ptr, targetId);
-      }
-    }
-  }
-
-  return applied;
-}
-
-static DWORD WINAPI WatchdogStdinThread(LPVOID param) {
-  HANDLE cancelEvent = static_cast<HANDLE>(param);
-  HANDLE hStdin = GetStdHandle(STD_INPUT_HANDLE);
-  if (hStdin != INVALID_HANDLE_VALUE && hStdin != nullptr) {
-    char buf[128]{};
-    std::string pending;
-    DWORD readBytes = 0;
-    while (ReadFile(hStdin, buf, sizeof(buf), &readBytes, nullptr) && readBytes > 0) {
-      pending.append(buf, buf + readBytes);
-      size_t nl = std::string::npos;
-      while ((nl = pending.find('\n')) != std::string::npos) {
-        std::string line = pending.substr(0, nl);
-        pending.erase(0, nl + 1);
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line == "CANCEL") {
-          SetEvent(cancelEvent);
-          return 0;
+      if (!EqualsCaseInsensitive(current.id, ifCurrent)) {
+        // CoreAudio can propagate a write to another role of the same flow.
+        // Repair a propagated value we wrote ourselves. Leave unexplained changes in place.
+        const int firstRole = i < 3 ? 0 : 3;
+        bool matchesWrittenTarget = false;
+        for (int earlier = firstRole; earlier < i; ++earlier) {
+          matchesWrittenTarget = matchesWrittenTarget ||
+            (confirmedWrites[earlier] && EqualsCaseInsensitive(current.id, targetIds[earlier]));
+        }
+        if (!matchesWrittenTarget) {
+          // Keep initially owned roles in final readback even when a concurrent change prevents a write.
+          continue;
         }
       }
-      if (pending.size() > 512) {
-        pending.clear();
-      }
+    }
+    attemptedWriteInFlow[i / 3] = true;
+    if (!SetSystemDefaultEndpoint(targetIds[i], role)) {
+      targetIds[i].clear();
+      ++result.failed;
+      if (!restore) break;
+    } else {
+      confirmedWrites[i] = true;
+      ++result.applied;
     }
   }
-  // EOF/broken pipe without CANCEL does NOT cancel — parent process death triggers restore.
-  return 0;
+
+  // Some Windows policies update more than one role in a single API call.
+  // Verify the final defaults after all writes, not just an individual HRESULT.
+  for (int i = 0; i < 6; ++i) {
+    const auto& expected = targetIds[i].empty() && attemptedWriteInFlow[i / 3]
+      ? untouchedIds[i] : targetIds[i];
+    if (expected.empty()) continue;
+    const auto current = GetRoleEndpoint(enumerator.ptr, i < 3 ? eRender : eCapture, roles[i % 3]);
+    if (!EqualsCaseInsensitive(current.id, expected)) ++result.failed;
+  }
+  if (result.failed && !result.error) result.error = "One or more CoreAudio defaults could not be confirmed";
+  return result;
 }
+
+static int PrintAudioRoleApplyResult(const AudioRoleApplyResult& result) {
+  std::cout << "{\"ok\":" << (result.error ? "false" : "true")
+            << ",\"applied\":" << result.applied
+            << ",\"failed\":" << result.failed;
+  if (result.error) std::cout << ",\"error\":\"" << result.error << "\"";
+  std::cout << "}\n";
+  return result.error ? 1 : 0;
+}
+
+static DWORD ParseProcessId(const wchar_t* raw) {
+  for (const wchar_t* ch = raw; *ch; ++ch) {
+    if (*ch < L'0' || *ch > L'9') return 0;
+  }
+  wchar_t* end = nullptr;
+  const unsigned long pid = std::wcstoul(raw, &end, 10);
+  return end != raw && *end == L'\0' && pid && pid != ULONG_MAX ? static_cast<DWORD>(pid) : 0;
+}
+
+static bool HasWatchdogCancel(HANDLE input, std::string& pending) {
+  DWORD available = 0;
+  char buffer[128];
+  while (PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr) && available) {
+    DWORD bytesRead = 0;
+    const DWORD toRead = available < sizeof(buffer) ? available : static_cast<DWORD>(sizeof(buffer));
+    if (!ReadFile(input, buffer, toRead, &bytesRead, nullptr) || !bytesRead) break;
+    pending.append(buffer, bytesRead);
+    size_t newline = std::string::npos;
+    while ((newline = pending.find('\n')) != std::string::npos) {
+      const std::string line = pending.substr(0, newline);
+      if (line == "CANCEL" || line == "CANCEL\r") return true;
+      pending.erase(0, newline + 1);
+    }
+    if (pending.size() > 512) pending.clear();
+  }
+  return false;
+}
+
 
 int wmain(int argc, wchar_t* argv[]) {
   if (argc < 2) {
-    std::cout << "{\"ok\":false,\"error\":\"Usage: --status | --dry-run <inf> | --install <inf> [--allow-test-signed] | --audio-snapshot | --audio-set-defaults | --audio-watchdog\"}\n";
+    std::cout << "{\"ok\":false,\"error\":\"Usage: --status | --dry-run <inf> | --install <inf> [--allow-test-signed] | --audio-snapshot | --audio-set-defaults | --audio-restore | --audio-watchdog\"}\n";
     return 1;
   }
 
@@ -884,66 +968,78 @@ int wmain(int argc, wchar_t* argv[]) {
     return 0;
   }
 
-  if (cmd == L"--audio-set-defaults") {
-    if (argc < 8) {
-      std::cout << "{\"ok\":false,\"error\":\"Usage: --audio-set-defaults <rCon> <rMul> <rCom> <cCon> <cMul> <cCom>\"}\n";
-      return 1;
+  if (cmd == L"--audio-set-defaults" || cmd == L"--audio-restore") {
+    const bool restore = cmd == L"--audio-restore";
+    const wchar_t* option = restore ? L"--if-current" : L"--parent-pid";
+    if ((argc != 8 && argc != 10) || (argc == 10 && std::wstring(argv[8]) != option)) {
+      return PrintAudioRoleApplyResult({0, 0, "Expected six endpoint IDs and an optional routing flag"});
     }
-    std::wstring roleIds[6] = { argv[2], argv[3], argv[4], argv[5], argv[6], argv[7] };
-    HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    int applied = ApplyRoleDefaults(roleIds);
+
+    HANDLE parent = nullptr;
+    if (!restore && argc == 10) {
+      const DWORD parentPid = ParseProcessId(argv[9]);
+      parent = parentPid ? OpenProcess(SYNCHRONIZE, FALSE, parentPid) : nullptr;
+      if (!parent) return PrintAudioRoleApplyResult({0, 0, "Could not attach to the parent process"});
+    }
+    const std::wstring ifCurrent = restore && argc == 10 ? argv[9] : L"";
+    if (restore && argc == 10 && (ifCurrent.empty() || ifCurrent == L"-")) {
+      return PrintAudioRoleApplyResult({0, 0, "Missing current endpoint ID for conditional restoration"});
+    }
+    const std::wstring roleIds[6] = { argv[2], argv[3], argv[4], argv[5], argv[6], argv[7] };
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const auto result = SUCCEEDED(comHr)
+      ? ApplyRoleDefaults(roleIds, restore, ifCurrent, parent)
+      : AudioRoleApplyResult{0, 0, "Failed to initialize CoreAudio COM"};
     if (SUCCEEDED(comHr)) CoUninitialize();
-    if (applied < 0) {
-      std::cout << "{\"ok\":false,\"error\":\"Failed to initialize CoreAudio enumerator\"}\n";
-      return 1;
-    }
-    std::cout << "{\"ok\":true,\"applied\":" << applied << "}\n";
-    return 0;
+    if (parent) CloseHandle(parent);
+    return PrintAudioRoleApplyResult(result);
   }
 
   if (cmd == L"--audio-watchdog") {
-    if (argc < 9) {
-      return 1;
-    }
-    DWORD parentPid = static_cast<DWORD>(std::wcstoul(argv[2], nullptr, 10));
-    std::wstring roleIds[6] = { argv[3], argv[4], argv[5], argv[6], argv[7], argv[8] };
+    if ((argc != 9 && argc != 11) || (argc == 11 && std::wstring(argv[9]) != L"--if-current")) return 1;
+    const std::wstring ifCurrent = argc == 11 ? argv[10] : L"";
+    if (argc == 11 && (ifCurrent.empty() || ifCurrent == L"-")) return 1;
+    const std::wstring roleIds[6] = { argv[3], argv[4], argv[5], argv[6], argv[7], argv[8] };
 
-    HANDLE hParent = parentPid != 0 ? OpenProcess(SYNCHRONIZE, FALSE, parentPid) : nullptr;
-    if (!hParent) {
-      // Parent process already exited before watchdog attached -> restore right away.
-      HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-      ApplyRoleDefaults(roleIds);
-      if (SUCCEEDED(comHr)) CoUninitialize();
-      return 0;
-    }
-
-    HANDLE cancelEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!cancelEvent) {
-      CloseHandle(hParent);
+    const DWORD parentPid = ParseProcessId(argv[2]);
+    const HANDLE parent = parentPid ? OpenProcess(SYNCHRONIZE, FALSE, parentPid) : nullptr;
+    if (!parent) return 1;
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (!input || input == INVALID_HANDLE_VALUE || GetFileType(input) != FILE_TYPE_PIPE || !IsParentRunning(parent)) {
+      CloseHandle(parent);
       return 1;
     }
 
-    HANDLE stdinThread = CreateThread(nullptr, 0, WatchdogStdinThread, cancelEvent, 0, nullptr);
-    HANDLE waitHandles[2] = { cancelEvent, hParent };
-    DWORD waitRes = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
-
-    if (waitRes == WAIT_OBJECT_0 + 1) {
-      // Parent exited without sending CANCEL (crash / Task Manager kill) -> restore immediately.
-      Sleep(150);
-      HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-      ApplyRoleDefaults(roleIds);
-      if (SUCCEEDED(comHr)) CoUninitialize();
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(comHr)) {
+      CloseHandle(parent);
+      return 1;
     }
 
-    SetEvent(cancelEvent);
-    if (stdinThread) {
-      WaitForSingleObject(stdinThread, 200);
-      CloseHandle(stdinThread);
+    // The host must wait for this handshake before spawning the switching command.
+    std::cout << "READY\n" << std::flush;
+    std::string pending;
+    DWORD wait = WAIT_TIMEOUT;
+    bool canceled = false;
+    do {
+      canceled = HasWatchdogCancel(input, pending);
+      if (!canceled) wait = WaitForSingleObject(parent, 50);
+    } while (!canceled && wait == WAIT_TIMEOUT);
+
+    // A buffered explicit cancellation wins over parent termination. Pipe EOF alone never cancels.
+    canceled = canceled || HasWatchdogCancel(input, pending);
+    if (!canceled && wait == WAIT_OBJECT_0) {
+      const auto result = ApplyRoleDefaults(roleIds, true, ifCurrent);
+      CoUninitialize();
+      CloseHandle(parent);
+      return PrintAudioRoleApplyResult(result);
     }
-    CloseHandle(cancelEvent);
-    CloseHandle(hParent);
-    return 0;
+
+    CoUninitialize();
+    CloseHandle(parent);
+    return canceled ? 0 : 1;
   }
+
 
   if (cmd == L"--status") {
     DevNodeSummary s = QueryTalkSyncDevNodes();

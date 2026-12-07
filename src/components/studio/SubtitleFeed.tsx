@@ -734,7 +734,7 @@ export function UsageGuide({
               className="ts-btn ts-btn-tinted-violet text-xs font-semibold px-3.5 py-2 rounded-xl"
             >
               <MicIcon size={13} />
-              <span>{isKo ? 'Teams · Discord 마이크 자동 설정' : 'Teams · Discord Mic Setup'}</span>
+              <span>{isKo ? '회의 앱 설정' : 'Meeting app setup'}</span>
             </button>
           )}
           {onOpenGlossary && (

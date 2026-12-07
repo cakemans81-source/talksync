@@ -46,164 +46,192 @@ try {
     { stdio: 'pipe' }
   );
 
-  const {
-    AudioRoutingGuardManager,
-    parseSnapshotJson,
-    resolveCleanPhysicalRoles,
-  } = require(join(outDir, 'audioRoutingGuard.js'));
+  const { AudioRoutingGuardManager, parseSnapshotJson } = require(join(outDir, 'audioRoutingGuard.js'));
 
-  const spk = { id: '{0.0.0}.{spk}', name: 'Speakers (USB Audio)', isVirtual: false };
-  const mic = { id: '{0.0.1}.{mic}', name: 'Microphone (HD-3000)', isVirtual: false };
-  const vbRender = { id: '{0.0.0}.{vb}', name: 'CABLE Input (VB-Audio Virtual Cable)', isVirtual: true };
-  const vbMic = { id: '{0.0.1}.{vb}', name: 'CABLE Output (VB-Audio Virtual Cable)', isVirtual: true };
+  const endpoint = (id, isVirtual = false) => ({ id, name: id, isVirtual });
+  const roles = (console, multimedia, communications) => ({ console, multimedia, communications });
+  const ids = (r) => [r.console.id, r.multimedia.id, r.communications.id];
+  const spk = endpoint('speaker');
+  const otherSpeaker = endpoint('other-speaker');
+  const mic = endpoint('microphone');
+  const mic2 = endpoint('microphone-2');
+  const manual = endpoint('user-choice');
+  const virtual = endpoint('talksync-virtual', true);
+  const otherVirtual = endpoint('user-virtual', true);
+  let caseNumber = 0;
 
-  // 1. resolveCleanPhysicalRoles heals hijacked virtual speaker/mic
-  {
-    const healed = resolveCleanPhysicalRoles(
-      { console: vbRender, multimedia: spk, communications: vbRender },
-      undefined,
-      spk
-    );
-    assert(
-      'resolveCleanPhysicalRoles heals virtual console/comm roles back to bestPhysical',
-      healed.needsHeal === true &&
-        healed.roles.console.id === spk.id &&
-        healed.roles.multimedia.id === spk.id &&
-        healed.roles.communications.id === spk.id
-    );
-
-    const clean = resolveCleanPhysicalRoles(
-      { console: spk, multimedia: spk, communications: spk },
-      undefined,
-      spk
-    );
-    assert(
-      'resolveCleanPhysicalRoles marks needsHeal=false when all roles are physical',
-      clean.needsHeal === false && clean.roles.console.id === spk.id
-    );
-  }
-
-  // 2. Crash recovery + TX activate/restore lifecycle (mocked helper runner — never mutates host audio)
-  {
-    const stateFile = join(outDir, 'audio-routing-restore.json');
-    const calls = [];
-    let watchdogCancelled = false;
-    let snapshotState = {
-      ok: true,
-      render: { console: vbRender, multimedia: vbRender, communications: vbRender },
-      capture: { console: vbMic, multimedia: vbMic, communications: vbMic },
-      bestPhysicalRender: spk,
-      bestPhysicalCapture: mic,
-      preferredVirtualMic: vbMic,
+  // All native calls below mutate only this in-memory model; they never touch host audio.
+  function makeHarness(options = {}) {
+    const stateFile = options.stateFile ?? join(outDir, `state-${++caseNumber}.json`);
+    const current = {
+      render: roles(otherVirtual, spk, otherSpeaker),
+      capture: roles(otherVirtual, mic, mic2),
     };
-
-    // Simulate previous crash with txSwitchedActive=true and saved physical speaker+mic
-    writeFileSync(
-      stateFile,
-      JSON.stringify({
-        version: 1,
-        autoManageEnabled: true,
-        txSwitchedActive: true,
-        originalRender: { console: spk, multimedia: spk, communications: spk },
-        originalCapture: { console: mic, multimedia: mic, communications: mic },
-        updatedAt: Date.now() - 5000,
-      }),
-      'utf8'
-    );
-
-    const mgr = new AudioRoutingGuardManager({
-      getHelperPath: () => 'C:\\fake\\talksync-driver-setup.exe',
+    const entries = new Map([spk, otherSpeaker, mic, mic2, manual, virtual, otherVirtual].map((e) => [e.id, e]));
+    const calls = [];
+    let failRestore = false;
+    let watchdogCancels = 0;
+    let releaseSwitch;
+    let signalSwitch;
+    const switchStarted = new Promise((resolve) => { signalSwitch = resolve; });
+    const switchGate = new Promise((resolve) => { releaseSwitch = resolve; });
+    const snapshot = () => ({
+      ok: true, ...current, bestPhysicalRender: spk, bestPhysicalCapture: mic,
+      preferredVirtualMic: virtual,
+    });
+    const apply = (args) => {
+      const command = args[0];
+      if (command === '--audio-snapshot') return { code: 0, stdout: JSON.stringify(snapshot()), stderr: '' };
+      if (command === '--audio-restore' && failRestore) {
+        return { code: 1, stdout: JSON.stringify({ ok: false }), stderr: 'injected failure' };
+      }
+      if (command !== '--audio-set-defaults' && command !== '--audio-restore') throw new Error(`Unexpected helper command: ${command}`);
+      const expected = command === '--audio-restore' ? args[args.indexOf('--if-current') + 1] : null;
+      if (command === '--audio-restore' && (!expected || expected.startsWith('--'))) throw new Error('Missing restore ownership guard');
+      let applied = 0;
+      for (const [i, key] of ['console', 'multimedia', 'communications'].entries()) {
+        for (const [offset, group] of [[1, 'render'], [4, 'capture']]) {
+          const target = args[offset + i];
+          if (!target || target === '-') continue;
+          if (!entries.has(target)) throw new Error(`Unknown endpoint: ${target}`);
+          if (expected && current[group][key].id !== expected) continue;
+          current[group][key] = entries.get(target);
+          applied++;
+        }
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, applied }), stderr: '' };
+    };
+    const manager = new AudioRoutingGuardManager({
+      getHelperPath: () => 'C:\\fake\\helper.exe',
       getStateFilePath: () => stateFile,
-      platform: 'win32',
-      helperExistsFn: () => true,
-      parentPid: 99999,
+      platform: 'win32', helperExistsFn: () => true, parentPid: 99999,
       execAsync: async (_exe, args) => {
-        calls.push(args);
-        if (args[0] === '--audio-snapshot') {
-          return { code: 0, stdout: JSON.stringify(snapshotState), stderr: '' };
-        }
-        if (args[0] === '--audio-set-defaults') {
-          return { code: 0, stdout: '{"ok":true,"applied":6}', stderr: '' };
-        }
-        return { code: 1, stdout: '', stderr: 'unexpected' };
-      },
-      execSync: (_exe, args) => {
-        calls.push(['SYNC', ...args]);
+        calls.push([...args]);
+        if (options.pauseSwitch && args[0] === '--audio-set-defaults') { signalSwitch(); await switchGate; }
+        return apply(args);
       },
       spawnWatchdogFn: (_exe, args) => {
         calls.push(['WATCHDOG', ...args]);
-        return {
-          cancel: () => {
-            watchdogCancelled = true;
-          },
-        };
+        if (options.watchdogFailure) return null;
+        return { cancel: () => { watchdogCancels++; } };
       },
     });
+    return { manager, stateFile, current, calls, switchStarted, releaseSwitch, setRestoreFailure: (v) => { failRestore = v; }, get watchdogCancels() { return watchdogCancels; } };
+  }
+  const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+  const state = (h) => JSON.parse(readFileSync(h.stateFile, 'utf8'));
+  const changes = (h) => h.calls.filter((c) => c[0] === '--audio-set-defaults' || c[0] === '--audio-restore');
 
-    const bootStatus = await mgr.initializeOnStartup();
-    const setDefaultOnBoot = calls.find((c) => c[0] === '--audio-set-defaults');
-    assert(
-      'crash recovery heals hijacked speaker and mic on startup',
-      Boolean(setDefaultOnBoot) &&
-        setDefaultOnBoot[1] === spk.id &&
-        setDefaultOnBoot[4] === mic.id &&
-        bootStatus.txSwitchedActive === false &&
-        bootStatus.speakerWasHealed === true &&
-        bootStatus.micWasHealed === true
-    );
+  // Startup/status must leave user-owned physical and virtual defaults untouched.
+  {
+    const h = makeHarness();
+    const before = JSON.stringify(h.current);
+    await h.manager.initializeOnStartup();
+    await h.manager.getStatus();
+    assert('startup and status never rewrite unowned defaults, including virtual devices', changes(h).length === 0 && JSON.stringify(h.current) === before);
+  }
 
-    // Update mock snapshot to reflect healed physical baseline
-    snapshotState = {
-      ok: true,
-      render: { console: spk, multimedia: spk, communications: spk },
-      capture: { console: mic, multimedia: mic, communications: mic },
-      bestPhysicalRender: spk,
-      bestPhysicalCapture: mic,
-      preferredVirtualMic: vbMic,
-    };
-    calls.length = 0;
+  // Restore each captured role exactly, and preserve user changes made during TX.
+  {
+    const h = makeHarness();
+    const originalRender = ids(h.current.render);
+    const originalCapture = ids(h.current.capture);
+    await h.manager.initializeOnStartup();
+    await h.manager.activateTx(virtual.name);
+    const firstState = state(h);
+    const firstWatchdogs = h.calls.filter((c) => c[0] === 'WATCHDOG').length;
+    await h.manager.activateTx(virtual.name);
+    assert('duplicate activation keeps original role targets and does not arm a second watchdog', same(ids(state(h).originalCapture), originalCapture) && h.calls.filter((c) => c[0] === 'WATCHDOG').length === firstWatchdogs);
+    assert('activation writes only capture defaults and saves each original role, including virtual', same(ids(h.current.render), originalRender) && same(ids(h.current.capture), [virtual.id, virtual.id, virtual.id]) && same(ids(firstState.originalCapture), originalCapture) && changes(h).every((c) => c.slice(1, 4).every((id) => id === '-')));
+    h.current.capture.multimedia = manual;
+    await h.manager.restore();
+    assert('normal restore keeps user changes and restores only owned roles to exact originals', same(ids(h.current.render), originalRender) && same(ids(h.current.capture), [otherVirtual.id, manual.id, mic2.id]) && state(h).txSwitchedActive === false && h.watchdogCancels > 0);
+  }
 
-    const txStatus = await mgr.activateTx('CABLE Input (VB-Audio Virtual Cable)');
-    const watchdogCall = calls.find((c) => c[0] === 'WATCHDOG');
-    const switchCall = calls.find((c) => c[0] === '--audio-set-defaults');
-    const persistedMid = JSON.parse(readFileSync(stateFile, 'utf8'));
+  // Windows may propagate a role change to another role that already had the target device.
+  {
+    const h = makeHarness();
+    h.current.capture.communications = virtual;
+    await h.manager.activateTx(virtual.name);
+    await h.manager.restore();
+    const restore = h.calls.find((args) => args[0] === '--audio-restore');
+    assert('native readback includes a role that was already using the virtual mic',
+      restore?.[6] === virtual.id && same(ids(h.current.capture), [otherVirtual.id, mic.id, virtual.id]));
+  }
 
-    assert(
-      'activateTx switches capture defaults to virtual mic while avoiding redundant speaker resets and arming watchdog',
-      txStatus.txSwitchedActive === true &&
-        persistedMid.txSwitchedActive === true &&
-        Boolean(watchdogCall) &&
-        watchdogCall[1] === '--audio-watchdog' &&
-        watchdogCall[2] === '99999' &&
-        watchdogCall[6] === mic.id &&
-        Boolean(switchCall) &&
-        switchCall[1] === '-' &&
-        switchCall[2] === '-' &&
-        switchCall[3] === '-' &&
-        switchCall[4] === vbMic.id &&
-        switchCall[5] === vbMic.id &&
-        switchCall[6] === vbMic.id
-    );
+  // Keep enough state to retry an interrupted restoration.
+  {
+    const h = makeHarness();
+    await h.manager.initializeOnStartup();
+    await h.manager.activateTx(virtual.name);
+    h.setRestoreFailure(true);
+    try { await h.manager.restore(); } catch { /* expected */ }
+    assert('failed restore preserves active recovery record and watchdog', state(h).txSwitchedActive === true && h.watchdogCancels === 0);
+    h.setRestoreFailure(false);
+    await h.manager.initializeOnStartup();
+    assert('later recovery restores original per-role defaults and clears recovery record', same(ids(h.current.capture), [otherVirtual.id, mic.id, mic2.id]) && state(h).txSwitchedActive === false);
+  }
 
-    calls.length = 0;
-    const restoredStatus = await mgr.restore();
-    const restoreCall = calls.find((c) => c[0] === '--audio-set-defaults');
-    const persistedAfter = JSON.parse(readFileSync(stateFile, 'utf8'));
+  // A close arriving while activation is in flight must wait for it and then restore.
+  {
+    const h = makeHarness({ pauseSwitch: true });
+    await h.manager.initializeOnStartup();
+    const activating = h.manager.activateTx(virtual.name);
+    await Promise.race([h.switchStarted, activating.then(() => { throw new Error('activation finished before the switch'); }), new Promise((_, reject) => setTimeout(() => reject(new Error('activation did not reach switch')), 3000))]);
+    const closing = h.manager.restore();
+    h.releaseSwitch();
+    await activating;
+    await closing;
+    assert('close queued during activation leaves the original roles restored', same(ids(h.current.capture), [otherVirtual.id, mic.id, mic2.id]) && state(h).txSwitchedActive === false);
+  }
 
-    assert(
-      'restore cancels watchdog and reverts all 6 roles to physical endpoints',
-      watchdogCancelled === true &&
-        restoredStatus.txSwitchedActive === false &&
-        persistedAfter.txSwitchedActive === false &&
-        Boolean(restoreCall) &&
-        restoreCall[1] === spk.id &&
-        restoreCall[4] === mic.id
-    );
+  // Disabling auto-management must not discard failed recovery.
+  {
+    const h = makeHarness();
+    await h.manager.initializeOnStartup();
+    await h.manager.activateTx(virtual.name);
+    h.setRestoreFailure(true);
+    try { await h.manager.setAutoManage(false); } catch { /* expected */ }
+    assert('disabling automatic routing preserves recovery record on restore failure', state(h).autoManageEnabled === false && state(h).txSwitchedActive === true);
+  }
+
+  // Fail closed before switching if durable recovery or watchdog readiness fails.
+  {
+    const h = makeHarness({ stateFile: outDir }); // writing to a directory cannot persist a state file
+    const before = JSON.stringify(h.current);
+    try { await h.manager.activateTx(virtual.name); } catch { /* expected */ }
+    assert('state persistence failure does not change any device', changes(h).length === 0 && JSON.stringify(h.current) === before);
+  }
+  {
+    const h = makeHarness({ watchdogFailure: true });
+    await h.manager.initializeOnStartup();
+    const before = JSON.stringify(h.current);
+    try { await h.manager.activateTx(virtual.name); } catch { /* expected */ }
+    assert('watchdog readiness failure does not switch any device', !h.calls.some((c) => c[0] === '--audio-set-defaults') && JSON.stringify(h.current) === before);
+  }
+
+  {
+    const h = makeHarness();
+    writeFileSync(h.stateFile, '{invalid json', 'utf8');
+    const before = JSON.stringify(h.current);
+    try { await h.manager.activateTx(virtual.name); } catch { /* expected */ }
+    assert('invalid recovery record fails closed without changing defaults', changes(h).length === 0 && JSON.stringify(h.current) === before && readFileSync(h.stateFile, 'utf8') === '{invalid json');
+  }
+
+  // A previous-version active record can only restore roles still on its virtual device.
+  {
+    const h = makeHarness();
+    writeFileSync(h.stateFile, JSON.stringify({ version: 1, autoManageEnabled: true, txSwitchedActive: true,
+      originalRender: roles(spk, spk, spk), originalCapture: roles(mic, mic2, mic), updatedAt: Date.now() }), 'utf8');
+    h.current.capture = roles(virtual, manual, virtual);
+    const renderBefore = ids(h.current.render);
+    await h.manager.initializeOnStartup();
+    assert('legacy recovery preserves manually changed capture and all render roles', same(ids(h.current.render), renderBefore) && same(ids(h.current.capture), [mic.id, manual.id, mic.id]));
   }
 
   // 3. Read-only live smoke check against native helper on Windows (--audio-snapshot)
   const nativeHelper = join(rootDir, 'electron-bin', 'talksync-driver-setup.exe');
-  if (process.platform === 'win32' && existsSync(nativeHelper)) {
+  if (process.platform === 'win32' && existsSync(nativeHelper) && !process.argv.includes('--mock-only')) {
     const raw = execFileSync(nativeHelper, ['--audio-snapshot'], {
       encoding: 'utf8',
       windowsHide: true,
@@ -214,7 +242,7 @@ try {
       Boolean(parsed && parsed.ok === true && parsed.render && parsed.capture && parsed.bestPhysicalRender && parsed.bestPhysicalCapture)
     );
   } else {
-    console.log('SKIP: native --audio-snapshot check (helper absent or non-Windows)');
+    console.log('SKIP: native --audio-snapshot check (mock-only, helper absent or non-Windows)');
   }
 
   if (failed > 0) {
