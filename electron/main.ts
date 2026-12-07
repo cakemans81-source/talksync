@@ -100,11 +100,22 @@ function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boole
   const ko = isKoreanOsLocale();
   const script = [
     "$ErrorActionPreference = 'Stop'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "$OutputEncoding = [System.Text.Encoding]::UTF8",
     "$target = $env:TALKSYNC_VERIFY_TARGET",
     "$self = $env:TALKSYNC_SELF_EXE",
-    "$sig = Get-AuthenticodeSignature -LiteralPath $target",
-    "if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) {",
-    `  Write-Error ('${ko ? '설치 파일 전자서명이 유효하지 않습니다: ' : 'Installer digital signature is invalid: '}' + $sig.Status)`,
+    "$sig = $null",
+    "for ($attempt = 1; $attempt -le 15; $attempt++) {",
+    "  try {",
+    "    $sig = Get-AuthenticodeSignature -LiteralPath $target",
+    "    break",
+    "  } catch [System.IO.IOException], [System.UnauthorizedAccessException] {",
+    "    if ($attempt -ge 15) { throw }",
+    "    Start-Sleep -Milliseconds 350",
+    "  }",
+    "}",
+    "if ($null -eq $sig -or $sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) {",
+    `  Write-Error ('${ko ? '설치 파일 전자서명이 유효하지 않습니다: ' : 'Installer digital signature is invalid: '}' + ($sig.Status))`,
     "  exit 1",
     "}",
     "$selfSig = Get-AuthenticodeSignature -LiteralPath $self",
@@ -129,7 +140,7 @@ function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boole
           TALKSYNC_VERIFY_TARGET: installerPath,
           TALKSYNC_SELF_EXE: process.execPath,
         },
-        timeout: 20000,
+        timeout: 30000,
         windowsHide: true,
       },
       (error, _stdout, stderr) => {
@@ -142,6 +153,59 @@ function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boole
       }
     );
   });
+}
+
+async function renameFileWithRetry(src: string, dest: string, maxAttempts = 10, delayMs = 250): Promise<void> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await fs.promises.rename(src, dest);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (attempt >= maxAttempts || (code !== 'EBUSY' && code !== 'EPERM' && code !== 'EACCES')) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+}
+
+async function spawnInstallerWithRetry(
+  exePath: string,
+  args: string[],
+  maxAttempts = 10,
+  delayMs = 350
+): Promise<void> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const child = spawn(exePath, args, {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.once('error', (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        });
+        child.once('spawn', () => {
+          if (settled) return;
+          settled = true;
+          child.unref();
+          resolve();
+        });
+      });
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (attempt >= maxAttempts || (code !== 'EBUSY' && code !== 'EPERM' && code !== 'EACCES')) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
 }
 
 type OverlaySubtitleItem = {
@@ -987,6 +1051,7 @@ ipcMain.handle(
     try {
       updaterDir = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'talksync-upd-'));
       tempPath = path.join(updaterDir, `TalkSync-Setup-${crypto.randomUUID()}.exe`);
+      const partPath = `${tempPath}.part`;
       sendUpdateProgress({ stage: 'downloading', percent: 0 });
 
       const res = await net.fetch(candidateUrl, {
@@ -1022,10 +1087,10 @@ ipcMain.handle(
             )
           );
         }
-        await fs.promises.writeFile(tempPath, buf);
+        await fs.promises.writeFile(partPath, buf);
       } else {
         const reader = res.body.getReader();
-        const writeStream = fs.createWriteStream(tempPath);
+        const writeStream = fs.createWriteStream(partPath);
         let receivedBytes = 0;
         let lastProgressEmit = 0;
 
@@ -1063,13 +1128,16 @@ ipcMain.handle(
 
           await new Promise<void>((resolve, reject) => {
             writeStream.once('error', reject);
-            writeStream.end(resolve);
+            writeStream.once('close', resolve);
+            writeStream.end();
           });
         } catch (streamErr) {
           writeStream.destroy();
           throw streamErr;
         }
       }
+
+      await renameFileWithRetry(partPath, tempPath);
 
       sendUpdateProgress({ stage: 'verifying', percent: 100 });
       const verifyResult = await verifyInstallerAuthenticode(tempPath);
@@ -1087,12 +1155,7 @@ ipcMain.handle(
       appAudioManager.stop();
       audioRoutingGuard.restoreSyncOnQuit();
 
-      const child = spawn(tempPath, buildSilentInnoUpdateArgs(), {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.unref();
+      await spawnInstallerWithRetry(tempPath, buildSilentInnoUpdateArgs());
 
       setTimeout(() => {
         app.quit();

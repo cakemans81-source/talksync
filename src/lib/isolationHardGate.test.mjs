@@ -370,6 +370,26 @@ try {
       'selectPreferredPhysicalDevice skips NVIDIA monitor audio when no default alias is available',
       pickedNonDisplayFallback?.deviceId === realtekOut.deviceId
     );
+
+    const vb16chOut = {
+      deviceId: 'vb-16ch-out',
+      kind: 'audiooutput',
+      label: 'CABLE In 16ch (VB-Audio Virtual Cable)',
+    };
+    const vbPref2ch = selectAutoAudioDevices([mic, vbIn], [ear, vb16chOut, vbOut]);
+    assert(
+      'selectAutoAudioDevices prefers standard 2ch CABLE Input over CABLE In 16ch when both exist',
+      vbPref2ch.mode === 'verified-vbcable' &&
+        vbPref2ch.virtualOutput?.deviceId === vbOut.deviceId &&
+        vbPref2ch.virtualInput?.deviceId === vbIn.deviceId
+    );
+    const vbFallback16ch = selectAutoAudioDevices([mic, vbIn], [ear, vb16chOut]);
+    assert(
+      'selectAutoAudioDevices supports CABLE In 16ch as verified-vbcable fallback when 2ch CABLE Input is absent',
+      vbFallback16ch.mode === 'verified-vbcable' &&
+        vbFallback16ch.virtualOutput?.deviceId === vb16chOut.deviceId &&
+        vbFallback16ch.virtualInput?.deviceId === vbIn.deviceId
+    );
   }
 
   // disabled reason helper

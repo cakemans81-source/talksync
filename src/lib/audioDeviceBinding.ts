@@ -46,8 +46,12 @@ function hasStandaloneToken(label: string, token: 'rx' | 'tx'): boolean {
 }
 
 function extractVbCableTag(label: string): string {
-  const m = normalizeLabel(label).match(/\bcable(?:-([a-z0-9]+))?\s+(?:input|output)\b/i);
+  const m = normalizeLabel(label).match(/\bcable(?:-([a-z0-9]+))?\s+(?:input|in\s+16ch|output)\b/i);
   return m?.[1]?.toLowerCase() ?? 'default';
+}
+
+function isVbCable16ChOutput(device: Pick<AudioDeviceLike, 'label'>): boolean {
+  return /\bin\s+16ch\b/i.test(normalizeLabel(device.label));
 }
 
 export function isTalkSyncDevice(device: Pick<AudioDeviceLike, 'label'>): boolean {
@@ -81,7 +85,8 @@ export function isVbCableSpeakerRx(device: AudioDeviceLike): boolean {
   return (
     device.kind === 'audiooutput' &&
     !label.includes('talksync') &&
-    /\bcable(?:-[a-z0-9]+)?\s+input\b/i.test(label) &&
+    (/\bcable(?:-[a-z0-9]+)?\s+input\b/i.test(label) ||
+      /\bcable(?:-[a-z0-9]+)?\s+in\s+16ch\b/i.test(label)) &&
     (label.includes('vb-audio') || label.includes('virtual cable'))
   );
 }
@@ -217,7 +222,9 @@ export function selectAutoAudioDevices(
     };
   }
 
-  const vbOutputs = outputs.filter(isVbCableSpeakerRx);
+  const vbOutputs = outputs
+    .filter(isVbCableSpeakerRx)
+    .sort((a, b) => Number(isVbCable16ChOutput(a)) - Number(isVbCable16ChOutput(b)));
   const vbInputs = inputs.filter(isVbCableMicrophoneTx);
   if (vbOutputs.length > 0 && vbInputs.length > 0) {
     for (const out of vbOutputs) {

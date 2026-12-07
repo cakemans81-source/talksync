@@ -121,6 +121,8 @@ function execHelper(exePath: string, args: string[]): Promise<{ code: number; st
 function runElevatedInstall(exePath: string, infPath: string): Promise<number> {
   const script = [
     "$ErrorActionPreference = 'Stop'",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "$OutputEncoding = [System.Text.Encoding]::UTF8",
     "$exe = $env:TALKSYNC_DRIVER_HELPER",
     "$inf = $env:TALKSYNC_DRIVER_INF",
     "$proc = Start-Process -FilePath $exe -ArgumentList @('--install', $inf) -Verb RunAs -Wait -PassThru -WindowStyle Hidden",

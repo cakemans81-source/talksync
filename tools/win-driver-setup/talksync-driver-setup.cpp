@@ -478,6 +478,7 @@ static bool IsVirtualAudioName(const std::wstring& name) {
     L"vb-audio",
     L"vb-cable",
     L"cable input",
+    L"cable in ",
     L"cable output",
     L"virtual",
     L"voicemeeter",
@@ -630,6 +631,7 @@ static AudioEndpointInfo PickPreferredVirtualMic(
       ContainsCaseInsensitive(preferredHint, L"vb-audio") ||
       ContainsCaseInsensitive(preferredHint, L"vb-cable") ||
       ContainsCaseInsensitive(preferredHint, L"cable input") ||
+      ContainsCaseInsensitive(preferredHint, L"cable in ") ||
       ContainsCaseInsensitive(preferredHint, L"cable output") ||
       ContainsCaseInsensitive(preferredHint, L"virtual cable");
 
