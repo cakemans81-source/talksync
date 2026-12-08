@@ -5,6 +5,7 @@ import type { CaptureTargetApp } from '@/lib/appAudioCapture';
 import { findMeetingPresetApp, meetingPresets, type MeetingPreset } from '@/lib/meetingPreset';
 import { findMeetingPresetVirtualInput } from '@/lib/audioDeviceBinding';
 import { useStudioI18n } from './StudioI18nProvider';
+import { MeetingAppIcon } from './DesktopMeetingAppPicker';
 import {
   BoltIcon,
   CheckIcon,
@@ -89,8 +90,6 @@ const presetGuidance = {
     advanced: ['번역 음성이 끊기면 노이즈 억제 수준을 낮춰 보세요.', 'If translated audio cuts out, try lowering noise suppression.'],
   },
 } satisfies Record<MeetingPreset, { name: string; profile: [string, string]; path: [string, string]; advanced: [string, string] }>;
-
-const webPresets: MeetingPreset[] = ['teams', 'discord'];
 
 export type DesktopPresetApplyResult = {
   ok: boolean;
@@ -331,8 +330,8 @@ export function MeetingMicSetupModal({
             <PlayIcon size={12} />
           </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {(isElectron ? meetingPresets : webPresets).map((mode) => (
+          <div className="grid grid-cols-3 gap-2">
+            {meetingPresets.map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -340,11 +339,12 @@ export function MeetingMicSetupModal({
                 aria-disabled={applying || undefined}
                 aria-pressed={selectedMode === mode}
                 onClick={() => void handleChooseMeetingApp(mode)}
-                className={`ts-btn justify-center px-3 py-2.5 rounded-xl border text-xs font-semibold ${
+                className={`ts-btn min-w-0 flex-col justify-center gap-1.5 px-1.5 py-3 rounded-xl border text-xs font-semibold ${
                   selectedMode === mode ? 'bg-indigo-50 border-indigo-400 text-indigo-800' : 'ts-btn-surface'
                 }`}
               >
-                {presetGuidance[mode].name}
+                <MeetingAppIcon icon={mode} />
+                <span>{mode === 'teams' ? 'Teams' : presetGuidance[mode].name}</span>
               </button>
             ))}
           </div>

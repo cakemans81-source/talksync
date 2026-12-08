@@ -23,7 +23,7 @@ function describeMeetingApp(name: CaptureTargetApp['name'], isKo: boolean) {
   };
 }
 
-function MeetingAppIcon({ icon, compact = false }: { icon?: string; compact?: boolean }) {
+export function MeetingAppIcon({ icon, compact = false }: { icon?: string; compact?: boolean }) {
   const size = compact ? 16 : 29;
   return (
     <span className={styles.logo} data-brand={icon} data-compact={compact || undefined} aria-hidden="true">
