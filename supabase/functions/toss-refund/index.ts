@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
 import { resolveServerSecret } from '../_shared/secrets.ts';
+import { reconcileTossRefund } from '../_shared/toss.ts';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -32,7 +33,9 @@ const REFUND_ERROR_MAP: Record<string, { status: number; message: string }> = {
 };
 
 type PreparedRefund = {
-  paymentId: string;
+  status: 'REFUND_PENDING' | 'CANCELED';
+  attemptId: string | null;
+  canReplay: boolean;
   orderId: string;
   paymentKey: string;
   amountKrw: number;
@@ -50,8 +53,7 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const authHeader = req.headers.get('Authorization') ?? '';
-    const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
+    const jwt = /^Bearer\s+(\S+)$/i.exec(req.headers.get('Authorization') ?? '')?.[1];
     if (!jwt) {
       return reply({ ok: false, code: 'UNAUTHORIZED', error: '로그인이 필요합니다.' }, 401);
     }
@@ -71,8 +73,8 @@ Deno.serve(async (req: Request) => {
       return reply({ ok: false, code: 'UNAUTHORIZED', error: '유효하지 않은 로그인 세션입니다.' }, 401);
     }
 
-    const body = (await req.json().catch(() => ({}))) as { paymentId?: unknown };
-    const paymentId = typeof body.paymentId === 'string' ? body.paymentId.trim() : '';
+    const body = (await req.json().catch(() => null)) as { paymentId?: unknown } | null;
+    const paymentId = typeof body?.paymentId === 'string' ? body.paymentId.trim() : '';
     if (!UUID_REGEX.test(paymentId)) {
       return reply({ ok: false, code: 'INVALID_PAYMENT_ID', error: '유효한 결제 ID가 아닙니다.' }, 400);
     }
@@ -82,8 +84,9 @@ Deno.serve(async (req: Request) => {
       return reply({ ok: false, code: 'TOSS_KEY_MISSING', error: '결제 시크릿 키가 설정되지 않았습니다.' }, 500);
     }
 
-    const { data: prepData, error: prepErr } = await supabaseAdmin.rpc('prepare_self_refund_payment', {
-      p_user_id: userData.user.id,
+    const userId = userData.user.id;
+    const { data: prepData, error: prepErr } = await supabaseAdmin.rpc('reserve_toss_refund', {
+      p_user_id: userId,
       p_payment_id: paymentId,
     });
 
@@ -94,62 +97,56 @@ Deno.serve(async (req: Request) => {
           return reply({ ok: false, code, error: info.message }, info.status);
         }
       }
-      console.error('[toss-refund] prepare_self_refund_payment failed:', msg);
+      console.error('[toss-refund] reserve refund failed', prepErr.code);
       return reply({ ok: false, code: 'REFUND_PREPARE_FAILED', error: '환불 가능 여부를 확인하지 못했습니다.' }, 500);
     }
 
     const prepared = prepData as PreparedRefund;
-    const basicToken = btoa(`${tossSecretKey}:`);
-
-    let cancelJson: Record<string, unknown> = {};
-    let cancelOk = false;
-    try {
-      const cancelRes = await fetch(
-        `https://api.tosspayments.com/v1/payments/${encodeURIComponent(prepared.paymentKey)}/cancel`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${basicToken}`,
-            'Content-Type': 'application/json',
-            'Idempotency-Key': `self-refund-${prepared.orderId}`,
-          },
-          body: JSON.stringify({
-            cancelReason: '고객 미사용 7일 이내 청약철회(전액환불)',
-          }),
-        }
-      );
-      cancelJson = (await cancelRes.json().catch(() => ({}))) as Record<string, unknown>;
-      cancelOk = cancelRes.ok || cancelJson.code === 'ALREADY_CANCELED_PAYMENT';
-    } catch (err) {
-      console.error('[toss-refund] Toss API request error:', err);
-      cancelOk = false;
-    }
-
-    if (!cancelOk) {
-      await supabaseAdmin.rpc('rollback_self_refund_payment', {
-        p_payment_id: paymentId,
-      });
-      const tossErrMsg =
-        typeof cancelJson.message === 'string' && cancelJson.message.trim()
-          ? cancelJson.message.trim()
-          : '토스페이먼츠 결제 취소에 실패해 원복되었습니다. 잠시 후 다시 시도해 주세요.';
-      return reply({ ok: false, code: 'TOSS_CANCEL_FAILED', error: tossErrMsg }, 502);
-    }
-
-    await supabaseAdmin.rpc('finalize_self_refund_payment', {
-      p_payment_id: paymentId,
-      p_raw_response: cancelJson,
-    });
-
-    return reply({
+    const pending = () => reply({ ok: true, status: 'pending' }, 202);
+    const completed = (balanceSeconds: number) => reply({
       ok: true,
+      status: 'completed',
       orderId: prepared.orderId,
       refundedAmountKrw: prepared.amountKrw,
       debitedSeconds: prepared.debitedSeconds,
-      balanceSeconds: prepared.balanceSeconds,
+      balanceSeconds,
     });
-  } catch (err) {
-    console.error('[toss-refund] unexpected error:', err);
+    if (prepared.status === 'CANCELED') return completed(prepared.balanceSeconds);
+
+    const outcome = await reconcileTossRefund(tossSecretKey, prepared, prepared.canReplay);
+    if (outcome.status === 'pending') return pending();
+
+    if (outcome.status === 'canceled') {
+      const { data, error } = await supabaseAdmin.rpc('apply_verified_toss_payment', {
+        p_snapshot: outcome.snapshot,
+        p_user_id: userId,
+      });
+      if (error || data?.status !== 'CANCELED') {
+        console.error('[toss-refund] refund reconciliation failed', error?.code);
+        return pending();
+      }
+      return completed(data.balanceSeconds);
+    }
+
+    const { data, error } = await supabaseAdmin.rpc('release_rejected_toss_refund', {
+      p_user_id: userId,
+      p_payment_id: paymentId,
+      p_attempt_id: prepared.attemptId,
+      p_snapshot: outcome.snapshot,
+    });
+    if (error) {
+      console.error('[toss-refund] refund release failed', error.code);
+      return pending();
+    }
+    if (data === 'CANCELED') {
+      // A verified cancellation won the race. A later status check can read
+      // the current ledger balance without reporting a stale release.
+      return pending();
+    }
+    if (data !== 'RELEASED') return pending();
+    return reply({ ok: false, code: 'TOSS_CANCEL_REJECTED', error: '토스에서 환불을 거절해 이용 시간이 복구되었습니다. 고객센터에 문의해 주세요.' }, 409);
+  } catch {
+    console.error('[toss-refund] unexpected error');
     return reply({ ok: false, code: 'INTERNAL_ERROR', error: '환불 처리 중 예기치 않은 오류가 발생했습니다.' }, 500);
   }
 });

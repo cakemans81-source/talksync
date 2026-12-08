@@ -1,5 +1,5 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { app, BrowserWindow, ipcMain, desktopCapturer, shell, protocol, net, screen, globalShortcut, Menu } = require('electron') as typeof import('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, protocol, net, screen, globalShortcut, Menu } = require('electron') as typeof import('electron');
 import path from 'path';
 import crypto from 'crypto';
 import { pathToFileURL } from 'url';
@@ -7,6 +7,7 @@ import fs from 'fs';
 import inspector from 'inspector';
 import { execFile, spawn } from 'child_process';
 import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
+import { isStudioFrame, isAllowedDisplayRequest } from './capturePolicy';
 import {
   AudioRoutingGuardManager,
   type AudioRoutingStatus,
@@ -30,7 +31,8 @@ import {
   DEFAULT_WINDOWS_INSTALLER_URL,
   evaluateGitHubReleasePayload,
   GITHUB_LATEST_RELEASE_API,
-  isAllowedInstallerDownloadUrl,
+  isApprovedUpdate,
+  INSTALLER_IDENTITY_FUNCTION,
   type AppUpdateCheckResult,
   type AppUpdateProgressPayload,
 } from './versionCheck';
@@ -96,7 +98,7 @@ function sendUpdateProgress(payload: AppUpdateProgressPayload): void {
   }
 }
 
-function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boolean; reason?: string }> {
+function verifyInstallerAuthenticode(installerPath: string, expectedVersion: string): Promise<{ ok: boolean; reason?: string }> {
   const ko = isKoreanOsLocale();
   const script = [
     "$ErrorActionPreference = 'Stop'",
@@ -118,14 +120,11 @@ function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boole
     `  Write-Error ('${ko ? '설치 파일 전자서명이 유효하지 않습니다: ' : 'Installer digital signature is invalid: '}' + ($sig.Status))`,
     "  exit 1",
     "}",
+    INSTALLER_IDENTITY_FUNCTION,
     "$selfSig = Get-AuthenticodeSignature -LiteralPath $self",
-    "if ($selfSig.Status -eq 'Valid' -and $null -ne $selfSig.SignerCertificate) {",
-    "  if ($sig.SignerCertificate.Thumbprint -ne $selfSig.SignerCertificate.Thumbprint -and $sig.SignerCertificate.Subject -ne $selfSig.SignerCertificate.Subject) {",
-    `    Write-Error '${ko ? '설치 파일 서명자가 현재 앱과 일치하지 않습니다.' : 'Installer signer does not match the running application.'}'`,
-    "    exit 1",
-    "  }",
-    "} elseif ($sig.SignerCertificate.Subject -notmatch 'IRU Inc\\.') {",
-    `  Write-Error '${ko ? '허용되지 않은 게시자 서명입니다.' : 'Untrusted installer publisher signature.'}'`,
+    "$actualVersion = (Get-Item -LiteralPath $target).VersionInfo.FileVersion",
+    "if (-not (Test-TalkSyncInstallerIdentity $sig.Status $sig.SignerCertificate.Thumbprint $selfSig.Status $selfSig.SignerCertificate.Thumbprint $actualVersion $env:TALKSYNC_EXPECTED_VERSION)) {",
+    "  Write-Error 'Installer signer or file version does not match the verified release.'",
     "  exit 1",
     "}",
   ].join('\n');
@@ -139,6 +138,7 @@ function verifyInstallerAuthenticode(installerPath: string): Promise<{ ok: boole
           ...process.env,
           TALKSYNC_VERIFY_TARGET: installerPath,
           TALKSYNC_SELF_EXE: process.execPath,
+          TALKSYNC_EXPECTED_VERSION: expectedVersion,
         },
         timeout: 30000,
         windowsHide: true,
@@ -560,24 +560,46 @@ function createWindow(): void {
     mainWindow?.show();
   });
 
-  // 마이크 / 음성인식 / 오디오 출력 장치 선택 권한 허용 (신뢰된 앱 오리진 한정)
-  mainWindow.webContents.session.setPermissionRequestHandler((wc, permission, callback) => {
-    const allowed = ['microphone', 'media', 'audioCapture', 'speechRecognition', 'speaker-selection'];
-    callback(isTrustedAppUrl(wc.getURL(), isDev) && allowed.includes(permission));
+  const studioFrame = (frame: Electron.WebFrameMain | null): boolean => {
+    return !!mainWindow && !mainWindow.isDestroyed() &&
+      isStudioFrame(frame, mainWindow.webContents.mainFrame, isDev);
+  };
+  const session = mainWindow.webContents.session;
+  session.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const trusted = wc === mainWindow?.webContents && details.isMainFrame && studioFrame(wc.mainFrame)
+      && details.requestingUrl === wc.mainFrame.url;
+    const media = permission === 'media' && 'mediaTypes' in details &&
+      !!details.mediaTypes?.length && details.mediaTypes.every((type) => type === 'audio');
+    callback(trusted && (media || permission === 'speaker-selection' || permission === 'display-capture'));
   });
-  mainWindow.webContents.session.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
-    const allowed = ['microphone', 'media', 'audioCapture', 'speechRecognition', 'speaker-selection'];
-    if (!requestingOrigin) return allowed.includes(permission);
-    return isTrustedAppUrl(requestingOrigin, isDev) && allowed.includes(permission);
+  session.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+    const trusted = !!wc && wc === mainWindow?.webContents && details.isMainFrame &&
+      studioFrame(wc.mainFrame) && isTrustedAppUrl(requestingOrigin, isDev);
+    return trusted && ((permission === 'media' && details.mediaType === 'audio') ||
+      permission === 'speaker-selection' || permission === 'display-capture');
   });
-
-  mainWindow.webContents.session.setDevicePermissionHandler(() => true);
-
-  // Electron 27+: getUserMedia({ chromeMediaSource:'desktop' }) 허용
-  mainWindow.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
-    desktopCapturer.getSources({ types: ['screen'] }).then((sources) => {
-      callback({ video: sources[0], audio: 'loopback' });
-    }).catch(() => callback({}));
+  session.setDevicePermissionHandler(() => false);
+  session.setDisplayMediaRequestHandler((request, callback) => {
+    if (!mainWindow || mainWindow.isDestroyed() || !isAllowedDisplayRequest(
+      request.frame, mainWindow.webContents.mainFrame, isDev, request.securityOrigin,
+      request.userGesture, request.videoRequested,
+    )) return callback({});
+    const frame = request.frame;
+    void (async () => {
+      const sources = await desktopCapturer.getSources({ types: request.audioRequested ? ['screen'] : ['screen', 'window'] });
+      if (!sources.length || !mainWindow || !studioFrame(frame)) return callback({});
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: 'question',
+        title: 'TalkSync',
+        message: request.audioRequested ? '공유할 화면을 선택하세요. 전체 시스템 오디오가 함께 공유됩니다.' : '공유할 화면 또는 창을 선택하세요.',
+        buttons: [...sources.map((source) => source.name), '취소'],
+        cancelId: sources.length,
+        defaultId: sources.length,
+        noLink: true,
+      });
+      if (!studioFrame(frame) || result.response >= sources.length) return callback({});
+      callback({ video: sources[result.response], ...(request.audioRequested ? { audio: 'loopback' as const } : {}) });
+    })().catch(() => callback({}));
   });
 
   mainWindow.on('closed', () => {
@@ -698,12 +720,7 @@ app.on('activate', () => {
 });
 
 // ── desktopCapturer: 시스템 오디오 소스 ID 반환 ──────────────────
-ipcMain.handle('get-system-audio-source-id', async (event): Promise<string | null> => {
-  if (!assertTrustedSender(event)) return null;
-  const sources = await desktopCapturer.getSources({ types: ['screen'] });
-  const screenSource = sources.find((s) => s.id.startsWith('screen:')) ?? sources[0];
-  return screenSource?.id ?? null;
-});
+ipcMain.handle('get-system-audio-source-id', async () => null);
 
 // ── Windows WASAPI 앱별(PID) 오디오 캡처 IPC ────────────────────
 ipcMain.handle('app-audio:list', async (event) => {
@@ -713,13 +730,14 @@ ipcMain.handle('app-audio:list', async (event) => {
   return listCaptureApps(getAudioCaptureExePath(), process.pid);
 });
 
-ipcMain.handle('app-audio:start', async (event, pid: number) => {
+ipcMain.handle('app-audio:start', async (event, pid: number, creationTime: string) => {
   if (!assertTrustedSender(event)) {
     return { ok: false, reason: 'Untrusted IPC sender' };
   }
   return appAudioManager.start(
     getAudioCaptureExePath(),
     pid,
+    creationTime,
     (chunk) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('app-audio:chunk', chunk);
@@ -969,7 +987,7 @@ ipcMain.on('open-external', (event, url: string) => {
 
 // ── Cold-Start 딥링크 1회 소비 ───────────────────────────────────
 ipcMain.handle('auth:consume-pending-deeplink', async (event): Promise<string | null> => {
-  if (!assertTrustedSender(event)) return null;
+  if (event.sender !== mainWindow?.webContents || !assertTrustedSender(event)) return null;
   const link = pendingDeepLink;
   pendingDeepLink = null;
   return link && isValidTalkSyncDeepLink(link) ? link : null;
@@ -1028,12 +1046,12 @@ ipcMain.handle(
       };
     }
 
-    const candidateUrl =
-      typeof requestedUrl === 'string' && isAllowedInstallerDownloadUrl(requestedUrl)
-        ? requestedUrl
-        : cachedUpdateResult?.downloadUrl && isAllowedInstallerDownloadUrl(cachedUpdateResult.downloadUrl)
-          ? cachedUpdateResult.downloadUrl
-          : DEFAULT_WINDOWS_INSTALLER_URL;
+    const release = cachedUpdateResult;
+    if (!isApprovedUpdate(app.getVersion(), release, requestedUrl)) {
+      return { ok: false, reason: 'No verified newer release is available. Check for updates first.' };
+    }
+    if (!release?.latestVersion) return { ok: false, reason: 'Release version is missing.' };
+    const candidateUrl = release.downloadUrl;
 
     updateInProgress = true;
     let updaterDir: string | null = null;
@@ -1140,7 +1158,7 @@ ipcMain.handle(
       await renameFileWithRetry(partPath, tempPath);
 
       sendUpdateProgress({ stage: 'verifying', percent: 100 });
-      const verifyResult = await verifyInstallerAuthenticode(tempPath);
+      const verifyResult = await verifyInstallerAuthenticode(tempPath, release.latestVersion);
       if (!verifyResult.ok) {
         return await failUpdate(
           verifyResult.reason ||

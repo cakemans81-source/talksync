@@ -6,7 +6,6 @@ import { loadTossPayments } from '@tosspayments/tosspayments-sdk';
 import { BusinessFooter } from '@/components/common/BusinessFooter';
 import {
   TIME_PASS_PLANS,
-  buildTossOrderId,
   formatRemainingTime,
   formatSignedDuration,
   type TimePassPlanId,
@@ -19,6 +18,7 @@ import {
 import { launchDesktopAppWithHandoff } from '@/lib/desktopAuthHandoff';
 import { getSupabaseClient } from '@/lib/supabase';
 import {
+  createTossOrder,
   fetchMyBillingHistory,
   fetchOrInitWallet,
   getWebBillingUrl,
@@ -39,6 +39,7 @@ const LEDGER_LABELS: Record<string, string> = {
 
 const PAYMENT_STATUS_LABELS: Record<string, string> = {
   DONE: '결제 완료',
+  REFUND_PENDING: '환불 확인 중',
   CANCELED: '결제 취소',
   PARTIAL_CANCELED: '부분 취소',
   ABORTED: '승인 실패',
@@ -63,6 +64,7 @@ export default function BillingPage() {
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [refundPending, setRefundPending] = useState(false);
   const [confirmRefundId, setConfirmRefundId] = useState<string | null>(null);
   const [refundingId, setRefundingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -230,20 +232,25 @@ export default function BillingPage() {
 
     try {
       const tossPayments = await loadTossPayments(tossClientKey);
+      const order = await createTossOrder(plan.id, userId);
+      if (!order.ok) throw new Error(order.error);
+      const { data: { session } } = await getSupabaseClient().auth.getSession();
+      if (session?.user.id !== userId) {
+        throw new Error('로그인 계정이 변경되었습니다. 결제 페이지를 새로고침해 주세요.');
+      }
       const payment = tossPayments.payment({ customerKey: userId });
-      const orderId = buildTossOrderId(plan.id, userId);
-      const fromQuery = fromDesktop ? '&from=desktop' : '';
+      const fromQuery = fromDesktop ? '?from=desktop' : '';
 
       await payment.requestPayment({
         method: 'CARD',
         amount: {
           currency: 'KRW',
-          value: plan.priceKrw,
+          value: order.amountKrw,
         },
-        orderId,
-        orderName: plan.name,
-        successUrl: `${window.location.origin}/billing/success?planId=${plan.id}${fromQuery}`,
-        failUrl: `${window.location.origin}/billing/fail?planId=${plan.id}${fromQuery}`,
+        orderId: order.orderId,
+        orderName: order.orderName,
+        successUrl: `${window.location.origin}/billing/success${fromQuery}`,
+        failUrl: `${window.location.origin}/billing/fail${fromQuery}`,
         customerEmail: userEmail ?? undefined,
         card: {
           useEscrow: false,
@@ -261,6 +268,7 @@ export default function BillingPage() {
   async function handleSelfRefund(item: PaymentHistoryItem) {
     setError(null);
     setSuccessMessage(null);
+    setRefundPending(false);
     setRefundingId(item.id);
     const res = await requestSelfRefund(item.id);
     setRefundingId(null);
@@ -268,12 +276,17 @@ export default function BillingPage() {
 
     if (!res.ok) {
       setError(res.error);
+      await reloadWalletAndHistory();
       return;
     }
 
-    setSuccessMessage(
-      `결제 취소가 완료되어 ${item.amountKrw.toLocaleString('ko-KR')}원 전액 환불 처리되었습니다.`
-    );
+    if (res.status === 'pending') {
+      setRefundPending(true);
+    } else {
+      setSuccessMessage(
+        `결제 취소가 완료되어 ${res.refundedAmountKrw.toLocaleString('ko-KR')}원 전액 환불 처리되었습니다.`
+      );
+    }
     await reloadWalletAndHistory();
   }
 
@@ -331,13 +344,19 @@ export default function BillingPage() {
         </div>
 
         {successMessage && (
-          <div className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
+          <div role="status" className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
             {successMessage}
           </div>
         )}
 
+        {refundPending && (
+          <div role="status" className="mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-sm text-amber-800">
+            환불 결과를 확인 중입니다. 결제 내역에서 환불 상태를 다시 확인할 수 있습니다.
+          </div>
+        )}
+
         {error && (
-          <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-sm text-red-700">
+          <div role="alert" className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-sm text-red-700">
             {error}
           </div>
         )}
@@ -597,6 +616,16 @@ export default function BillingPage() {
                               >
                                 매출전표 ↗
                               </a>
+                            )}
+                            {item.status === 'REFUND_PENDING' && (
+                              <button
+                                type="button"
+                                disabled={refundingId === item.id}
+                                onClick={() => void handleSelfRefund(item)}
+                                className="text-[11px] font-medium text-indigo-600 hover:underline disabled:text-zinc-400 mt-0.5"
+                              >
+                                {refundingId === item.id ? '확인 중...' : '환불 상태 확인'}
+                              </button>
                             )}
                             {item.canSelfRefund && (
                               confirmRefundId === item.id ? (

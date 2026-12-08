@@ -4,8 +4,6 @@ import { resolveServerSecret } from '../_shared/secrets.ts';
 
 const SUMMARY_MODEL_ID = 'gemini-3.8-flash';
 const MAX_PROMPT_LENGTH = 45000;
-const MAX_REQUESTS_PER_MINUTE = 3;
-const MAX_REQUESTS_PER_HOUR = 10;
 
 function extractInteractionText(payload: unknown): string {
   if (!payload || typeof payload !== 'object') return '';
@@ -105,12 +103,10 @@ Deno.serve(async (req: Request) => {
 
     const userId = userData.user.id;
     const nowMs = Date.now();
-    const oneMinuteAgo = new Date(nowMs - 60_000).toISOString();
-    const oneHourAgo = new Date(nowMs - 3_600_000).toISOString();
     const twentyFourHoursAgo = new Date(nowMs - 86_400_000).toISOString();
 
     // 1. 이용 권한 확인 (관리자, 잔액 보유자, 유료 구매 이력자, 최근 24시간 통역 세션 이력자만 허용)
-    const [adminRes, walletRes, recentHoldRes, minRateRes, hourRateRes] = await Promise.all([
+    const [adminRes, walletRes, recentHoldRes] = await Promise.all([
       supabaseAdmin.from('admin_users').select('user_id').eq('user_id', userId).maybeSingle(),
       supabaseAdmin
         .from('wallets')
@@ -124,17 +120,11 @@ Deno.serve(async (req: Request) => {
         .gte('started_at', twentyFourHoursAgo)
         .limit(1)
         .maybeSingle(),
-      supabaseAdmin
-        .from('summary_usage_logs')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .gte('created_at', oneMinuteAgo),
-      supabaseAdmin
-        .from('summary_usage_logs')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .gte('created_at', oneHourAgo),
     ]);
+
+    if (adminRes.error || walletRes.error || recentHoldRes.error) {
+      return jsonResponse({ ok: false, code: 'ENTITLEMENT_UNAVAILABLE' }, 503, req);
+    }
 
     const isAdmin = Boolean(adminRes.data);
     const balanceSeconds = Number(walletRes.data?.balance_seconds ?? 0);
@@ -153,22 +143,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 2. 사용자별 단기 호출 빈도 제한 (분당 3회 / 시간당 10회)
-    if (
-      (minRateRes.count ?? 0) >= MAX_REQUESTS_PER_MINUTE ||
-      (hourRateRes.count ?? 0) >= MAX_REQUESTS_PER_HOUR
-    ) {
-      return jsonResponse(
-        {
-          ok: false,
-          code: 'RATE_LIMIT_EXCEEDED',
-          error: 'AI 요약 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.',
-        },
-        429,
-        req
-      );
-    }
-
     const geminiApiKey = await resolveServerSecret(supabaseAdmin, serviceRoleKey, 'GEMINI_API_KEY');
     if (!geminiApiKey) {
       return jsonResponse(
@@ -183,10 +157,11 @@ Deno.serve(async (req: Request) => {
     }
 
     // 감사 로그 기록 후 Gemini 호출
-    await supabaseAdmin.from('summary_usage_logs').insert({
-      user_id: userId,
-      prompt_chars: prompt.length,
+    const { data: reserved, error: reserveError } = await supabaseAdmin.rpc('reserve_summary_request', {
+      p_user_id: userId, p_prompt_chars: prompt.length,
     });
+    if (reserveError) return jsonResponse({ ok: false, code: 'QUOTA_UNAVAILABLE' }, 503, req);
+    if (reserved !== true) return jsonResponse({ ok: false, code: 'RATE_LIMIT_EXCEEDED', error: 'AI summary request limit reached.' }, 429, req);
 
     const geminiRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
       method: 'POST',
@@ -202,8 +177,7 @@ Deno.serve(async (req: Request) => {
     });
 
     if (!geminiRes.ok) {
-      const errBody = await geminiRes.text().catch(() => '');
-      console.error('[summarize-transcript] Gemini error:', geminiRes.status, errBody.slice(0, 300));
+      console.error('[summarize-transcript] Gemini error:', geminiRes.status);
       return jsonResponse(
         {
           ok: false,
