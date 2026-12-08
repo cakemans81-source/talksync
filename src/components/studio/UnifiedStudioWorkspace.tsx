@@ -679,20 +679,19 @@ export function UnifiedStudioWorkspace({
           >
             {/* 상단 RX 제어 바 */}
             <div className="p-3 bg-white/95 border-b border-zinc-200/80 space-y-2 shrink-0">
-              {(isElectron || (hasRxSource && dubbingEnabled)) && (
-                <div className={isElectron ? 'min-h-10' : undefined}>
-                  {dubbingEnabled && (
-                    <SourceVolumeControlBar
-                      volumePercent={sourceVolumePercent}
-                      muted={sourceMuted}
-                      accent="emerald"
-                      unsupportedHint={rxUnsupportedVolumeHint}
-                      onToggleMute={onToggleSourceMute}
-                      onChangeVolume={onSourceVolumeChange}
-                    />
-                  )}
-                </div>
-              )}
+              <div className="min-h-10">
+                {dubbingEnabled && (
+                  <SourceVolumeControlBar
+                    volumePercent={sourceVolumePercent}
+                    muted={sourceMuted}
+                    accent="emerald"
+                    disabled={!isElectron && !hasRxSource}
+                    unsupportedHint={rxUnsupportedVolumeHint}
+                    onToggleMute={onToggleSourceMute}
+                    onChangeVolume={onSourceVolumeChange}
+                  />
+                )}
+              </div>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
                   <DubbingModeToggle
@@ -952,7 +951,6 @@ export function UnifiedStudioWorkspace({
           >
             {/* 상단 TX 제어 바 */}
             <div className="p-3 bg-white/95 border-b border-zinc-200/80 space-y-2 shrink-0">
-              {!isElectron && (viewMode === 'timeline' || txItems.length > 0 || txLiveOrConnecting) && meetingMicButton}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
                   <select

@@ -12,6 +12,7 @@ export function SourceVolumeControlBar({
   muted,
   accent,
   embedded = false,
+  disabled = false,
   unsupportedHint,
   onToggleMute,
   onChangeVolume,
@@ -20,6 +21,7 @@ export function SourceVolumeControlBar({
   muted: boolean;
   accent: 'blue' | 'emerald';
   embedded?: boolean;
+  disabled?: boolean;
   unsupportedHint?: string;
   onToggleMute: () => void;
   onChangeVolume: (percent: number) => void;
@@ -55,6 +57,7 @@ export function SourceVolumeControlBar({
     >
       <button
         type="button"
+        disabled={disabled}
         onClick={onToggleMute}
         title={
           isMuted
@@ -87,13 +90,14 @@ export function SourceVolumeControlBar({
         </span>
         <input
           type="range"
+          disabled={disabled}
           min={0}
           max={100}
           step={5}
           value={effectivePercent}
           onChange={(e) => onChangeVolume(Number(e.target.value))}
           aria-label={isKo ? '원본 음성 볼륨 조절' : 'Adjust original audio volume'}
-          className={`flex-1 min-w-[72px] h-1.5 rounded-lg cursor-pointer ${sliderAccent}`}
+          className={`flex-1 min-w-0 h-1.5 rounded-lg cursor-pointer disabled:cursor-default disabled:opacity-50 ${sliderAccent}`}
         />
         <span className="text-[11px] font-semibold tabular-nums text-zinc-700 w-9 text-right shrink-0">
           {effectivePercent}%

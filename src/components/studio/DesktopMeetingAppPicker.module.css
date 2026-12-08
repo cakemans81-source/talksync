@@ -9,6 +9,7 @@
 }
 
 .header,
+.webHeader,
 .heading,
 .controls,
 .appHead {
@@ -16,7 +17,8 @@
   align-items: center;
 }
 
-.header {
+.header,
+.webHeader {
   justify-content: space-between;
   gap: 10px;
 }
@@ -83,7 +85,8 @@
 }
 
 .controls button:focus-visible,
-.card:has(input:focus-visible) {
+.card:has(input:focus-visible),
+.webCard:focus-visible {
   outline: 2px solid #006843;
   outline-offset: 2px;
 }
@@ -135,7 +138,8 @@
   border-color: #93b5a6;
 }
 
-.card:has(input:checked) {
+.card:has(input:checked),
+.webCard[data-connected] {
   border-color: #09865d;
   box-shadow: inset 0 0 0 1px #09865d;
 }
@@ -170,13 +174,15 @@
   visibility: hidden;
 }
 
-.card input:checked + .check {
+.card input:checked + .check,
+.webCard[data-connected] .check {
   border-color: #0a8058;
   background: #0a8058;
   color: white;
 }
 
-.card input:checked + .check svg {
+.card input:checked + .check svg,
+.webCard[data-connected] .check svg {
   visibility: visible;
 }
 
@@ -259,6 +265,33 @@
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
+}
+
+.webHeader {
+  flex-wrap: wrap;
+}
+
+.webStop {
+  padding-inline: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.webCard {
+  width: min(100%, 270px);
+  margin-block: 14px 8px;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.webCard:disabled {
+  cursor: default;
+}
+
+.webCard:disabled:not([data-connected]) {
+  background: #f8faf9;
+  border-color: #d8e2dd;
 }
 
 @media (max-width: 850px) {

@@ -189,7 +189,7 @@ export function StudioHeader({
 
       {/* 우측: 마이크 설정 · 잔여시간/키 · 자막창 · UI언어 · 설정 */}
       <div className="flex items-center gap-2 flex-wrap">
-        {isElectron && onOpenMeetingMicModal && (
+        {onOpenMeetingMicModal && (
           <button
             type="button"
             onClick={onOpenMeetingMicModal}

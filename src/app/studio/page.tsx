@@ -32,6 +32,7 @@ import {
   type DesktopPresetApplyResult,
 } from '@/components/studio/MeetingMicSetupModal';
 import { DesktopMeetingAppPicker } from '@/components/studio/DesktopMeetingAppPicker';
+import sourcePickerStyles from '@/components/studio/DesktopMeetingAppPicker.module.css';
 import { UnifiedStudioWorkspace } from '@/components/studio/UnifiedStudioWorkspace';
 import type { AppAudioSelection } from '@/hooks/useAppAudioCapture';
 import {
@@ -75,7 +76,8 @@ import {
   CheckIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  GlobeIcon,
+  HeadphonesWaveIcon,
+  WindowOverlayIcon,
 } from '@/components/studio/StudioIcons';
 import { StudioLoginModal } from '@/components/studio/StudioLoginModal';
 import { StudioSettingsModal, type StudioSettingsTab } from '@/components/studio/StudioSettingsModal';
@@ -1503,6 +1505,19 @@ function StudioPageContent({ userId }: { userId: string }) {
   const isAnyChannelReady = isRxTranslatingReady || isTxTransmittingReady;
   const hasSharedTabAudio = browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack;
   const isSelectingTab = browserTabAudio.state === 'selecting';
+  const canShareTabAudio = isElectron === false && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  const tabShareAction = hasSharedTabAudio
+    ? isKo ? '탭 변경' : 'Change Tab'
+    : isKo ? '탭 소리 연결' : 'Connect Tab Audio';
+  const tabSourceStatus = isSelectingTab
+    ? isKo ? '브라우저 공유 창에서 선택을 기다리는 중입니다.' : 'Waiting for your selection in the browser share dialog.'
+    : !canShareTabAudio
+      ? isKo ? '이 브라우저에서는 탭 오디오 공유를 사용할 수 없습니다.' : 'Tab audio sharing is unavailable in this browser.'
+      : hasSharedTabAudio
+        ? isKo ? '오디오가 연결되었습니다.' : 'Audio connected.'
+        : isKo
+          ? '브라우저 공유 창에서 탭을 고르고 ‘탭 오디오 공유’를 켜 주세요.'
+          : 'In the browser share dialog, select a tab and turn on Share tab audio.';
   const tabShareDisabled =
     isSelectingTab || isRxActive || isRxPreparingOrConnecting || browserTabRx.panelLiveState === 'stopping';
 
@@ -2242,44 +2257,6 @@ function StudioPageContent({ userId }: { userId: string }) {
           </div>
         )}
 
-        {/* 웹 브라우저 안내 배너 */}
-        {isElectron === false && (
-          <div className="px-5 py-2 bg-indigo-50/85 border-b border-indigo-200/70 flex items-center justify-between gap-3 flex-wrap text-xs text-indigo-950">
-            <span className="inline-flex items-center gap-2">
-              <GlobeIcon size={14} className="text-indigo-600" />
-              <span>
-                {isKo ? (
-                  <>
-                    <strong>웹 스튜디오</strong> (브라우저 탭·마이크 통역 지원) · PC용 WeChat·Teams 무드라이버 분리 캡처와 투명 자막 오버레이는 데스크톱 앱에서 제공됩니다.
-                  </>
-                ) : (
-                  <>
-                    <strong>Web Studio</strong> (Browser tab & mic translation) · Per-app driver-free capture (WeChat/Teams) and floating subtitle overlay are included in the Desktop App.
-                  </>
-                )}
-              </span>
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              {userId && (
-                <button
-                  type="button"
-                  onClick={() => void launchDesktopAppWithHandoff({ onNotice: setLiveToast })}
-                  className="ts-btn ts-btn-primary font-semibold px-3 py-1 rounded-lg"
-                >
-                  {isKo ? '데스크톱 앱으로 열기 (로그인 유지)' : 'Open Desktop App (Keep Sign-In)'}
-                </button>
-              )}
-              <a
-                href={WINDOWS_INSTALLER_URL}
-                className="ts-btn ts-btn-surface font-semibold px-2.5 py-1 rounded-lg text-indigo-700"
-              >
-                <DownloadIcon size={12} />
-                <span>{isKo ? 'Windows 앱 다운로드' : 'Download Windows App'}</span>
-              </a>
-            </div>
-          </div>
-        )}
-
         {/* ── 2박스 통합 워크스페이스: 왼쪽 [상대방 듣기 RX] + 언어 | 오른쪽 [내 말 보내기 TX] + 언어 ── */}
         <main className="flex-1 min-h-0 px-4 sm:px-6 pt-3 pb-2 flex flex-col">
           <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-2">
@@ -2296,58 +2273,64 @@ function StudioPageContent({ userId }: { userId: string }) {
               />
             )}
             {isElectron === false && (
-              <section
-                aria-labelledby="studio-tab-source-heading"
-                className="shrink-0 rounded-[17px] border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-emerald-50 px-4 py-3.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex min-w-0 grow items-center gap-3">
-                    <div aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-700 text-white">
-                      <GlobeIcon size={20} />
-                    </div>
+              <section aria-labelledby="studio-tab-source-heading" className={sourcePickerStyles.picker}>
+                <div className={sourcePickerStyles.webHeader}>
+                  <div className={sourcePickerStyles.heading}>
+                    <span className={sourcePickerStyles.headingIcon} aria-hidden="true">
+                      <HeadphonesWaveIcon size={21} />
+                    </span>
                     <div className="min-w-0">
-                      <h2 id="studio-tab-source-heading" className="text-lg font-bold leading-tight text-zinc-900">
-                        {isKo ? '통역할 탭' : 'Tab to interpret'}
-                      </h2>
-                      <div role="status" className="mt-1 text-xs leading-relaxed text-zinc-700">
-                        {hasSharedTabAudio ? (
-                          <span className="block break-words font-semibold text-emerald-800">
-                            {isKo ? '연결됨 · ' : 'Connected · '}
-                            {browserTabAudio.sourceLabel || (isKo ? '공유 오디오' : 'Shared audio')}
-                          </span>
-                        ) : isSelectingTab ? (
-                          isKo ? '브라우저 공유 창에서 선택을 기다리는 중입니다.' : 'Waiting for your selection in the browser share dialog.'
-                        ) : (
-                          isKo
-                            ? '브라우저 공유 창에서 통역할 탭을 고르고 ‘탭 오디오 공유’를 켜 주세요.'
-                            : 'In the browser share dialog, choose a tab and turn on Share tab audio.'
-                        )}
-                      </div>
+                      <h2 id="studio-tab-source-heading">{isKo ? '통역할 탭' : 'Tab to interpret'}</h2>
+                      <p id="studio-tab-source-status" role="status">{tabSourceStatus}</p>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={browserTabRx.startCapture}
-                      disabled={tabShareDisabled}
-                      className="ts-btn ts-btn-emerald min-h-9 rounded-xl px-3.5 text-xs font-semibold"
-                    >
-                      {hasSharedTabAudio
-                        ? isKo ? '탭 변경' : 'Change Tab'
-                        : isKo ? '탭 소리 연결' : 'Connect Tab Audio'}
-                    </button>
-                    {hasSharedTabAudio && (
+                  {hasSharedTabAudio && (
+                    <div className={sourcePickerStyles.controls}>
                       <button
                         type="button"
                         onClick={browserTabRx.stopCapture}
                         disabled={tabShareDisabled}
-                        className="ts-btn ts-btn-surface min-h-9 rounded-xl px-3.5 text-xs font-semibold"
+                        className={sourcePickerStyles.webStop}
                       >
                         {isKo ? '탭 공유 해제' : 'Stop Tab Sharing'}
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
+                <button
+                  type="button"
+                  onClick={browserTabRx.startCapture}
+                  disabled={tabShareDisabled || !canShareTabAudio}
+                  aria-labelledby="studio-tab-source-action"
+                  aria-describedby="studio-tab-source-status studio-tab-source-details"
+                  className={`${sourcePickerStyles.card} ${sourcePickerStyles.webCard}`}
+                  data-connected={hasSharedTabAudio || undefined}
+                  aria-busy={isSelectingTab}
+                >
+                  <span className={sourcePickerStyles.check} aria-hidden="true"><CheckIcon size={11} /></span>
+                  <span className={sourcePickerStyles.appHead}>
+                    <span className={sourcePickerStyles.logo} aria-hidden="true"><WindowOverlayIcon size={22} /></span>
+                    <span className={sourcePickerStyles.appIdentity}>
+                      <strong>
+                        {hasSharedTabAudio && browserTabAudio.isSystemLoopback
+                          ? isKo ? '공유 오디오' : 'Shared audio'
+                          : isKo ? '브라우저 탭' : 'Browser tab'}
+                      </strong>
+                      <small id="studio-tab-source-action">{tabShareAction}</small>
+                    </span>
+                  </span>
+                  <span className={sourcePickerStyles.caption}>
+                    <span
+                      id="studio-tab-source-details"
+                      className={sourcePickerStyles.windowTitle}
+                      title={hasSharedTabAudio ? browserTabAudio.sourceLabel : undefined}
+                    >
+                      {hasSharedTabAudio
+                        ? browserTabAudio.sourceLabel || (isKo ? '공유 오디오' : 'Shared audio')
+                        : isKo ? '연결된 탭 없음' : 'No tab connected'}
+                    </span>
+                  </span>
+                </button>
                 {browserTabAudio.error && (
                   <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">
                     {browserTabAudio.error}
@@ -2479,7 +2462,27 @@ function StudioPageContent({ userId }: { userId: string }) {
                   ? '상대방 듣기 + 내 말 보내기 동시 사용 시에도 시간 이용권은 1배율로만 차감됩니다.'
                   : 'Running both Listen (Rx) and Speak (Tx) simultaneously still bills at 1x rate.'}
               </span>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {isElectron === false && (
+                  <>
+                    {userId && (
+                      <button
+                        type="button"
+                        onClick={() => void launchDesktopAppWithHandoff({ onNotice: setLiveToast })}
+                        className="ts-btn ts-btn-surface rounded-md px-2 py-1 text-indigo-700"
+                      >
+                        {isKo ? '데스크톱 앱으로 열기 (로그인 유지)' : 'Open Desktop App (Keep Sign-In)'}
+                      </button>
+                    )}
+                    <a
+                      href={WINDOWS_INSTALLER_URL}
+                      className="ts-btn ts-btn-surface rounded-md px-2 py-1 text-indigo-700"
+                    >
+                      <DownloadIcon size={12} />
+                      <span>{isKo ? 'Windows 앱 다운로드' : 'Download Windows App'}</span>
+                    </a>
+                  </>
+                )}
                 <span className="font-mono tabular-nums text-zinc-400">
                   TalkSync v{displayAppVersion}
                 </span>
