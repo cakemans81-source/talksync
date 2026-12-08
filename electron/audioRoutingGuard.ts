@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from 'child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -27,6 +27,8 @@ export type AudioRoutingPersistedState = {
   version: 1;
   autoManageEnabled: boolean;
   txSwitchedActive: boolean;
+  switchedCaptureId?: string;
+  watchdogPid?: number;
   originalRender?: AudioRoleSet;
   originalCapture?: AudioRoleSet;
   updatedAt: number;
@@ -144,17 +146,6 @@ export function resolveCleanPhysicalRoles(
   return { roles, needsHeal };
 }
 
-function buildRoleArgs(render: AudioRoleSet, capture: AudioRoleSet): string[] {
-  return [
-    render.console.id || '-',
-    render.multimedia.id || '-',
-    render.communications.id || '-',
-    capture.console.id || '-',
-    capture.multimedia.id || '-',
-    capture.communications.id || '-',
-  ];
-}
-
 function defaultExecHelper(
   exePath: string,
   args: string[]
@@ -177,49 +168,62 @@ function defaultExecHelper(
   });
 }
 
-function defaultExecHelperSync(exePath: string, args: string[]): void {
-  execFileSync(exePath, args, { timeout: 3000, windowsHide: true });
-}
-
 type WatchdogHandle = {
-  cancel: () => void;
+  cancel: () => void | Promise<void>;
+  pid?: number;
+  onLost?: (handler: () => void) => void;
 };
 
-function defaultSpawnWatchdog(exePath: string, args: string[]): WatchdogHandle | null {
-  try {
-    const child: ChildProcess = spawn(exePath, args, {
-      stdio: ['pipe', 'ignore', 'ignore'],
-      windowsHide: true,
-      detached: true,
+async function defaultSpawnWatchdog(exePath: string, args: string[]): Promise<WatchdogHandle | null> {
+  const child: ChildProcessWithoutNullStreams = spawn(exePath, args, {
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: true,
+  });
+  let cancelled = false;
+  let lost = false;
+  let lostHandler: (() => void) | undefined;
+  const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
+  child.once('exit', () => {
+    lost = true;
+    if (!cancelled) lostHandler?.();
+  });
+  child.stdin.on('error', () => {});
+  child.stderr.resume();
+  // READY means the helper holds an actual parent process handle.
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => finish(false), 4000);
+    let settled = false;
+    let line = '';
+    function cancel() {
+      cancelled = true;
+      if (child.stdin.writable) child.stdin.end('CANCEL\n');
+      return new Promise<void>((done, reject) => {
+        const deadline = setTimeout(() => reject(new Error('Audio watchdog did not exit.')), 3000);
+        void closed.then(() => { clearTimeout(deadline); done(); });
+      });
+    }
+    function finish(ready: boolean) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!ready) void cancel().catch(() => {});
+      resolve(ready ? {
+        cancel,
+        pid: child.pid,
+        onLost(handler) {
+          lostHandler = handler;
+          if (lost && !cancelled) handler();
+        },
+      } : null);
+    }
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (settled) return;
+      line += chunk;
+      if (line.includes('\n')) finish(line.trim() === 'READY');
     });
+    child.once('error', () => finish(false));
+    child.once('exit', () => finish(false));
     child.unref();
-    let cancelled = false;
-    return {
-      cancel: () => {
-        if (cancelled) return;
-        cancelled = true;
-        try {
-          if (child.stdin && child.stdin.writable) {
-            child.stdin.write('CANCEL\n');
-            child.stdin.end();
-          }
-        } catch {
-          /* ignore */
-        }
-        setTimeout(() => {
-          try {
-            if (child.exitCode === null) {
-              child.kill();
-            }
-          } catch {
-            /* ignore */
-          }
-        }, 250).unref();
-      },
-    };
-  } catch {
-    return null;
-  }
+  });
 }
 
 export class AudioRoutingGuardManager {
@@ -228,12 +232,11 @@ export class AudioRoutingGuardManager {
   private readonly platform: string;
   private readonly helperExistsFn: (p: string) => boolean;
   private readonly execAsync: (exe: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
-  private readonly execSync: (exe: string, args: string[]) => void;
-  private readonly spawnWatchdogFn: (exe: string, args: string[]) => WatchdogHandle | null;
+  private readonly spawnWatchdogFn: (exe: string, args: string[]) => WatchdogHandle | null | Promise<WatchdogHandle | null>;
   private readonly parentPid: number;
 
   private watchdog: WatchdogHandle | null = null;
-  private initialized = false;
+  private activeVerified = false;
   private speakerWasHealed = false;
   private micWasHealed = false;
   private activeVirtualMicName = '';
@@ -245,8 +248,7 @@ export class AudioRoutingGuardManager {
     platform?: string;
     helperExistsFn?: (p: string) => boolean;
     execAsync?: (exe: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
-    execSync?: (exe: string, args: string[]) => void;
-    spawnWatchdogFn?: (exe: string, args: string[]) => WatchdogHandle | null;
+    spawnWatchdogFn?: (exe: string, args: string[]) => WatchdogHandle | null | Promise<WatchdogHandle | null>;
     parentPid?: number;
   }) {
     this.getHelperPath = options.getHelperPath;
@@ -254,7 +256,6 @@ export class AudioRoutingGuardManager {
     this.platform = options.platform ?? process.platform;
     this.helperExistsFn = options.helperExistsFn ?? ((p) => fs.existsSync(p));
     this.execAsync = options.execAsync ?? defaultExecHelper;
-    this.execSync = options.execSync ?? defaultExecHelperSync;
     this.spawnWatchdogFn = options.spawnWatchdogFn ?? defaultSpawnWatchdog;
     this.parentPid = options.parentPid ?? process.pid;
   }
@@ -285,37 +286,40 @@ export class AudioRoutingGuardManager {
       txSwitchedActive: false,
       updatedAt: Date.now(),
     };
+    let contents: string;
     try {
-      const filePath = this.getStateFilePath();
-      if (!fs.existsSync(filePath)) return fallback;
-      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
-      if (!raw || typeof raw !== 'object') return fallback;
-      return {
-        version: 1,
-        autoManageEnabled: raw.autoManageEnabled !== false,
-        txSwitchedActive: Boolean(raw.txSwitchedActive),
-        originalRender: sanitizeRoleSet(raw.originalRender),
-        originalCapture: sanitizeRoleSet(raw.originalCapture),
-        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
-      };
-    } catch {
-      return fallback;
+      contents = fs.readFileSync(this.getStateFilePath(), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback;
+      throw error;
     }
+    const raw = JSON.parse(contents) as AudioRoutingPersistedState;
+    if (raw?.version !== 1 || typeof raw.txSwitchedActive !== 'boolean' ||
+        typeof raw.autoManageEnabled !== 'boolean' ||
+        (raw.watchdogPid !== undefined && (!Number.isSafeInteger(raw.watchdogPid) || raw.watchdogPid < 1)) ||
+        (raw.switchedCaptureId !== undefined && (typeof raw.switchedCaptureId !== 'string' || !raw.switchedCaptureId))) {
+      throw new Error('Invalid audio recovery record.');
+    }
+    return { ...raw, originalRender: sanitizeRoleSet(raw.originalRender), originalCapture: sanitizeRoleSet(raw.originalCapture) };
   }
 
   private writeState(state: AudioRoutingPersistedState): void {
+    const filePath = this.getStateFilePath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const temporary = filePath + '.tmp';
+    const fd = fs.openSync(temporary, 'w');
     try {
-      const filePath = this.getStateFilePath();
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, JSON.stringify(state, null, 2), 'utf8');
-    } catch {
-      /* non-fatal */
+      fs.writeFileSync(fd, JSON.stringify(state), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
     }
+    fs.renameSync(temporary, filePath);
   }
 
-  private cancelWatchdog(): void {
+  private async cancelWatchdog(): Promise<void> {
     if (this.watchdog) {
-      this.watchdog.cancel();
+      await this.watchdog.cancel();
       this.watchdog = null;
     }
   }
@@ -327,371 +331,162 @@ export class AudioRoutingGuardManager {
     if (preferredVirtualHint && preferredVirtualHint.trim()) {
       args.push('--preferred-virtual', preferredVirtualHint.trim());
     }
-    const { stdout } = await this.execAsync(exePath, args);
-    return parseSnapshotJson(stdout);
+    const result = await this.execAsync(exePath, args);
+    return result.code === 0 ? parseSnapshotJson(result.stdout) : null;
   }
 
-  private async ensureCleanBaselineInternal(): Promise<AudioRoutingStatus> {
-    if (this.platform !== 'win32') return this.unsupportedStatus();
-
-    const exePath = this.getHelperPath();
-    if (!this.helperExistsFn(exePath)) {
-      const st = this.readState();
-      return {
-        supported: false,
-        autoManageEnabled: st.autoManageEnabled,
-        txSwitchedActive: false,
-        physicalSpeakerName: st.originalRender?.console.name ?? '',
-        physicalMicName: st.originalCapture?.console.name ?? '',
-        virtualMicName: '',
-        speakerWasHealed: false,
-        micWasHealed: false,
-      };
-    }
-
-    const state = this.readState();
-    const snapshot = await this.takeSnapshot();
-    if (!snapshot) {
-      return {
-        supported: true,
-        autoManageEnabled: state.autoManageEnabled,
-        txSwitchedActive: state.txSwitchedActive,
-        physicalSpeakerName: state.originalRender?.console.name ?? '',
-        physicalMicName: state.originalCapture?.console.name ?? '',
-        virtualMicName: this.activeVirtualMicName,
-        speakerWasHealed: this.speakerWasHealed,
-        micWasHealed: this.micWasHealed,
-      };
-    }
-
-    const renderPlan = resolveCleanPhysicalRoles(
-      snapshot.render,
-      state.originalRender,
-      snapshot.bestPhysicalRender
-    );
-    const capturePlan = resolveCleanPhysicalRoles(
-      snapshot.capture,
-      state.originalCapture,
-      snapshot.bestPhysicalCapture
-    );
-
-    const crashedWithActiveTx = state.txSwitchedActive;
-    const shouldHealRender = state.autoManageEnabled && (renderPlan.needsHeal || crashedWithActiveTx);
-    const shouldHealCapture = state.autoManageEnabled && (capturePlan.needsHeal || crashedWithActiveTx);
-
-    if (shouldHealRender || shouldHealCapture) {
-      const rArgs = shouldHealRender
-        ? [renderPlan.roles.console.id || '-', renderPlan.roles.multimedia.id || '-', renderPlan.roles.communications.id || '-']
-        : ['-', '-', '-'];
-      const cArgs = shouldHealCapture
-        ? [capturePlan.roles.console.id || '-', capturePlan.roles.multimedia.id || '-', capturePlan.roles.communications.id || '-']
-        : ['-', '-', '-'];
-      await this.execAsync(exePath, ['--audio-set-defaults', ...rArgs, ...cArgs]);
-      if (renderPlan.needsHeal) this.speakerWasHealed = true;
-      if (capturePlan.needsHeal || crashedWithActiveTx) this.micWasHealed = true;
-    }
-
-    const nextState: AudioRoutingPersistedState = {
-      version: 1,
-      autoManageEnabled: state.autoManageEnabled,
-      txSwitchedActive: false,
-      originalRender: renderPlan.roles,
-      originalCapture: capturePlan.roles,
-      updatedAt: Date.now(),
-    };
-    this.writeState(nextState);
-    this.initialized = true;
-
+  private status(state: AudioRoutingPersistedState, snapshot?: AudioSnapshotPayload | null): AudioRoutingStatus {
     return {
-      supported: true,
-      autoManageEnabled: nextState.autoManageEnabled,
-      txSwitchedActive: false,
-      physicalSpeakerName:
-        renderPlan.roles.console.name ||
-        renderPlan.roles.multimedia.name ||
-        snapshot.bestPhysicalRender.name,
-      physicalMicName:
-        capturePlan.roles.console.name ||
-        capturePlan.roles.multimedia.name ||
-        snapshot.bestPhysicalCapture.name,
-      virtualMicName: this.activeVirtualMicName || snapshot.preferredVirtualMic.name,
+      supported: this.helperExistsFn(this.getHelperPath()),
+      autoManageEnabled: state.autoManageEnabled,
+      txSwitchedActive: state.txSwitchedActive,
+      physicalSpeakerName: snapshot?.bestPhysicalRender.name || state.originalRender?.console.name || '',
+      physicalMicName: snapshot?.bestPhysicalCapture.name || state.originalCapture?.console.name || '',
+      virtualMicName: this.activeVirtualMicName || snapshot?.preferredVirtualMic.name || '',
       speakerWasHealed: this.speakerWasHealed,
       micWasHealed: this.micWasHealed,
     };
   }
 
   async initializeOnStartup(): Promise<AudioRoutingStatus> {
-    return this.enqueue(() => this.ensureCleanBaselineInternal());
+    return this.enqueue(async () => {
+      if (this.platform !== 'win32') return this.unsupportedStatus();
+      const state = this.readState();
+      if (state.txSwitchedActive && !this.activeVerified) return this.restoreInternal();
+      return this.status(state, await this.takeSnapshot());
+    });
   }
 
   async getStatus(): Promise<AudioRoutingStatus> {
     return this.enqueue(async () => {
       if (this.platform !== 'win32') return this.unsupportedStatus();
-      const state = this.readState();
-      if (!this.initialized || (!state.txSwitchedActive && state.autoManageEnabled)) {
-        return this.ensureCleanBaselineInternal();
-      }
-      return {
-        supported: this.helperExistsFn(this.getHelperPath()),
-        autoManageEnabled: state.autoManageEnabled,
-        txSwitchedActive: state.txSwitchedActive,
-        physicalSpeakerName: state.originalRender?.console.name ?? '',
-        physicalMicName: state.originalCapture?.console.name ?? '',
-        virtualMicName: this.activeVirtualMicName,
-        speakerWasHealed: this.speakerWasHealed,
-        micWasHealed: this.micWasHealed,
-      };
+      return this.status(this.readState(), await this.takeSnapshot());
     });
   }
 
   async setAutoManage(enabled: boolean): Promise<AudioRoutingStatus> {
     return this.enqueue(async () => {
       if (this.platform !== 'win32') return this.unsupportedStatus();
-      const state = this.readState();
-      const nextState: AudioRoutingPersistedState = {
-        ...state,
-        autoManageEnabled: Boolean(enabled),
-        updatedAt: Date.now(),
-      };
-      this.writeState(nextState);
-
-      if (!enabled) {
-        this.cancelWatchdog();
-        if (state.txSwitchedActive) {
-          await this.restoreInternal();
-        }
-        const after = this.readState();
-        return {
-          supported: this.helperExistsFn(this.getHelperPath()),
-          autoManageEnabled: false,
-          txSwitchedActive: after.txSwitchedActive,
-          physicalSpeakerName: after.originalRender?.console.name ?? '',
-          physicalMicName: after.originalCapture?.console.name ?? '',
-          virtualMicName: this.activeVirtualMicName,
-          speakerWasHealed: this.speakerWasHealed,
-          micWasHealed: this.micWasHealed,
-        };
-      }
-
-      this.initialized = false;
-      return this.ensureCleanBaselineInternal();
+      const state = { ...this.readState(), autoManageEnabled: enabled, updatedAt: Date.now() };
+      this.writeState(state);
+      return !enabled && state.txSwitchedActive ? this.restoreInternal() : this.status(state);
     });
   }
 
-  async activateTx(preferredVirtualHint?: string): Promise<AudioRoutingStatus> {
+  private async runHelper(args: string[]): Promise<void> {
+    const result = await this.execAsync(this.getHelperPath(), args);
+    if (result.code !== 0) throw new Error('Windows audio endpoint operation failed.');
+  }
+
+  private captureRestoreArgs(state: AudioRoutingPersistedState): string[] {
+    const capture = state.originalCapture;
+    if (!state.switchedCaptureId || !capture || !Object.values(capture).every(role => role.id)) {
+      throw new Error('The saved microphone roles are incomplete.');
+    }
+    // Include even a role that was already on the virtual mic: a sibling
+    // CoreAudio write can move it; the helper verifies unchanged roles too.
+    return ['-', '-', '-', ...Object.values(capture).map(role => role.id),
+      '--if-current', state.switchedCaptureId];
+  }
+
+  async activateTx(preferredVirtualHint?: string, expectedCaptureName?: string): Promise<AudioRoutingStatus> {
     return this.enqueue(async () => {
       if (this.platform !== 'win32') return this.unsupportedStatus();
-      const exePath = this.getHelperPath();
       const state = this.readState();
-      if (!state.autoManageEnabled || !this.helperExistsFn(exePath)) {
-        return {
-          supported: this.helperExistsFn(exePath),
-          autoManageEnabled: state.autoManageEnabled,
-          txSwitchedActive: false,
-          physicalSpeakerName: state.originalRender?.console.name ?? '',
-          physicalMicName: state.originalCapture?.console.name ?? '',
-          virtualMicName: '',
-          speakerWasHealed: this.speakerWasHealed,
-          micWasHealed: this.micWasHealed,
-        };
-      }
-
+      if (!state.autoManageEnabled || !this.helperExistsFn(this.getHelperPath())) return this.status(state);
       const snapshot = await this.takeSnapshot(preferredVirtualHint);
-      if (!snapshot) {
-        return {
-          supported: true,
-          autoManageEnabled: state.autoManageEnabled,
-          txSwitchedActive: false,
-          physicalSpeakerName: state.originalRender?.console.name ?? '',
-          physicalMicName: state.originalCapture?.console.name ?? '',
-          virtualMicName: '',
-          speakerWasHealed: this.speakerWasHealed,
-          micWasHealed: this.micWasHealed,
-        };
+      const virtualMic = snapshot?.preferredVirtualMic;
+      if (expectedCaptureName !== undefined && (!expectedCaptureName.trim() ||
+          virtualMic?.name.trim().toLowerCase() !== expectedCaptureName.trim().toLowerCase())) {
+        throw new Error('The selected virtual microphone does not match the Windows endpoint.');
       }
-
-      const renderPlan = resolveCleanPhysicalRoles(
-        snapshot.render,
-        state.originalRender,
-        snapshot.bestPhysicalRender
-      );
-      const capturePlan = resolveCleanPhysicalRoles(
-        snapshot.capture,
-        state.originalCapture,
-        snapshot.bestPhysicalCapture
-      );
-
-      const virtualMic = snapshot.preferredVirtualMic;
-      if (!virtualMic.id) {
-        if (renderPlan.needsHeal) {
-          await this.execAsync(exePath, [
-            '--audio-set-defaults',
-            renderPlan.roles.console.id || '-',
-            renderPlan.roles.multimedia.id || '-',
-            renderPlan.roles.communications.id || '-',
-            '-',
-            '-',
-            '-',
-          ]);
-          this.speakerWasHealed = true;
+      if (state.txSwitchedActive) {
+        if (this.activeVerified && virtualMic?.id === state.switchedCaptureId && snapshot &&
+            Object.values(snapshot.capture).every(role => role.id === state.switchedCaptureId)) {
+          return this.status(state, snapshot);
         }
-        return {
-          supported: true,
-          autoManageEnabled: true,
-          txSwitchedActive: false,
-          physicalSpeakerName: renderPlan.roles.console.name || snapshot.bestPhysicalRender.name,
-          physicalMicName: capturePlan.roles.console.name || snapshot.bestPhysicalCapture.name,
-          virtualMicName: '',
-          speakerWasHealed: this.speakerWasHealed,
-          micWasHealed: this.micWasHealed,
-        };
+        throw new Error('Restore the existing audio routing before switching again.');
       }
-
-      // Persist clean physical restore targets BEFORE modifying Windows default devices.
-      const nextState: AudioRoutingPersistedState = {
-        version: 1,
-        autoManageEnabled: true,
-        txSwitchedActive: true,
-        originalRender: renderPlan.roles,
-        originalCapture: capturePlan.roles,
-        updatedAt: Date.now(),
-      };
-      this.writeState(nextState);
-
-      this.cancelWatchdog();
-      const restoreArgs = buildRoleArgs(renderPlan.roles, capturePlan.roles);
-      this.watchdog = this.spawnWatchdogFn(exePath, [
-        '--audio-watchdog',
-        String(this.parentPid),
-        ...restoreArgs,
-      ]);
-
-      await this.execAsync(exePath, [
-        '--audio-set-defaults',
-        renderPlan.needsHeal ? (renderPlan.roles.console.id || '-') : '-',
-        renderPlan.needsHeal ? (renderPlan.roles.multimedia.id || '-') : '-',
-        renderPlan.needsHeal ? (renderPlan.roles.communications.id || '-') : '-',
-        virtualMic.id,
-        virtualMic.id,
-        virtualMic.id,
-      ]);
-
+      if (!snapshot || !virtualMic?.isVirtual || !virtualMic.id ||
+          !Object.values(snapshot.capture).every(role => role.id)) return this.status(state);
+      const next = { ...state, originalRender: snapshot.render, originalCapture: snapshot.capture,
+        switchedCaptureId: virtualMic.id, txSwitchedActive: true, updatedAt: Date.now() };
+      this.writeState(next);
+      try {
+        this.watchdog = await this.spawnWatchdogFn(this.getHelperPath(), [
+          '--audio-watchdog', String(this.parentPid), ...this.captureRestoreArgs(next),
+        ]);
+        if (!this.watchdog) throw new Error('Could not arm the Windows audio recovery watchdog.');
+        if (this.watchdog.pid) this.writeState({ ...next, watchdogPid: this.watchdog.pid });
+        const armed = this.watchdog;
+        armed.onLost?.(() => {
+          void this.enqueue(async () => {
+            if (this.watchdog !== armed) return;
+            this.watchdog = null;
+            await this.restoreInternal();
+          }).catch(() => { /* keep the durable recovery record */ });
+        });
+        const targetRoles = Object.values(snapshot.capture).map(role => role.id === virtualMic.id ? '-' : virtualMic.id);
+        await this.runHelper(['--audio-set-defaults', '-', '-', '-', ...targetRoles, '--parent-pid', String(this.parentPid)]);
+      } catch (error) {
+        await this.restoreInternal();
+        throw error;
+      }
+      this.activeVerified = true;
       this.activeVirtualMicName = virtualMic.name;
-      if (renderPlan.needsHeal) this.speakerWasHealed = true;
-      this.initialized = true;
-
-      return {
-        supported: true,
-        autoManageEnabled: true,
-        txSwitchedActive: true,
-        physicalSpeakerName: renderPlan.roles.console.name || snapshot.bestPhysicalRender.name,
-        physicalMicName: capturePlan.roles.console.name || snapshot.bestPhysicalCapture.name,
-        virtualMicName: virtualMic.name,
-        speakerWasHealed: this.speakerWasHealed,
-        micWasHealed: this.micWasHealed,
-      };
+      return this.status(next, snapshot);
     });
   }
 
   private async restoreInternal(): Promise<AudioRoutingStatus> {
     if (this.platform !== 'win32') return this.unsupportedStatus();
-    this.cancelWatchdog();
-
-    const exePath = this.getHelperPath();
     const state = this.readState();
-    if (!this.helperExistsFn(exePath)) {
-      this.writeState({ ...state, txSwitchedActive: false, updatedAt: Date.now() });
-      return this.unsupportedStatus();
-    }
-
-    if (!state.txSwitchedActive) {
-      if (state.autoManageEnabled) {
-        return this.ensureCleanBaselineInternal();
+    if (!state.txSwitchedActive) return this.status(state);
+    this.activeVerified = false;
+    if (!this.helperExistsFn(this.getHelperPath())) throw new Error('Audio recovery helper unavailable.');
+    if (state.watchdogPid && !this.watchdog) {
+      // A watchdog from the previous instance may still be restoring under
+      // the native mutex. Do not release the journal to a new transaction yet.
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        try {
+          process.kill(state.watchdogPid, 0);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') break;
+          throw error;
+        }
+        if (Date.now() >= deadline) throw new Error('The previous audio watchdog has not exited.');
+        await new Promise(resolve => setTimeout(resolve, 50));
       }
-      this.activeVirtualMicName = '';
-      return {
-        supported: true,
-        autoManageEnabled: state.autoManageEnabled,
-        txSwitchedActive: false,
-        physicalSpeakerName: state.originalRender?.console.name ?? '',
-        physicalMicName: state.originalCapture?.console.name ?? '',
-        virtualMicName: '',
-        speakerWasHealed: this.speakerWasHealed,
-        micWasHealed: this.micWasHealed,
-      };
     }
-
-    let renderRoles = state.originalRender;
-    let captureRoles = state.originalCapture;
-
-    if (!renderRoles || !captureRoles) {
+    if (state.switchedCaptureId) {
+      await this.runHelper(['--audio-restore', ...this.captureRestoreArgs(state)]);
+    } else {
+      // Older versions switched only capture toward a virtual device. Leave
+      // unrelated render roles and any different manual capture choice intact.
       const snapshot = await this.takeSnapshot();
-      if (snapshot) {
-        renderRoles = resolveCleanPhysicalRoles(
-          snapshot.render,
-          state.originalRender,
-          snapshot.bestPhysicalRender
-        ).roles;
-        captureRoles = resolveCleanPhysicalRoles(
-          snapshot.capture,
-          state.originalCapture,
-          snapshot.bestPhysicalCapture
-        ).roles;
+      if (!snapshot || !state.originalCapture) throw new Error('Cannot recover legacy audio roles.');
+      const current = Object.values(snapshot.capture);
+      const original = Object.values(state.originalCapture);
+      const expected = snapshot.preferredVirtualMic;
+      if (!current.every(role => role.id) || !original.every(role => role.id)) throw new Error('Incomplete legacy capture roles.');
+      if (!expected.id && current.some(role => role.isVirtual)) throw new Error('Unknown legacy virtual capture endpoint.');
+      const targets = current.map((role, index) =>
+        role.isVirtual && role.id === expected.id && role.id !== original[index].id ? original[index].id : '-'
+      );
+      if (targets.some(id => id !== '-')) {
+        await this.runHelper(['--audio-restore', '-', '-', '-', ...targets, '--if-current', expected.id]);
+        this.micWasHealed = true;
       }
     }
-
-    if (renderRoles && captureRoles) {
-      await this.execAsync(exePath, ['--audio-set-defaults', ...buildRoleArgs(renderRoles, captureRoles)]);
-    }
-
+    const next = { ...state, watchdogPid: undefined, switchedCaptureId: undefined, txSwitchedActive: false, updatedAt: Date.now() };
+    await this.cancelWatchdog();
+    this.writeState(next);
     this.activeVirtualMicName = '';
-    this.writeState({
-      version: 1,
-      autoManageEnabled: state.autoManageEnabled,
-      txSwitchedActive: false,
-      originalRender: renderRoles,
-      originalCapture: captureRoles,
-      updatedAt: Date.now(),
-    });
-
-    return {
-      supported: true,
-      autoManageEnabled: state.autoManageEnabled,
-      txSwitchedActive: false,
-      physicalSpeakerName: renderRoles?.console.name ?? '',
-      physicalMicName: captureRoles?.console.name ?? '',
-      virtualMicName: '',
-      speakerWasHealed: this.speakerWasHealed,
-      micWasHealed: this.micWasHealed,
-    };
+    return this.status(next);
   }
 
   async restore(): Promise<AudioRoutingStatus> {
     return this.enqueue(() => this.restoreInternal());
-  }
-
-  restoreSyncOnQuit(): void {
-    this.cancelWatchdog();
-    if (this.platform !== 'win32') return;
-    const exePath = this.getHelperPath();
-    if (!this.helperExistsFn(exePath)) return;
-
-    const state = this.readState();
-    if (!state.txSwitchedActive) return;
-    if (!state.originalRender && !state.originalCapture) return;
-
-    const renderRoles = state.originalRender ?? emptyRoleSet();
-    const captureRoles = state.originalCapture ?? emptyRoleSet();
-    try {
-      this.execSync(exePath, ['--audio-set-defaults', ...buildRoleArgs(renderRoles, captureRoles)]);
-    } catch {
-      /* best effort on exit */
-    }
-    this.activeVirtualMicName = '';
-    this.writeState({
-      ...state,
-      txSwitchedActive: false,
-      updatedAt: Date.now(),
-    });
   }
 }

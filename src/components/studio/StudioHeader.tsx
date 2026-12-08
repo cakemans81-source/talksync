@@ -2,17 +2,14 @@ import type { MouseEvent } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import brandIcon from '@/app/icon.png';
-import type { CaptureTargetApp } from '@/lib/appAudioCapture';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import { useStudioI18n } from './StudioI18nProvider';
 import {
   ArrowLeftIcon,
   ClockIcon,
   GlobeIcon,
-  HeadphonesWaveIcon,
   KeyIcon,
   MicIcon,
-  RefreshIcon,
   SettingsGearIcon,
   TranscriptDocIcon,
   UnlockIcon,
@@ -25,7 +22,7 @@ import {
   formatRemainingTime,
 } from '@/lib/billing';
 
-// ── 심플 헤더 (상태 · 회의앱 연결 · 잔여시간/충전 · 자막창 · 설정) ──
+// ── 심플 헤더 (상태 · 잔여시간/충전 · 자막창 · 설정) ──
 export function StudioHeader({
   liveActive,
   anySessionActive,
@@ -42,12 +39,6 @@ export function StudioHeader({
   overlayOpen = false,
   overlayClickThrough = false,
   overlayTranscriptOpen = false,
-  desktopApps = [],
-  selectedDesktopPid = null,
-  isScanningApps = false,
-  isRxBusy = false,
-  onSelectDesktopPid,
-  onRefreshDesktopApps,
   hasVirtualMic = false,
   onOpenMeetingMicModal,
   onToggleOverlay,
@@ -76,12 +67,6 @@ export function StudioHeader({
   overlayOpen?: boolean;
   overlayClickThrough?: boolean;
   overlayTranscriptOpen?: boolean;
-  desktopApps?: CaptureTargetApp[];
-  selectedDesktopPid?: number | null;
-  isScanningApps?: boolean;
-  isRxBusy?: boolean;
-  onSelectDesktopPid?: (pid: number | null) => void;
-  onRefreshDesktopApps?: () => void;
   hasVirtualMic?: boolean;
   virtualMicLabel?: string;
   onOpenMeetingMicModal?: () => void;
@@ -202,70 +187,24 @@ export function StudioHeader({
         </div>
       </div>
 
-      {isElectron && (
-        <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-200/90 rounded-xl px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
-          <HeadphonesWaveIcon size={14} className="text-emerald-600 shrink-0" />
-          <span className="text-[11px] font-semibold text-zinc-600 whitespace-nowrap hidden sm:inline">
-            {isKo ? '회의 앱' : 'App'}
-          </span>
-          {onSelectDesktopPid && (
-            <select
-              value={selectedDesktopPid ?? ''}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                onSelectDesktopPid(Number.isInteger(v) && v > 0 ? v : null);
-              }}
-              disabled={isRxBusy}
-              title={isKo ? '통역할 회의 앱 선택' : 'Select meeting app to listen to'}
-              className="ts-select h-7 px-2 text-xs rounded-lg text-zinc-800 font-medium max-w-[230px] min-w-[140px]"
-            >
-              {desktopApps.length === 0 ? (
-                <option value="">
-                  {isKo ? '실행 중인 회의 앱 없음 (Teams / Discord / WeChat)' : 'No running audio apps'}
-                </option>
-              ) : (
-                desktopApps.map((app) => (
-                  <option key={app.pid} value={app.pid}>
-                    {app.hasActiveAudio ? '● ' : ''}
-                    {app.title} ({app.name})
-                  </option>
-                ))
-              )}
-            </select>
-          )}
-          {onRefreshDesktopApps && (
-            <button
-              type="button"
-              onClick={onRefreshDesktopApps}
-              disabled={isScanningApps || isRxBusy}
-              title={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps'}
-              aria-label={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps'}
-              className="ts-btn ts-btn-surface h-7 w-7 rounded-lg text-zinc-600 shrink-0"
-            >
-              <RefreshIcon size={13} className={isScanningApps ? 'animate-spin text-emerald-600' : ''} />
-            </button>
-          )}
-          {onOpenMeetingMicModal && (
-            <button
-              type="button"
-              onClick={onOpenMeetingMicModal}
-              title={isKo ? 'Teams · Discord 마이크 자동 설정' : 'Teams & Discord Mic Setup'}
-              className="ts-btn ts-btn-tinted-violet h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0"
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  hasVirtualMic ? 'bg-emerald-500' : 'bg-amber-500'
-                }`}
-              />
-              <MicIcon size={12} />
-              <span>{isKo ? '마이크 설정' : 'Mic Setup'}</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* 우측: 잔여시간/키 + 자막창 + UI언어 + 설정 */}
-      <div className="flex items-center gap-2">
+      {/* 우측: 마이크 설정 · 잔여시간/키 · 자막창 · UI언어 · 설정 */}
+      <div className="flex items-center gap-2 flex-wrap">
+        {isElectron && onOpenMeetingMicModal && (
+          <button
+            type="button"
+            onClick={onOpenMeetingMicModal}
+            title={isKo ? '회의 앱 마이크 설정' : 'Meeting app mic setup'}
+            className="ts-btn ts-btn-tinted-violet h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                hasVirtualMic ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+            <MicIcon size={12} />
+            <span>{isKo ? '마이크 설정' : 'Mic Setup'}</span>
+          </button>
+        )}
         {!isAuthenticated && !apiKey && onOpenLogin ? (
           <button
             type="button"

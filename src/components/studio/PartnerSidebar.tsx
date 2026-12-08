@@ -96,8 +96,7 @@ export function PartnerSidebar({
             </li>
             <li>
               <strong className="text-zinc-800">2. 입(내 한국어 → 중국어 송출):</strong>{' '}
-              위챗 PC <strong className="text-zinc-800">설정 → 오디오 → 마이크</strong>를{' '}
-              <code className="px-1 py-0.5 rounded bg-white border border-zinc-200">TalkSync Virtual Microphone</code>으로 바꾼 뒤{' '}
+              위챗 PC <strong className="text-zinc-800">설정 → 오디오 → 마이크</strong>가 시스템 기본 장치를 따르는지 확인한 뒤{' '}
               <strong className="text-violet-700">내 말 통역 송출 시작</strong>을 누르세요.
             </li>
             <li>
@@ -121,13 +120,11 @@ export function PartnerSidebar({
             </li>
             <li>
               <strong className="text-zinc-800">2. 입(내 말 통역 송출):</strong>{' '}
-              Teams <strong className="text-zinc-800">설정 → 장치 → 마이크</strong>를{' '}
-              <code className="px-1 py-0.5 rounded bg-white border border-zinc-200">TalkSync Virtual Microphone</code>으로 지정하고{' '}
+              Teams <strong className="text-zinc-800">설정 → 장치 → 마이크</strong>가 시스템 기본 장치를 따르는지 확인한 뒤{' '}
               <strong className="text-violet-700">내 말 통역 송출 시작</strong>을 켜세요.
             </li>
             <li>
-              <strong className="text-zinc-800">3. Teams 필수 팁:</strong> Teams 오디오 설정에서{' '}
-              <strong>노이즈 억제 → 낮음(또는 끄기)</strong>으로 두면 AI 번역 음성이 끊기지 않습니다.
+              Teams에서 마이크나 노이즈 억제를 직접 바꾸면 그 설정은 회의 후에도 유지됩니다.
             </li>
           </ol>
         )}

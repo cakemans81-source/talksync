@@ -64,6 +64,8 @@ export type VirtualDriverInstallResult = {
   status?: VirtualDriverStatus;
 };
 
+export type DiscordVoicePresetStatus = { ok: boolean; active: boolean; pending: boolean; message?: string };
+
 export type AudioRoutingStatus = {
   supported: boolean;
   autoManageEnabled: boolean;
@@ -105,9 +107,15 @@ interface ElectronAPI {
   saveWav: (buffer: ArrayBuffer, filename: string) => Promise<{ ok: boolean; path?: string; reason?: string }>;
   getVirtualDriverStatus?: () => Promise<VirtualDriverStatus>;
   installVirtualDriver?: () => Promise<VirtualDriverInstallResult>;
+  applyDiscordVoicePreset?: (captureName: string, pid: number) => Promise<DiscordVoicePresetStatus>;
+  restoreDiscordVoicePreset?: () => Promise<DiscordVoicePresetStatus>;
+  getDiscordVoicePresetStatus?: () => Promise<DiscordVoicePresetStatus>;
+  applyMeetingVoicePreset?: (mode: 'discord' | 'zoom' | 'teams', captureName: string, pid: number) => Promise<DiscordVoicePresetStatus>;
+  restoreMeetingVoicePreset?: (mode: 'discord' | 'zoom' | 'teams') => Promise<DiscordVoicePresetStatus>;
+  getMeetingVoicePresetStatus?: (mode: 'discord' | 'zoom' | 'teams') => Promise<DiscordVoicePresetStatus>;
   getAudioRoutingStatus?: () => Promise<AudioRoutingStatus>;
   setAudioRoutingAutoManage?: (enabled: boolean) => Promise<AudioRoutingStatus>;
-  activateTxAudioRouting?: (preferredVirtualLabel?: string) => Promise<AudioRoutingStatus>;
+  activateTxAudioRouting?: (preferredVirtualLabel?: string, expectedCaptureName?: string) => Promise<AudioRoutingStatus>;
   restoreAudioRouting?: () => Promise<AudioRoutingStatus>;
 }
 

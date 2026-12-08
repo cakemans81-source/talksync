@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useAppAudioCapture } from '@/hooks/useAppAudioCapture';
+import { useAppAudioCapture, type AppAudioSelection } from '@/hooks/useAppAudioCapture';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import {
   GEMINI_LIVE_TRANSLATE_UNAVAILABLE_MESSAGE,
@@ -46,7 +46,7 @@ export function useTargetAppRx({
     setSubtitleCallback,
     setTranscriptCallback,
   } = geminiLive;
-  const { setChunkHandler, startCapture, stopCapture, setDuckVolume } = appAudio;
+  const { getSelection, hasCapture, setChunkHandler, startCapture, stopCapture, setDuckVolume } = appAudio;
 
   const [rxState, setRxState] = useState<TargetAppLiveState>('idle');
   const [rxError, setRxError] = useState<string | null>(null);
@@ -54,7 +54,6 @@ export function useTargetAppRx({
   const dubbingEnabledRef = useRef(true);
   const startedRef = useRef(false);
   const wasReadyRef = useRef(false);
-  const capturedPidRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSubtitleCallback(onSubtitle ?? null);
@@ -137,12 +136,6 @@ export function useTargetAppRx({
 
   // 캡처 상태 동기화 및 외부 요인(대상 앱 종료 등)으로 멈추면 통역도 정리
   useEffect(() => {
-    if (appAudio.state === 'capturing') {
-      capturedPidRef.current = appAudio.selectedPid ?? null;
-    } else if (appAudio.state !== 'starting') {
-      capturedPidRef.current = null;
-    }
-
     if (!startedRef.current) return;
     if (appAudio.state !== 'capturing' && appAudio.state !== 'starting') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -154,7 +147,7 @@ export function useTargetAppRx({
         'stopped'
       );
     }
-  }, [appAudio.state, appAudio.selectedPid, appAudio.error, stop]);
+  }, [appAudio.state, appAudio.error, stop]);
 
   useEffect(() => {
     return () => {
@@ -177,9 +170,8 @@ export function useTargetAppRx({
   }, [rxState, dubbingEnabled, sourceVolumePercent, setDuckVolume]);
 
   const ensureCapture = useCallback(
-    async (pid?: number): Promise<boolean> => {
-      const targetPid = pid ?? appAudio.selectedPid;
-      if (!targetPid) {
+    async (selection: AppAudioSelection): Promise<boolean> => {
+      if (selection !== getSelection()) {
         setRxState('error');
         setRxError(
           isKoreanUi()
@@ -189,24 +181,19 @@ export function useTargetAppRx({
         return false;
       }
 
-      if (
-        (appAudio.state === 'capturing' && appAudio.selectedPid === targetPid) ||
-        capturedPidRef.current === targetPid
-      ) {
+      if (hasCapture(selection)) {
         return true;
       }
 
-      const captured = await startCapture(targetPid);
+      const captured = await startCapture(selection);
       if (!captured) {
-        capturedPidRef.current = null;
         setRxState('error');
         return false;
       }
 
-      capturedPidRef.current = targetPid;
       return true;
     },
-    [appAudio.selectedPid, appAudio.state, startCapture]
+    [getSelection, hasCapture, startCapture]
   );
 
   async function start({
@@ -220,7 +207,7 @@ export function useTargetAppRx({
     earphoneDeviceId,
     domainPreset,
     customGlossary,
-    pid,
+    selection,
   }: {
     apiKey?: string;
     ephemeralToken?: string;
@@ -232,7 +219,7 @@ export function useTargetAppRx({
     earphoneDeviceId: string;
     domainPreset?: DomainPresetId;
     customGlossary?: readonly GlossaryEntry[];
-    pid?: number;
+    selection: AppAudioSelection;
   }): Promise<boolean> {
     if (!apiKey && !ephemeralToken) {
       setRxError(
@@ -262,8 +249,8 @@ export function useTargetAppRx({
       return false;
     }
 
-    const captureReady = await ensureCapture(pid);
-    if (!captureReady) {
+    const captureReady = await ensureCapture(selection);
+    if (!captureReady || selection !== getSelection()) {
       return false;
     }
 
@@ -333,7 +320,6 @@ export function useTargetAppRx({
     start,
     stop: () => stop(undefined, 'stopped'),
     stopAll: async () => {
-      capturedPidRef.current = null;
       stop(undefined, 'stopped');
       await stopCapture();
     },

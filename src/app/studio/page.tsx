@@ -4,6 +4,8 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useAudioRouter } from '@/hooks/useAudioRouter';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import { useManagedLiveSession, type ManagedChannelId } from '@/hooks/useManagedLiveSession';
+import { findMeetingPresetVirtualInput } from '@/lib/audioDeviceBinding';
+import { findMeetingPresetApp, meetingAppNames, meetingPresets, type MeetingPreset } from '@/lib/meetingPreset';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import { sanitizeGlossaryEntries, type GlossaryEntry } from '@/lib/customGlossary';
 import { formatTranscriptMarkdown, type TranscriptTurnInput } from '@/lib/meetingMinutes';
@@ -29,7 +31,9 @@ import {
   MeetingMicSetupModal,
   type DesktopPresetApplyResult,
 } from '@/components/studio/MeetingMicSetupModal';
+import { DesktopMeetingAppPicker } from '@/components/studio/DesktopMeetingAppPicker';
 import { UnifiedStudioWorkspace } from '@/components/studio/UnifiedStudioWorkspace';
+import type { AppAudioSelection } from '@/hooks/useAppAudioCapture';
 import {
   evaluateIsolationHardGate,
   isolationGateDisabledReason,
@@ -192,6 +196,8 @@ function StudioPageContent({ userId }: { userId: string }) {
   });
   const [countdownSessionKey, setCountdownSessionKey] = useState(0);
   const [readyBanner, setReadyBanner] = useState<string | null>(null);
+  const presetBusyRef = useRef(false);
+  const studioMountedRef = useRef(true);
   const pendingConsentActionRef = useRef<(() => void) | null>(null);
   const managed = useManagedLiveSession({ onToast: setLiveToast, isElectron });
   const { refreshWallet } = managed;
@@ -727,6 +733,7 @@ function StudioPageContent({ userId }: { userId: string }) {
   );
 
   function runWithAudioConsent(action: () => void) {
+    if (presetBusyRef.current) return;
     if (hasStoredAudioConsent()) {
       action();
       return;
@@ -984,13 +991,30 @@ function StudioPageContent({ userId }: { userId: string }) {
     void managed.endManagedSession();
   }
 
+  function showDesktopSelectionRequired() {
+    setLiveToast(
+      isKo ? '먼저 통역할 회의 앱을 선택해 주세요.' : 'Select a meeting app to translate first.'
+    );
+  }
+
   function handleStartTargetApp() {
+    if (presetBusyRef.current) return;
+    const selection = targetAppCapture.getSelection();
+    if (!selection) {
+      showDesktopSelectionRequired();
+      return;
+    }
     runWithAudioConsent(() => {
-      void startTargetAppWithAuth();
+      void startTargetAppWithAuth(selection);
     });
   }
 
-  async function startTargetAppWithAuth() {
+  async function startTargetAppWithAuth(selection: AppAudioSelection) {
+    if (presetBusyRef.current) return;
+    if (selection !== targetAppCapture.getSelection()) {
+      showDesktopSelectionRequired();
+      return;
+    }
     if (liveActive) {
       setLiveToast(
         isKo
@@ -1014,7 +1038,7 @@ function StudioPageContent({ userId }: { userId: string }) {
     setPreparingChannels((prev) => ({ ...prev, rx: true }));
 
     try {
-      const captureReady = await targetAppRx.ensureCapture();
+      const captureReady = await targetAppRx.ensureCapture(selection);
       if (!captureReady) {
         setPreparingChannels((prev) => ({ ...prev, rx: false }));
         return;
@@ -1035,6 +1059,7 @@ function StudioPageContent({ userId }: { userId: string }) {
       }
 
       const ok = await targetAppRx.start({
+        selection,
         apiKey: creds.apiKey,
         ephemeralToken: creds.ephemeralToken,
         model: creds.model,
@@ -1127,28 +1152,52 @@ function StudioPageContent({ userId }: { userId: string }) {
     }
   }
 
-  function handleStartSimultaneous() {
+  function handleStartSimultaneous(preset?: MeetingPreset, matchedApp?: AppAudioSelection) {
+    if (presetBusyRef.current) return;
+    const desktopSelection = isElectron === true ? targetAppCapture.getSelection() : null;
+    if (isElectron === true && !desktopSelection) {
+      showDesktopSelectionRequired();
+      return;
+    }
     selfTest.dismiss();
     runWithAudioConsent(() => {
-      void startSimultaneousWithAuth();
+      void startSimultaneousWithAuth(desktopSelection, preset, matchedApp);
     });
   }
 
-  async function startSimultaneousWithAuth() {
-    if (isRxActive && isTxActive) return;
+  async function startSimultaneousWithAuth(
+    desktopSelection: AppAudioSelection | null,
+    preset?: MeetingPreset,
+    matchedApp?: AppAudioSelection
+  ) {
+    if (presetBusyRef.current || (isRxActive && isTxActive)) return;
 
     if (isElectron === true) {
-      const fallbackPid = targetAppCapture.selectedPid ?? targetAppCapture.apps[0]?.pid ?? null;
-      if (!fallbackPid) {
-        setLiveToast(
-          isKo
-            ? '먼저 위챗 · 팀즈 · 디스코드 등 통역할 회의 앱을 선택하거나 새로고침해 주세요.'
-            : 'Please select a running meeting app (Teams / Discord / WeChat) first.'
-        );
+      if (!desktopSelection || desktopSelection !== targetAppCapture.getSelection()) {
+        showDesktopSelectionRequired();
         return;
       }
-      if (!targetAppCapture.selectedPid) {
-        targetAppCapture.setSelectedPid(fallbackPid);
+      if (preset) {
+        presetBusyRef.current = true;
+        try {
+          const apps = await targetAppCapture.refreshApps();
+          const stillMatches = matchedApp && apps?.some((app) =>
+            app.pid === matchedApp.pid &&
+            app.creationTime === matchedApp.creationTime &&
+            Boolean(findMeetingPresetApp(preset, [app]))
+          );
+          if (!studioMountedRef.current) return;
+          if (!matchedApp || desktopSelection.pid !== matchedApp.pid ||
+              desktopSelection.creationTime !== matchedApp.creationTime ||
+              desktopSelection !== targetAppCapture.getSelection() || !stillMatches) {
+            setLiveToast(
+              isKo ? '회의 앱이 변경되었습니다. 프리셋을 다시 적용해 주세요.' : 'The meeting app changed. Apply the preset again.'
+            );
+            return;
+          }
+        } finally {
+          presetBusyRef.current = false;
+        }
       }
     } else if (!browserTabRx.hasLiveTrack()) {
       setLiveToast(
@@ -1227,12 +1276,18 @@ function StudioPageContent({ userId }: { userId: string }) {
         txCreds = { apiKey };
       }
 
+      if (desktopSelection && !(await targetAppRx.ensureCapture(desktopSelection))) {
+        if (desktopSelection !== targetAppCapture.getSelection()) showDesktopSelectionRequired();
+        setPreparingChannels({ rx: false, tx: false });
+        if (!isRxActive) void managed.releaseChannelSession('rx', !isTxActive);
+        if (!isTxActive) void managed.releaseChannelSession('tx', !isRxActive);
+        return;
+      }
+
       const startRxTask = async (): Promise<boolean> => {
-        if (isElectron === true) {
-          const pid = targetAppCapture.selectedPid ?? targetAppCapture.apps[0]?.pid;
-          const okCap = await targetAppRx.ensureCapture(pid ?? undefined);
-          if (!okCap) return false;
+        if (desktopSelection) {
           return targetAppRx.start({
+            selection: desktopSelection,
             apiKey: rxCreds?.apiKey,
             ephemeralToken: rxCreds?.ephemeralToken,
             model: rxCreds?.model,
@@ -1243,7 +1298,6 @@ function StudioPageContent({ userId }: { userId: string }) {
             earphoneDeviceId,
             domainPreset,
             customGlossary,
-            pid: pid ?? undefined,
           });
         }
         return browserTabRx.start({
@@ -1313,51 +1367,102 @@ function StudioPageContent({ userId }: { userId: string }) {
     void managed.endManagedSession();
   }
 
-  async function handleApplyDesktopPreset(targetApp: 'teams' | 'discord'): Promise<DesktopPresetApplyResult> {
-    const labelHint = selectedVirtualMicLabel || undefined;
-    let routingOk = true;
-    let virtualMicName = labelHint || 'TalkSync Virtual Microphone (Tx)';
+  async function closeMeetingSetup() {
+    if (presetBusyRef.current || !studioMountedRef.current) return false;
+    setShowMeetingMicModal(false);
+    return true;
+  }
 
-    if (isElectron && window.electronAPI?.activateTxAudioRouting) {
-      try {
-        const res = await window.electronAPI.activateTxAudioRouting(labelHint);
-        routingOk = Boolean(res?.txSwitchedActive);
-        if (res?.virtualMicName) {
-          virtualMicName = res.virtualMicName;
-        }
-      } catch {
-        routingOk = false;
+  async function restoreMeetingPreset(mode: MeetingPreset): Promise<DesktopPresetApplyResult> {
+    try {
+      const result = await window.electronAPI?.restoreMeetingVoicePreset?.(mode);
+      if (result?.ok && !result.active && !result.pending) return { ok: true };
+    } catch {
+      // The main process retains the journal until both fields are accounted for.
+    }
+    const name = meetingAppNames[mode];
+    return { ok: false, pending: true, recoveryMode: mode, message: isKo
+      ? `${name} 설정 복원이 대기 중입니다. 앱을 열고 복원을 다시 시도해 주세요.`
+      : `Open ${name} and retry settings restoration.` };
+  }
+
+  async function retryMeetingPreset(mode: MeetingPreset): Promise<DesktopPresetApplyResult> {
+    if (presetBusyRef.current || anySessionActive || isPreparingOrConnecting ||
+        ['starting', 'capturing'].includes(targetAppCapture.state) ||
+        ['connecting', 'recording', 'synthesizing', 'playing'].includes(selfTest.state)) {
+      return { ok: false, pending: true, message: isKo
+        ? '현재 오디오 작업을 마친 후 복원을 다시 시도해 주세요.'
+        : 'Finish the current audio operation before retrying restoration.' };
+    }
+    presetBusyRef.current = true;
+    try { return await restoreMeetingPreset(mode); }
+    finally { presetBusyRef.current = false; }
+  }
+
+  async function handleApplyDesktopPreset(preset: MeetingPreset): Promise<DesktopPresetApplyResult> {
+    const failure = (ko: string, en: string): DesktopPresetApplyResult => ({
+      ok: false, message: isKo ? ko : en,
+    });
+    const api = window.electronAPI;
+    if (!isElectron || !api?.applyMeetingVoicePreset || !api.restoreMeetingVoicePreset) {
+      return failure('Windows 데스크톱 앱에서 설정해 주세요.', 'Open the Windows desktop app to apply this preset.');
+    }
+    if (presetBusyRef.current || anySessionActive || isPreparingOrConnecting ||
+        showConsentModal || ['starting', 'capturing'].includes(targetAppCapture.state) ||
+        ['connecting', 'recording', 'synthesizing', 'playing'].includes(selfTest.state)) {
+      return failure('현재 오디오 작업을 마친 후 다시 선택해 주세요.', 'Finish the current audio operation before applying a preset.');
+    }
+    presetBusyRef.current = true;
+    const interrupted = () => failure('설정이 중단되었습니다.', 'Setup was interrupted.');
+    try {
+      const apps = await targetAppCapture.refreshApps();
+      if (!studioMountedRef.current) return interrupted();
+      if (!apps) return failure('실행 중인 앱을 조회하지 못했습니다.', 'Could not list running apps.');
+      const currentSelection = targetAppCapture.getSelection();
+      const selected = currentSelection && apps.find((app) =>
+        app.pid === currentSelection.pid && app.creationTime === currentSelection.creationTime
+      );
+      const matched = (selected && findMeetingPresetApp(preset, [selected])) || findMeetingPresetApp(preset, apps);
+      if (!matched?.creationTime) return failure('선택한 회의 앱을 실행한 후 다시 적용해 주세요.', 'Open the selected desktop meeting app and apply the preset again.');
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      if (!studioMountedRef.current) return interrupted();
+      let output = devices.find((device) => device.kind === 'audiooutput' && device.deviceId === virtualMicDeviceId);
+      if (!findMeetingPresetVirtualInput(output, devices)) {
+        const candidates = devices.filter((device) => device.kind === 'audiooutput' && findMeetingPresetVirtualInput(device, devices));
+        if (candidates.length === 1) output = candidates[0];
       }
-    }
-
-    let appsList = targetAppCapture.apps;
-    if (appsList.length === 0) {
-      try {
-        await targetAppCapture.refreshApps();
-      } catch {
-        /* ignore */
+      const pairedInput = findMeetingPresetVirtualInput(output, devices);
+      if (!output || !pairedInput) {
+        return failure('오디오 설정에서 가상 장치 설치 및 송출 장치 선택을 확인해 주세요.', 'Check the virtual driver installation and select its output in Audio settings.');
       }
-      appsList = targetAppCapture.apps;
-    }
 
-    const pattern = targetApp === 'teams' ? /teams|ms-teams/i : /discord/i;
-    const matched = appsList.find((a) => pattern.test(`${a.name} ${a.title}`));
-    if (matched) {
-      targetAppCapture.setSelectedPid(matched.pid);
+      for (const other of meetingPresets) {
+        if (other === preset) continue;
+        const restored = await restoreMeetingPreset(other);
+        if (!restored.ok) return restored;
+      }
+      if (!studioMountedRef.current) return interrupted();
+      const name = meetingAppNames[preset];
+      const result = await api.applyMeetingVoicePreset(preset, pairedInput.label, matched.pid);
+      if (!result.ok || !result.active || result.pending) {
+        const pending = result.pending || result.active;
+        const message = pending
+          ? (isKo ? `${name} 설정 복원이 대기 중입니다. 앱을 열고 복원을 다시 시도해 주세요.` : `Open ${name} and retry settings restoration.`)
+          : (isKo ? `${name} 오디오 설정을 확인하지 못했습니다. 앱의 오디오 설정을 열고 다시 시도해 주세요.` : `Open the audio settings in ${name} and try again.`);
+        return { ok: false, pending, recoveryMode: preset, message };
+      }
+      if (!studioMountedRef.current) return interrupted();
+      setVirtualMicDeviceId(output.deviceId);
+      void setVirtualMicDevice(output.deviceId);
+      return { ok: true, matchedPid: matched.pid, matchedCreationTime: matched.creationTime, matchedAppName: name,
+        virtualMicName: pairedInput.label, outputDeviceId: output.deviceId };
+    } catch {
+      return { ok: false, pending: true, recoveryMode: preset, message: isKo
+        ? '오디오 설정을 확인할 수 없습니다. 회의 앱을 열고 복구 상태를 확인해 주세요.'
+        : 'Open the meeting app and check its audio recovery status.' };
+    } finally {
+      presetBusyRef.current = false;
     }
-
-    return {
-      ok: routingOk,
-      matchedAppName: matched ? `${matched.title} (${matched.name})` : undefined,
-      virtualMicName,
-      message: routingOk
-        ? isKo
-          ? `Windows 기본 마이크를 '${virtualMicName}'(으)로 전환하고 입력 감도를 100%로 최적화했습니다.`
-          : `Switched Windows default microphone to '${virtualMicName}' at 100% level.`
-        : isKo
-          ? '가상 오디오 드라이버를 먼저 확인해 주세요. (하단 수동 장치 안내 참고)'
-          : 'Please check your virtual audio driver first.',
-    };
   }
 
   // Isolation hard-gate is source of truth; virtualCableReady remains for banner timing only
@@ -1486,33 +1591,43 @@ function StudioPageContent({ userId }: { userId: string }) {
     pipeline.devices.outputs.find((d) => d.deviceId === virtualMicDeviceId)?.label ||
     autoAudio.labels.virtualMic ||
     '';
+  const meetingPresetOutput = pipeline.devices.outputs.find((device) => device.deviceId === virtualMicDeviceId);
+  const meetingPresetInput = findMeetingPresetVirtualInput(meetingPresetOutput, [...pipeline.devices.inputs, ...pipeline.devices.outputs]);
   const txRoutingActiveRef = useRef(false);
 
-  // Windows Electron: 내 말 송출(Tx) 시작 시 기본 마이크를 가상 마이크로 자동 전환하고
-  // 중지 또는 앱 종료 시 원래 물리 마이크로 자동 원복한다 (기본 스피커는 항상 물리 장치 유지).
+  const pairedMicLabel = meetingPresetInput?.label;
+  // The main process owns the restore journal, including after the renderer closes.
   useEffect(() => {
     const api = window.electronAPI;
     if (!api) return;
 
-    if (isTxActive && virtualMicDeviceId !== 'default') {
+    if (isTxActive && pairedMicLabel) {
       if (!txRoutingActiveRef.current) {
         txRoutingActiveRef.current = true;
-        void api.activateTxAudioRouting?.(selectedVirtualMicLabel || undefined);
+        void api.activateTxAudioRouting?.(pairedMicLabel, pairedMicLabel).catch(() => {
+          if (studioMountedRef.current) setLiveToast(isKo ? '회의 앱의 마이크 입력을 확인해 주세요.' : 'Check the microphone input in your meeting app.');
+        });
       }
       return;
     }
 
     if (txRoutingActiveRef.current) {
       txRoutingActiveRef.current = false;
-      void api.restoreAudioRouting?.();
+      void api.restoreAudioRouting?.().then((status) => {
+        if (status.txSwitchedActive && studioMountedRef.current) setLiveToast(isKo ? '원래 마이크를 연결해 주세요. 복원이 대기 중입니다.' : 'Reconnect the original microphone. Restoration is pending.');
+      }).catch(() => {
+        if (studioMountedRef.current) setLiveToast(isKo ? 'Windows 마이크 복원이 대기 중입니다.' : 'Windows microphone restoration is pending.');
+      });
     }
-  }, [isTxActive, virtualMicDeviceId, selectedVirtualMicLabel]);
+  }, [isTxActive, pairedMicLabel, isKo]);
 
   useEffect(() => {
+    studioMountedRef.current = true;
     return () => {
+      studioMountedRef.current = false;
       if (txRoutingActiveRef.current) {
         txRoutingActiveRef.current = false;
-        void window.electronAPI?.restoreAudioRouting?.();
+        void window.electronAPI?.restoreAudioRouting?.().catch(() => {});
       }
     };
   }, []);
@@ -1723,12 +1838,12 @@ function StudioPageContent({ userId }: { userId: string }) {
       {showMeetingMicModal && (
         <MeetingMicSetupModal
           isElectron={isElectron === true}
-          hasVirtualMic={virtualMicDeviceId !== 'default'}
-          virtualMicOutputId={virtualMicDeviceId}
-          virtualMicOutputLabel={selectedVirtualMicLabel}
+          hasVirtualMic={Boolean(meetingPresetInput)}
+          virtualMicOutputId={meetingPresetInput ? virtualMicDeviceId : ''}
+          pairedMicName={meetingPresetInput?.label}
           sharedSourceLabel={isElectron === true ? undefined : browserTabAudio.sourceLabel}
           runningApps={targetAppCapture.apps}
-          routingStatus={autoAudio.routingStatus}
+          selectedApp={targetAppCapture.selectedApp}
           onSelectListenOnly={() => {
             if (isElectron === true) {
               handleStartTargetApp();
@@ -1737,6 +1852,7 @@ function StudioPageContent({ userId }: { userId: string }) {
             }
           }}
           onApplyDesktopPreset={handleApplyDesktopPreset}
+          onRestoreMeetingPreset={retryMeetingPreset}
           onStartSimultaneous={handleStartSimultaneous}
           onLaunchDesktopApp={
             isElectron === false
@@ -1747,7 +1863,7 @@ function StudioPageContent({ userId }: { userId: string }) {
             setSettingsTab('audio');
             setShowSettingsModal(true);
           }}
-          onClose={() => setShowMeetingMicModal(false)}
+          onClose={closeMeetingSetup}
         />
       )}
 
@@ -1998,7 +2114,7 @@ function StudioPageContent({ userId }: { userId: string }) {
       )}
 
       <div className="flex flex-col h-screen bg-[#f4f5f7]">
-        {/* ── 심플 헤더 (상시 고정 탭공유 / 회의앱 선택 포함) ── */}
+        {/* ── 스튜디오 헤더 ── */}
         <StudioHeader
           liveActive={liveActive}
           anySessionActive={anySessionActive}
@@ -2015,12 +2131,6 @@ function StudioPageContent({ userId }: { userId: string }) {
           overlayOpen={overlayState.open}
           overlayClickThrough={overlayState.clickThrough}
           overlayTranscriptOpen={Boolean(overlayState.transcriptOpen)}
-          desktopApps={targetAppCapture.apps}
-          selectedDesktopPid={targetAppCapture.selectedPid}
-          isScanningApps={targetAppCapture.isScanning}
-          isRxBusy={isRxActive || isRxPreparingOrConnecting}
-          onSelectDesktopPid={targetAppCapture.setSelectedPid}
-          onRefreshDesktopApps={() => void targetAppCapture.refreshApps()}
           hasVirtualMic={virtualMicDeviceId !== 'default'}
           onOpenMeetingMicModal={() => setShowMeetingMicModal(true)}
           onToggleOverlay={() => void window.electronAPI?.toggleOverlay()}
@@ -2157,6 +2267,18 @@ function StudioPageContent({ userId }: { userId: string }) {
         {/* ── 2박스 통합 워크스페이스: 왼쪽 [상대방 듣기 RX] + 언어 | 오른쪽 [내 말 보내기 TX] + 언어 ── */}
         <main className="flex-1 min-h-0 px-4 sm:px-6 pt-3 pb-2 flex flex-col">
           <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-2">
+            {isElectron === true && (
+              <DesktopMeetingAppPicker
+                apps={targetAppCapture.apps}
+                selectedPid={targetAppCapture.selectedPid}
+                isScanning={targetAppCapture.isScanning}
+                isBusy={isRxActive || isRxPreparingOrConnecting}
+                onSelect={(pid) =>
+                  targetAppCapture.setSelectedApp(targetAppCapture.apps.find((app) => app.pid === pid) ?? null)
+                }
+                onRefresh={() => void targetAppCapture.refreshApps()}
+              />
+            )}
             <UnifiedStudioWorkspace
               isElectron={isElectron === true}
               subtitles={liveSubtitles}
@@ -2173,8 +2295,7 @@ function StudioPageContent({ userId }: { userId: string }) {
               glossaryCount={customGlossary.length}
               hasRxSource={
                 isElectron === true
-                  ? targetAppCapture.selectedPid !== null &&
-                    targetAppCapture.apps.some((a) => a.pid === targetAppCapture.selectedPid)
+                  ? targetAppCapture.selectedApp !== null
                   : browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack
               }
               rxLevel={isElectron === true ? targetAppCapture.level : browserTabAudio.level}
@@ -2258,7 +2379,7 @@ function StudioPageContent({ userId }: { userId: string }) {
               onDismissSelfTest={selfTest.dismiss}
               rxCountdownKey={countdownSessionKey}
               txCountdownKey={countdownSessionKey}
-              onStartSimultaneous={handleStartSimultaneous}
+              onStartSimultaneous={() => handleStartSimultaneous()}
               onStopAll={handleStopAll}
               onCancelPreparing={handleCancelPreparingOrConnecting}
               onOpenMeetingMicModal={() => setShowMeetingMicModal(true)}

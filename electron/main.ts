@@ -1,11 +1,12 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, protocol, net, screen, globalShortcut, Menu } = require('electron') as typeof import('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, protocol, net, screen, globalShortcut, Menu, Notification: DesktopNotification } = require('electron') as typeof import('electron');
 import path from 'path';
 import crypto from 'crypto';
 import { pathToFileURL } from 'url';
 import fs from 'fs';
 import inspector from 'inspector';
 import { execFile, spawn } from 'child_process';
+import { DiscordVoicePresetManager, type DiscordVoicePresetStatus, type MeetingVoiceMode } from './discordVoicePreset';
 import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
 import { isStudioFrame, isAllowedDisplayRequest } from './capturePolicy';
 import {
@@ -249,6 +250,121 @@ const audioRoutingGuard = new AudioRoutingGuardManager({
   getHelperPath: getDriverSetupExePath,
   getStateFilePath: () => path.join(app.getPath('userData'), 'audio-routing-restore.json'),
 });
+
+const discordVoicePreset = new DiscordVoicePresetManager({
+  journalPath: () => path.join(app.getPath('userData'), 'discord-voice-restore.json'),
+  scriptPath: () => app.isPackaged
+    ? path.join(process.resourcesPath, 'bin', 'discord-voice.ps1')
+    : path.resolve(__dirname, '../scripts/discord-voice.ps1'),
+  listApps: () => listCaptureApps(getAudioCaptureExePath(), process.pid),
+});
+
+const meetingVoicePresets: Record<MeetingVoiceMode, DiscordVoicePresetManager> = Object.fromEntries(
+  (['zoom', 'teams'] as const).map(mode => [mode, new DiscordVoicePresetManager({
+    mode,
+    journalPath: () => path.join(app.getPath('userData'), `${mode}-voice-restore.json`),
+    scriptPath: () => app.isPackaged
+      ? path.join(process.resourcesPath, 'bin', `${mode}-voice.ps1`)
+      : path.resolve(__dirname, `../scripts/${mode}-voice.ps1`),
+    listApps: () => listCaptureApps(getAudioCaptureExePath(), process.pid),
+  })]),
+) as Record<MeetingVoiceMode, DiscordVoicePresetManager>;
+const meetingRecovery: Partial<Record<MeetingVoiceMode, Promise<DiscordVoicePresetStatus>>> = {};
+function releaseMeetingVoicePreset(mode: MeetingVoiceMode) {
+  if (!meetingRecovery[mode]) {
+    meetingRecovery[mode] = meetingVoicePresets[mode].restore().finally(() => { delete meetingRecovery[mode]; });
+  }
+  return meetingRecovery[mode]!;
+}
+// Serialize application across apps so two renderers cannot both pass the cross-app fence.
+let voiceApplyQueue: Promise<unknown> = Promise.resolve();
+let voiceReleaseEpoch = 0;
+function applyVoicePreset(mode: 'discord' | MeetingVoiceMode, captureName: string, pid: number) {
+  const epoch = voiceReleaseEpoch;
+  const operation = voiceApplyQueue.then(async () => {
+    const others = (['discord', 'zoom', 'teams'] as const).filter(candidate => candidate !== mode);
+    for (const other of others) {
+      const status = await (other === 'discord' ? discordVoicePreset : meetingVoicePresets[other]).getStatus();
+      if (!status.ok || status.active || status.pending) return {
+        ok: false, active: false, pending: true,
+        message: pickOsLocaleMessage('다른 앱의 음성 설정을 먼저 복원하세요.', 'Restore the other app’s voice settings first.'),
+      };
+    }
+    if (epoch !== voiceReleaseEpoch || routingShutdown || (mode === 'discord' ? Boolean(discordRecovery) : Boolean(meetingRecovery[mode]))) return unavailableDiscordPreset;
+    return (mode === 'discord' ? discordVoicePreset : meetingVoicePresets[mode]).apply(captureName, pid);
+  });
+  voiceApplyQueue = operation.catch(() => {});
+  return operation;
+}
+function isMeetingVoiceMode(mode: unknown): mode is 'discord' | MeetingVoiceMode {
+  return mode === 'discord' || mode === 'zoom' || mode === 'teams';
+}
+
+let discordRecovery: Promise<DiscordVoicePresetStatus> | undefined;
+let pendingDiscordNoticeShown = false;
+
+function releaseDiscordVoicePreset() {
+  if (!discordRecovery) {
+    discordRecovery = discordVoicePreset.restore().then(status => {
+      if (!status.pending) pendingDiscordNoticeShown = false;
+      if (status.pending && !pendingDiscordNoticeShown && process.platform === 'win32') {
+        pendingDiscordNoticeShown = true;
+        if (DesktopNotification.isSupported()) {
+          new DesktopNotification({
+            title: 'TalkSync',
+            body: pickOsLocaleMessage(
+              'Discord 설정 복구가 보류되었습니다. 원래 Discord 창을 열고 TalkSync에서 복구를 다시 시도하세요.',
+              'Discord settings recovery is pending. Open the original Discord window and retry recovery in TalkSync.'
+            ),
+          }).show();
+        }
+      }
+      return status;
+    }).finally(() => { discordRecovery = undefined; });
+  }
+  return discordRecovery;
+}
+
+function releaseStudioSettings() {
+  voiceReleaseEpoch++;
+  return Promise.all([
+    releaseWindowRouting().catch(reportPendingAudioRestore),
+    releaseDiscordVoicePreset(),
+    releaseMeetingVoicePreset('zoom'),
+    releaseMeetingVoicePreset('teams'),
+  ]);
+}
+
+let recoveringWindowRouting: Promise<AudioRoutingStatus> | undefined;
+let routingShutdown = false;
+let pendingAudioNoticeShown = false;
+
+function releaseWindowRouting() {
+  if (!recoveringWindowRouting) {
+    recoveringWindowRouting = audioRoutingGuard.restore().then((status) => {
+      pendingAudioNoticeShown = false;
+      return status;
+    }).finally(() => {
+      recoveringWindowRouting = undefined;
+    });
+  }
+  return recoveringWindowRouting;
+}
+
+function reportPendingAudioRestore() {
+  if (pendingAudioNoticeShown) return;
+  pendingAudioNoticeShown = true;
+  console.warn('[TalkSync] Audio recovery is pending. The saved restore record has been retained.');
+  if (process.platform === 'win32' && DesktopNotification.isSupported()) {
+    new DesktopNotification({
+      title: 'TalkSync',
+      body: pickOsLocaleMessage(
+        'Windows 기본 마이크 복원이 보류되었습니다. 원래 마이크를 연결한 후 TalkSync를 다시 실행하세요.',
+        'Windows microphone recovery is pending. Reconnect your original microphone and restart TalkSync.'
+      ),
+    }).show();
+  }
+}
 
 function getAudioCaptureExePath(): string {
   return app.isPackaged
@@ -602,7 +718,20 @@ function createWindow(): void {
     })().catch(() => callback({}));
   });
 
+  let documentLoaded = false;
+  mainWindow.webContents.on('did-navigate', () => { documentLoaded = true; });
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    if (!documentLoaded || !details.isMainFrame || details.isSameDocument) return;
+    appAudioManager.stop();
+    void releaseStudioSettings();
+  });
+  mainWindow.webContents.on('render-process-gone', () => {
+    appAudioManager.stop();
+    void releaseStudioSettings();
+  });
+
   mainWindow.on('closed', () => {
+    void releaseStudioSettings();
     appAudioManager.stop();
     if (transcriptOverlayWindow && !transcriptOverlayWindow.isDestroyed()) {
       transcriptOverlayWindow.close();
@@ -693,7 +822,10 @@ void app.whenReady().then(() => {
   });
 
   createWindow();
-  void audioRoutingGuard.initializeOnStartup();
+  void audioRoutingGuard.initializeOnStartup().catch(reportPendingAudioRestore);
+  void releaseDiscordVoicePreset();
+  void releaseMeetingVoicePreset('zoom');
+  void releaseMeetingVoicePreset('teams');
 
   globalShortcut.register('CommandOrControl+Shift+O', () => {
     toggleOverlayWindow();
@@ -705,10 +837,18 @@ void app.whenReady().then(() => {
   });
 });
 
-app.on('will-quit', () => {
-  appAudioManager.stop();
-  audioRoutingGuard.restoreSyncOnQuit();
+let routingDrained = false;
+app.on('will-quit', (event) => {
   globalShortcut.unregisterAll();
+  if (routingDrained) return;
+  event.preventDefault();
+  if (routingShutdown) return;
+  routingShutdown = true;
+  appAudioManager.stop();
+  void releaseStudioSettings().finally(() => {
+    routingDrained = true;
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {
@@ -912,6 +1052,39 @@ ipcMain.handle('driver:install', async (event): Promise<VirtualDriverInstallResu
   return res;
 });
 
+const unavailableDiscordPreset: DiscordVoicePresetStatus = { ok: false, active: false, pending: false };
+function isStudioPresetSender(event: Electron.IpcMainInvokeEvent): boolean {
+  return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents &&
+    isStudioFrame(event.senderFrame, mainWindow.webContents.mainFrame, isDev);
+}
+ipcMain.handle('discord-voice:apply', (event, captureName: string, pid: number) => {
+  if (process.platform !== 'win32' || routingShutdown || discordRecovery || !isStudioPresetSender(event)) return unavailableDiscordPreset;
+  return applyVoicePreset('discord', captureName, pid);
+});
+ipcMain.handle('discord-voice:restore', (event) => {
+  if (process.platform !== 'win32' || routingShutdown || !isStudioPresetSender(event)) return unavailableDiscordPreset;
+  voiceReleaseEpoch++;
+  return releaseDiscordVoicePreset();
+});
+ipcMain.handle('discord-voice:status', (event) => {
+  if (process.platform !== 'win32' || !isStudioPresetSender(event)) return unavailableDiscordPreset;
+  return discordVoicePreset.getStatus();
+});
+
+ipcMain.handle('meeting-voice:apply', (event, mode: unknown, captureName: string, pid: number) => {
+  if (!isMeetingVoiceMode(mode) || process.platform !== 'win32' || routingShutdown || !isStudioPresetSender(event)) return unavailableDiscordPreset;
+  return applyVoicePreset(mode, captureName, pid);
+});
+ipcMain.handle('meeting-voice:restore', (event, mode: unknown) => {
+  if (!isMeetingVoiceMode(mode) || process.platform !== 'win32' || routingShutdown || !isStudioPresetSender(event)) return unavailableDiscordPreset;
+  voiceReleaseEpoch++;
+  return mode === 'discord' ? releaseDiscordVoicePreset() : releaseMeetingVoicePreset(mode);
+});
+ipcMain.handle('meeting-voice:status', (event, mode: unknown) => {
+  if (!isMeetingVoiceMode(mode) || process.platform !== 'win32' || !isStudioPresetSender(event)) return unavailableDiscordPreset;
+  return (mode === 'discord' ? discordVoicePreset : meetingVoicePresets[mode]).getStatus();
+});
+
 // ── Windows 기본 스피커 자동 복구 & Tx 가상 마이크 자동 전환/원복 ──
 ipcMain.handle('audio-routing:get-status', async (event): Promise<AudioRoutingStatus> => {
   if (!assertTrustedSender(event)) {
@@ -930,7 +1103,7 @@ ipcMain.handle('audio-routing:get-status', async (event): Promise<AudioRoutingSt
 });
 
 ipcMain.handle('audio-routing:set-auto-manage', async (event, enabled: boolean): Promise<AudioRoutingStatus> => {
-  if (!assertTrustedSender(event)) {
+  if (routingShutdown || event.sender !== mainWindow?.webContents || !assertTrustedSender(event)) {
     return {
       supported: false,
       autoManageEnabled: false,
@@ -945,8 +1118,8 @@ ipcMain.handle('audio-routing:set-auto-manage', async (event, enabled: boolean):
   return audioRoutingGuard.setAutoManage(Boolean(enabled));
 });
 
-ipcMain.handle('audio-routing:activate-tx', async (event, preferredVirtualLabel?: string): Promise<AudioRoutingStatus> => {
-  if (!assertTrustedSender(event)) {
+ipcMain.handle('audio-routing:activate-tx', async (event, preferredVirtualLabel?: string, expectedCaptureName?: string): Promise<AudioRoutingStatus> => {
+  if (routingShutdown || recoveringWindowRouting || event.sender !== mainWindow?.webContents || !assertTrustedSender(event)) {
     return {
       supported: false,
       autoManageEnabled: false,
@@ -958,11 +1131,14 @@ ipcMain.handle('audio-routing:activate-tx', async (event, preferredVirtualLabel?
       micWasHealed: false,
     };
   }
-  return audioRoutingGuard.activateTx(typeof preferredVirtualLabel === 'string' ? preferredVirtualLabel : undefined);
+  return audioRoutingGuard.activateTx(
+    typeof preferredVirtualLabel === 'string' ? preferredVirtualLabel : undefined,
+    typeof expectedCaptureName === 'string' ? expectedCaptureName : undefined
+  );
 });
 
 ipcMain.handle('audio-routing:restore', async (event): Promise<AudioRoutingStatus> => {
-  if (!assertTrustedSender(event)) {
+  if (routingShutdown || event.sender !== mainWindow?.webContents || !assertTrustedSender(event)) {
     return {
       supported: false,
       autoManageEnabled: false,
@@ -1171,7 +1347,8 @@ ipcMain.handle(
 
       sendUpdateProgress({ stage: 'installing', percent: 100 });
       appAudioManager.stop();
-      audioRoutingGuard.restoreSyncOnQuit();
+      voiceReleaseEpoch++;
+      await Promise.all([releaseWindowRouting(), releaseDiscordVoicePreset(), releaseMeetingVoicePreset('zoom'), releaseMeetingVoicePreset('teams')]);
 
       await spawnInstallerWithRetry(tempPath, buildSilentInnoUpdateArgs());
 

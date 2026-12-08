@@ -363,7 +363,7 @@ export function UnifiedStudioWorkspace({
       onClick={onOpenMeetingMicModal}
       className="ts-btn ts-btn-surface px-3 py-1.5 rounded-xl text-xs font-semibold text-zinc-700"
     >
-      <span>{isKo ? 'Teams · Discord 마이크 설정' : 'Teams · Discord Setup'}</span>
+      <span>{isKo ? '회의 앱 마이크 설정' : 'Meeting app mic setup'}</span>
     </button>
   );
 
@@ -501,8 +501,8 @@ export function UnifiedStudioWorkspace({
                 !hasRxSource
                   ? isElectron
                     ? isKo
-                      ? '먼저 상단에서 회의 앱을 선택해 주세요'
-                      : 'Select a meeting app in the top bar first'
+                      ? '먼저 [통역할 회의 앱]에서 앱을 선택해 주세요'
+                      : 'Choose a meeting app above first'
                     : isKo
                       ? '[상대방 듣기]에서 먼저 탭 소리를 연결해 주세요'
                       : 'Share tab audio in the Counterpart panel first'
@@ -757,8 +757,8 @@ export function UnifiedStudioWorkspace({
                         : !hasRxSource
                           ? isElectron
                             ? isKo
-                              ? '상단 앱 선택 필요'
-                              : 'Select App Above'
+                              ? '회의 앱 선택 필요'
+                              : 'Select Meeting App'
                             : isKo
                               ? '탭 소리 연결 필요'
                               : 'Share Tab Audio First'
@@ -855,8 +855,8 @@ export function UnifiedStudioWorkspace({
                               ? `연결 완료! 위 [듣기 시작]을 누르면 상대방 음성이 ${rxLangLabel}(으)로 번역됩니다.`
                               : `Source ready! Click [Start Listening] above to translate into ${rxLangLabel}.`
                             : isKo
-                              ? '상단 헤더에서 통역할 회의 앱을 고른 뒤 [듣기 시작]을 누르세요.'
-                              : 'Select a meeting app in the top bar, then click [Start Listening].'}
+                              ? '위에서 통역할 회의 앱을 고른 뒤 [듣기 시작]을 누르세요.'
+                              : 'Choose a meeting app above, then click [Start Listening].'}
                         </p>
                         {hasRxSource && (
                           <button

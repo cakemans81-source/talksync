@@ -331,6 +331,37 @@ try {
         vbChanSel.virtualInput?.deviceId === vbBIn.deviceId
     );
 
+    const findVirtualInput = binding.findMeetingPresetVirtualInput;
+    const browserAliases = [
+      { ...vbBOut, deviceId: 'default' },
+      { ...vbBIn, deviceId: 'communications' },
+    ];
+    const devices = [ear, talksyncOut, talksyncIn, vbAOut, vbBOut, vbBIn, vbIn, ...browserAliases];
+    assert(
+      'meeting presets resolve the selected TalkSync and VB-Cable pairs',
+      findVirtualInput(talksyncOut, devices, talksyncIn.label) === talksyncIn &&
+        findVirtualInput(vbBOut, devices, vbBIn.label.toLowerCase()) === vbBIn &&
+        findVirtualInput(vbBOut, devices) === vbBIn
+    );
+    assert(
+      'meeting presets reject physical, default alias and stale output selections',
+      !findVirtualInput(ear, devices) &&
+        !findVirtualInput(browserAliases[0], devices) &&
+        !findVirtualInput({ ...vbBOut, deviceId: 'missing' }, devices)
+    );
+    assert(
+      'meeting presets reject unpaired tags, alias-only inputs and duplicate real input names',
+      !findVirtualInput(vbAOut, devices) &&
+        !findVirtualInput(vbBOut, [vbBOut, browserAliases[1]]) &&
+        !findVirtualInput(vbBOut, [...devices, { ...vbBIn, deviceId: 'duplicate' }])
+    );
+    assert(
+      'meeting presets reject a native fallback to a different virtual mic',
+      !findVirtualInput(vbBOut, devices, vbIn.label) &&
+        !findVirtualInput(vbBOut, devices, talksyncIn.label) &&
+        !findVirtualInput(vbBOut, devices, '')
+    );
+
     const hdmiOut = {
       deviceId: 'hdmi-1',
       kind: 'audiooutput',
