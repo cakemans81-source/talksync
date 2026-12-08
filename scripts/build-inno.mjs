@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareInnoVersion } from './prepare-inno-version.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
@@ -43,7 +44,9 @@ if (!isDryRun && !existsSync(unpackedExe)) {
 
 const isccPath = findIscc();
 const issScript = join(rootDir, 'installer', 'talksync.iss');
-const signWrapper = join(__dirname, 'electron-builder-sign-win.cjs');
+const signWrapper = join(__dirname, 'prepare-inno-version.mjs');
+const outputExeName = `TalkSync-Setup-v${appVersion}.exe`;
+const outputPath = join(rootDir, 'dist-electron', outputExeName);
 const hasThumbprint = Boolean(
   process.env.TALKSYNC_WIN_CERT_THUMBPRINT &&
     process.env.TALKSYNC_WIN_CERT_THUMBPRINT.trim()
@@ -52,11 +55,9 @@ const hasThumbprint = Boolean(
 const args = ['/Qp', `/DMyAppVersion=${appVersion}`];
 if (hasThumbprint) {
   args.push('/DUseSignTool=1');
-  args.push(`/Sevsign=$q${process.execPath}$q $q${signWrapper}$q $f`);
+  args.push(`/Sevsign=$q${process.execPath}$q $q${signWrapper}$q $q${appVersion}$q $q${outputPath}$q $f`);
 }
 args.push(issScript);
-
-const outputExeName = `TalkSync-Setup-v${appVersion}.exe`;
 
 if (isDryRun) {
   console.log(`[DRY-RUN] ISCC: ${isccPath}`);
@@ -71,3 +72,6 @@ execFileSync(isccPath, args, {
   cwd: rootDir,
   stdio: 'inherit',
 });
+if (!hasThumbprint) {
+  prepareInnoVersion(outputPath, appVersion);
+}

@@ -2360,6 +2360,7 @@ function StudioPageContent({ userId }: { userId: string }) {
               }}
               hasVirtualMic={virtualMicDeviceId !== 'default'}
               virtualMicLabel={selectedVirtualMicLabel || 'TalkSync Virtual Microphone'}
+              micDeviceLabel={pipeline.devices.inputs.find((device) => device.deviceId === micDeviceId)?.label || autoAudio.labels.mic || (isKo ? '기본 마이크' : 'Default microphone')}
               txVoice={txVoice}
               previewInEarphone={micTx.previewInEarphone}
               isTxActive={isTxActive}

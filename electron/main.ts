@@ -5,7 +5,8 @@ import crypto from 'crypto';
 import { pathToFileURL } from 'url';
 import fs from 'fs';
 import inspector from 'inspector';
-import { execFile, spawn } from 'child_process';
+import { spawn } from 'child_process';
+import { verifyInstallerAuthenticode } from './installerAuthenticode';
 import { DiscordVoicePresetManager, type DiscordVoicePresetStatus, type MeetingVoiceMode } from './discordVoicePreset';
 import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
 import { isStudioFrame, isAllowedDisplayRequest } from './capturePolicy';
@@ -33,7 +34,6 @@ import {
   evaluateGitHubReleasePayload,
   GITHUB_LATEST_RELEASE_API,
   isApprovedUpdate,
-  INSTALLER_IDENTITY_FUNCTION,
   type AppUpdateCheckResult,
   type AppUpdateProgressPayload,
 } from './versionCheck';
@@ -97,63 +97,6 @@ function sendUpdateProgress(payload: AppUpdateProgressPayload): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('app:update-progress', payload);
   }
-}
-
-function verifyInstallerAuthenticode(installerPath: string, expectedVersion: string): Promise<{ ok: boolean; reason?: string }> {
-  const ko = isKoreanOsLocale();
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-    "$OutputEncoding = [System.Text.Encoding]::UTF8",
-    "$target = $env:TALKSYNC_VERIFY_TARGET",
-    "$self = $env:TALKSYNC_SELF_EXE",
-    "$sig = $null",
-    "for ($attempt = 1; $attempt -le 15; $attempt++) {",
-    "  try {",
-    "    $sig = Get-AuthenticodeSignature -LiteralPath $target",
-    "    break",
-    "  } catch [System.IO.IOException], [System.UnauthorizedAccessException] {",
-    "    if ($attempt -ge 15) { throw }",
-    "    Start-Sleep -Milliseconds 350",
-    "  }",
-    "}",
-    "if ($null -eq $sig -or $sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) {",
-    `  Write-Error ('${ko ? '설치 파일 전자서명이 유효하지 않습니다: ' : 'Installer digital signature is invalid: '}' + ($sig.Status))`,
-    "  exit 1",
-    "}",
-    INSTALLER_IDENTITY_FUNCTION,
-    "$selfSig = Get-AuthenticodeSignature -LiteralPath $self",
-    "$actualVersion = (Get-Item -LiteralPath $target).VersionInfo.FileVersion",
-    "if (-not (Test-TalkSyncInstallerIdentity $sig.Status $sig.SignerCertificate.Thumbprint $selfSig.Status $selfSig.SignerCertificate.Thumbprint $actualVersion $env:TALKSYNC_EXPECTED_VERSION)) {",
-    "  Write-Error 'Installer signer or file version does not match the verified release.'",
-    "  exit 1",
-    "}",
-  ].join('\n');
-
-  return new Promise((resolve) => {
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      {
-        env: {
-          ...process.env,
-          TALKSYNC_VERIFY_TARGET: installerPath,
-          TALKSYNC_SELF_EXE: process.execPath,
-          TALKSYNC_EXPECTED_VERSION: expectedVersion,
-        },
-        timeout: 30000,
-        windowsHide: true,
-      },
-      (error, _stdout, stderr) => {
-        if (error) {
-          const detail = stderr?.trim() || error.message;
-          resolve({ ok: false, reason: detail });
-          return;
-        }
-        resolve({ ok: true });
-      }
-    );
-  });
 }
 
 async function renameFileWithRetry(src: string, dest: string, maxAttempts = 10, delayMs = 250): Promise<void> {
@@ -1334,15 +1277,9 @@ ipcMain.handle(
       await renameFileWithRetry(partPath, tempPath);
 
       sendUpdateProgress({ stage: 'verifying', percent: 100 });
-      const verifyResult = await verifyInstallerAuthenticode(tempPath, release.latestVersion);
+      const verifyResult = await verifyInstallerAuthenticode(tempPath, release.latestVersion, process.execPath, isKoreanOsLocale());
       if (!verifyResult.ok) {
-        return await failUpdate(
-          verifyResult.reason ||
-            pickOsLocaleMessage(
-              '설치 파일 전자서명 검증에 실패했습니다.',
-              'Installer digital signature verification failed.'
-            )
-        );
+        return await failUpdate(verifyResult.reason);
       }
 
       sendUpdateProgress({ stage: 'installing', percent: 100 });

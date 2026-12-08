@@ -180,6 +180,7 @@ export type UnifiedStudioWorkspaceProps = {
   // TX props
   hasVirtualMic: boolean;
   virtualMicLabel: string;
+  micDeviceLabel: string;
   txVoice: string;
   previewInEarphone: boolean;
   isTxActive: boolean;
@@ -257,6 +258,7 @@ export function UnifiedStudioWorkspace({
   onStopRx,
   hasVirtualMic,
   virtualMicLabel,
+  micDeviceLabel,
   txVoice,
   previewInEarphone,
   isTxActive,
@@ -718,6 +720,20 @@ export function UnifiedStudioWorkspace({
                 </div>
               )}
               {!isElectron && !hasRxSource && (viewMode === 'timeline' || rxItems.length > 0) && tabShareButton}
+              {isElectron && (
+                <div className="min-h-10">
+                  {dubbingEnabled && (
+                    <SourceVolumeControlBar
+                      volumePercent={sourceVolumePercent}
+                      muted={sourceMuted}
+                      accent="emerald"
+                      unsupportedHint={rxUnsupportedVolumeHint}
+                      onToggleMute={onToggleSourceMute}
+                      onChangeVolume={onSourceVolumeChange}
+                    />
+                  )}
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
                   <DubbingModeToggle
@@ -796,7 +812,7 @@ export function UnifiedStudioWorkspace({
                 )}
               </div>
 
-              {dubbingEnabled && (
+              {!isElectron && dubbingEnabled && (
                 <SourceVolumeControlBar
                   volumePercent={sourceVolumePercent}
                   muted={sourceMuted}
@@ -969,6 +985,18 @@ export function UnifiedStudioWorkspace({
             {/* 상단 TX 제어 바 */}
             <div className="p-3 bg-white/95 border-b border-zinc-200/80 space-y-2 shrink-0">
               {!isElectron && (viewMode === 'timeline' || txItems.length > 0 || txLiveOrConnecting) && meetingMicButton}
+              {isElectron && (
+                <button
+                  type="button"
+                  onClick={onOpenAudioSettings}
+                  title={micDeviceLabel}
+                  className="ts-well w-full min-h-10 px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-left text-xs"
+                >
+                  <MicIcon size={14} className="text-violet-700 shrink-0" />
+                  <span className="font-semibold text-zinc-700 shrink-0">{isKo ? '마이크' : 'Microphone'}</span>
+                  <span className="text-zinc-500 truncate">{micDeviceLabel}</span>
+                </button>
+              )}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
                   <select

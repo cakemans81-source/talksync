@@ -67,6 +67,8 @@ After installation, run:
 
 ## Install Test
 
+- Keep a signed copy of the previously distributed app. Before publication, check that its updater accepts the final signed installer, including its actual Windows file version. Record the source and target versions separately.
+- After publication, use the update button in the installed previous version. Record whether the download, signature check, installation and automatic relaunch each completed. Verify the version of the running executable and the Windows installation record. A direct installer run is a separate test result.
 - Test on a clean Windows user profile or clean Windows VM.
 - Install with the generated NSIS setup EXE.
 - Confirm Windows shows the expected publisher.

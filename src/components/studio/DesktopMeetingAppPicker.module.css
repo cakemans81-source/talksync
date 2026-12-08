@@ -1,0 +1,269 @@
+.picker {
+  min-width: 0;
+  flex-shrink: 0;
+  border: 1px solid #b9dfcd;
+  border-radius: 17px;
+  background: linear-gradient(115deg, #f2fbf6, #f6fbf8 65%, #edf8f2);
+  padding: 16px 18px 11px;
+  color: #192626;
+}
+
+.header,
+.heading,
+.controls,
+.appHead {
+  display: flex;
+  align-items: center;
+}
+
+.header {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.heading {
+  min-width: 0;
+  gap: 12px;
+}
+
+.headingIcon,
+.logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: 11px;
+}
+
+.headingIcon {
+  width: 40px;
+  height: 40px;
+  background: #087653;
+  color: white;
+}
+
+.heading h2 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 700;
+}
+
+.heading p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: #566965;
+}
+
+.controls {
+  flex: none;
+  gap: 6px;
+}
+
+.controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 32px;
+  height: 32px;
+  border: 1px solid #cfdbd5;
+  border-radius: 8px;
+  background: white;
+  color: #365249;
+  cursor: pointer;
+}
+
+.controls button:where(:disabled, [aria-disabled='true']) {
+  opacity: .45;
+  cursor: default;
+}
+
+.controls button:not(:disabled, [aria-disabled='true']):hover {
+  border-color: #729988;
+}
+
+.controls button:focus-visible,
+.card:has(input:focus-visible) {
+  outline: 2px solid #006843;
+  outline-offset: 2px;
+}
+
+.refresh {
+  margin-inline-end: 6px;
+  padding-inline: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rail:not([hidden]) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(205px, 22.6%, 270px);
+  gap: 10px;
+  margin: 9px -4px 0;
+  padding: 5px 4px 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #9cb9aa transparent;
+  cursor: grab;
+  user-select: none;
+}
+
+.rail[data-dragging] {
+  cursor: grabbing;
+  scroll-snap-type: none;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  border: 1px solid #d8e2dd;
+  border-radius: 12px;
+  background: white;
+  padding: 13px 15px 11px;
+  box-shadow: 0 1px 2px #1f423108;
+  cursor: inherit;
+  scroll-snap-align: start;
+}
+
+.card:hover {
+  border-color: #93b5a6;
+}
+
+.card:has(input:checked) {
+  border-color: #09865d;
+  box-shadow: inset 0 0 0 1px #09865d;
+}
+
+.card input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.card input:disabled {
+  cursor: default;
+}
+
+.check {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border: 1px solid #849991;
+  border-radius: 50%;
+}
+
+.check svg {
+  visibility: hidden;
+}
+
+.card input:checked + .check {
+  border-color: #0a8058;
+  background: #0a8058;
+  color: white;
+}
+
+.card input:checked + .check svg {
+  visibility: visible;
+}
+
+.appHead {
+  min-height: 40px;
+  gap: 9px;
+  padding-inline-end: 16px;
+}
+
+.appIdentity {
+  min-width: 0;
+}
+
+.appIdentity strong {
+  display: block;
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appIdentity small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  color: #566965;
+  font-size: 11px;
+}
+
+.logo {
+  width: 38px;
+  height: 38px;
+  background: #f1f5f4;
+  color: #365249;
+}
+
+.logo img {
+  width: 29px;
+  height: 29px;
+  object-fit: contain;
+}
+
+.logo[data-brand='discord'] { background: #f1efff; }
+.logo[data-brand='zoom'] { background: #eef4ff; }
+.logo[data-brand='teams'] { background: #f2f0fc; }
+.logo[data-brand='chrome'] { background: #f1f6f2; }
+.logo[data-brand='edge'] { background: #eaf7f8; }
+
+.activeAudio {
+  color: #087653;
+}
+
+.caption {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #e7ece9;
+}
+
+.windowTitle {
+  display: -webkit-box;
+  min-height: 36px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+@media (max-width: 850px) {
+  .rail:not([hidden]) { grid-auto-columns: clamp(205px, 37%, 260px); }
+}
+
+@media (max-width: 620px) {
+  .picker { padding: 12px 12px 9px; }
+  .heading { gap: 8px; }
+  .headingIcon { width: 32px; height: 32px; }
+  .heading h2 { font-size: 16px; }
+  .heading p { font-size: 11px; }
+  .controls { gap: 4px; }
+  .controls button { min-width: 27px; }
+  .refresh { margin: 0; padding: 0; }
+  .refresh span { display: none; }
+  .rail:not([hidden]) { grid-auto-columns: min(74%, 248px); }
+  .card { padding: 12px; }
+}

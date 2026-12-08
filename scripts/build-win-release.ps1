@@ -148,6 +148,7 @@ try {
 
   if ($DryRun) {
     Write-Host "[DRY-RUN] would run scripts/verify-win-signatures.ps1"
+    Invoke-External "node" @("scripts/verify-updater-release.mjs")
     return
   }
 
@@ -156,6 +157,7 @@ try {
     "-File", $VerifyScript,
     "-DistDir", $DistDir
   )
+  Invoke-External "node" @("scripts/verify-updater-release.mjs")
 } finally {
   Pop-Location
 }
