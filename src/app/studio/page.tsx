@@ -2029,11 +2029,6 @@ function StudioPageContent({ userId }: { userId: string }) {
           overlayOpen={overlayState.open}
           overlayClickThrough={overlayState.clickThrough}
           overlayTranscriptOpen={Boolean(overlayState.transcriptOpen)}
-          tabCaptureState={browserTabAudio.state}
-          sharedTabLabel={browserTabAudio.sourceLabel}
-          hasSharedTabAudio={browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack}
-          onStartTabShare={browserTabRx.startCapture}
-          onStopTabShare={browserTabRx.stopCapture}
           desktopApps={targetAppCapture.apps}
           selectedDesktopPid={targetAppCapture.selectedPid}
           isScanningApps={targetAppCapture.isScanning}
@@ -2230,6 +2225,9 @@ function StudioPageContent({ userId }: { userId: string }) {
                   : (browserTabRx.error ?? browserTabAudio.error)
               }
               onStartTabShare={browserTabRx.startCapture}
+              onStopTabShare={browserTabRx.stopCapture}
+              sharedTabLabel={browserTabAudio.sourceLabel}
+              selectingTab={browserTabAudio.state === 'selecting'}
               onVoiceChange={handleRxVoiceChange}
               onToggleDubbing={
                 isElectron === true ? targetAppRx.setDubbingEnabled : browserTabRx.setDubbingEnabled
