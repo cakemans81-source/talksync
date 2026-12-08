@@ -49,9 +49,11 @@ export type AutoAudioResult = {
   bindingMode: VirtualBindingMode;
   warnings: string[];
   hasVirtualRoute: boolean;
+  hasNamedMic: boolean;
   routingStatus: AudioRoutingStatus | null;
   setAutoManageRouting: (enabled: boolean) => Promise<void>;
   rescan: () => void;
+  requestMicDeviceLabels: () => Promise<void>;
 };
 
 export function useAutoAudioSetup(): AutoAudioResult {
@@ -66,10 +68,11 @@ export function useAutoAudioSetup(): AutoAudioResult {
   const [bindingMode, setBindingMode] = useState<VirtualBindingMode>('missing');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [hasVirtualRoute, setHasVirtualRoute] = useState(false);
+  const [hasNamedMic, setHasNamedMic] = useState(false);
   const [routingStatus, setRoutingStatus] = useState<AudioRoutingStatus | null>(null);
   const [tick, setTick] = useState(0);
 
-  const scan = useCallback(async () => {
+  const scan = useCallback(async (requestMicLabels = false) => {
     setState('scanning');
     try {
       // Windows Electron 환경: VB-Cable/TalkSync 설치 직후 빼앗긴 기본 스피커·마이크를
@@ -79,9 +82,12 @@ export function useAutoAudioSetup(): AutoAudioResult {
         setRoutingStatus(routing);
       }
 
-      const devices = await enumerateAudioDevicesSafely();
+      const devices = await enumerateAudioDevicesSafely({
+        requestMicrophonePermission: requestMicLabels || window.electronAPI?.isElectron === true,
+      });
       const inputs  = devices.filter((d) => d.kind === 'audioinput');
       const outputs = devices.filter((d) => d.kind === 'audiooutput');
+      setHasNamedMic(inputs.some((device) => Boolean(device.label)));
 
       const virtualSelection = selectAutoAudioDevices(inputs, outputs);
       const virtualInput = virtualSelection.virtualInput;
@@ -98,9 +104,9 @@ export function useAutoAudioSetup(): AutoAudioResult {
         selectPreferredPhysicalDevice(outputs, 'audiooutput', routing?.physicalSpeakerName)
         ?? outputs.find((d) => !isVirtualAudioDevice(d));
 
-      setMicId(physMic?.deviceId ?? 'default');
+      setMicId(physMic?.deviceId || 'default');
       setVirtualSpeakerId(virtualInput?.deviceId ?? 'default');
-      setEarphoneId(physSpeaker?.deviceId ?? 'default');
+      setEarphoneId(physSpeaker?.deviceId || 'default');
       setVirtualMicId(virtualOutput?.deviceId ?? 'default');
       setLabels({
         mic:            cleanLabel(physMic?.label ?? '', '기본 마이크'),
@@ -147,6 +153,7 @@ export function useAutoAudioSetup(): AutoAudioResult {
   }, [scan, tick]);
 
   const rescan = useCallback(() => setTick((n) => n + 1), []);
+  const requestMicDeviceLabels = useCallback(() => scan(true), [scan]);
 
   return {
     state,
@@ -158,8 +165,10 @@ export function useAutoAudioSetup(): AutoAudioResult {
     bindingMode,
     warnings,
     hasVirtualRoute,
+    hasNamedMic,
     routingStatus,
     setAutoManageRouting,
     rescan,
+    requestMicDeviceLabels,
   };
 }

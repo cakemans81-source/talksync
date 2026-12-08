@@ -594,11 +594,22 @@ function toggleTranscriptOverlayWindow(): { open: boolean; clickThrough: boolean
 }
 
 function createWindow(): void {
+  const bounds = { width: 1280, height: 800, minWidth: 960, minHeight: 640 };
+  let position: { x: number; y: number } | undefined;
+  if (process.platform === 'win32') {
+    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    bounds.width = Math.min(1400, workArea.width);
+    bounds.height = Math.min(900, workArea.height);
+    bounds.minWidth = Math.min(bounds.minWidth, bounds.width);
+    bounds.minHeight = Math.min(bounds.minHeight, bounds.height);
+    position = {
+      x: workArea.x + Math.floor((workArea.width - bounds.width) / 2),
+      y: workArea.y + Math.floor((workArea.height - bounds.height) / 2),
+    };
+  }
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 960,
-    minHeight: 640,
+    ...bounds,
+    ...position,
     show: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     backgroundColor: '#fafafa',

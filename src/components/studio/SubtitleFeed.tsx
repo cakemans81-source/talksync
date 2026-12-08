@@ -531,8 +531,8 @@ export function UsageGuide({
         <h2 className="text-base font-bold text-zinc-900">
           {isElectron
             ? isKo
-              ? '회의 앱을 선택하고 바로 통역을 시작하세요'
-              : 'Select a meeting app and start translating'
+              ? '앱을 선택하고 바로 통역을 시작하세요'
+              : 'Select an app and start translating'
             : hasSharedTab
               ? isKo
                 ? '탭 오디오 연결 완료! 통역 방식을 선택하세요'
@@ -572,7 +572,7 @@ export function UsageGuide({
               >
                 {desktopApps.length === 0 ? (
                   <option value="">
-                    {isKo ? '실행 중인 회의 앱 없음 (Zoom / Teams / WeChat)' : 'No running audio apps (Zoom / Teams / WeChat)'}
+                    {isKo ? '실행 중인 오디오 앱 없음' : 'No running audio apps'}
                   </option>
                 ) : (
                   desktopApps.map((app) => (
@@ -648,7 +648,7 @@ export function UsageGuide({
               {isKo ? '① Chrome 탭 선택' : '1. Pick Chrome Tab'}
             </span>
             <span className="px-2 py-0.5 rounded-full bg-white border border-zinc-200/80">
-              {isKo ? '② 영상/회의 클릭' : '2. Click Video/Call'}
+              {isKo ? '② 소리를 들을 탭 선택' : '2. Select the tab to hear'}
             </span>
             <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80 font-semibold">
               {isKo ? '③ "탭 오디오도 공유" 체크' : '3. Enable "Share tab audio"'}
@@ -734,7 +734,7 @@ export function UsageGuide({
               className="ts-btn ts-btn-tinted-violet text-xs font-semibold px-3.5 py-2 rounded-xl"
             >
               <MicIcon size={13} />
-              <span>{isKo ? '회의 앱 설정' : 'Meeting app setup'}</span>
+              <span>{isKo ? '앱 마이크 설정' : 'App microphone settings'}</span>
             </button>
           )}
           {onOpenGlossary && (

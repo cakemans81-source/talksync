@@ -28,6 +28,19 @@ export type AudioDevice = {
   groupId?: string;
 };
 
+function describeAudioDevice(device: MediaDeviceInfo): AudioDevice {
+  const { deviceId, groupId, kind, label } = device;
+  const input = kind === 'audioinput';
+  const defaultLabel = input ? '기본 마이크' : '기본 스피커';
+  const deviceLabel = input ? '마이크' : '스피커';
+  return {
+    deviceId: deviceId || 'default',
+    label: label || (deviceId && deviceId !== 'default' ? `${deviceLabel} (${deviceId.slice(0, 8)})` : defaultLabel),
+    kind,
+    groupId,
+  };
+}
+
 class AudioRouter {
   private ctx: AudioContext;
   private micSource: MediaStreamAudioSourceNode | null = null;
@@ -53,33 +66,30 @@ class AudioRouter {
 
   // ── 장치 목록 조회 ───────────────────────────
   static async enumerateDevices(): Promise<{ inputs: AudioDevice[]; outputs: AudioDevice[] }> {
-    const all = await enumerateAudioDevicesSafely();
+    const all = await enumerateAudioDevicesSafely({
+      requestMicrophonePermission: window.electronAPI?.isElectron === true,
+    });
     return {
       inputs: all
         .filter((d) => d.kind === 'audioinput')
-        .map((d) => ({ deviceId: d.deviceId, label: d.label || `마이크 (${d.deviceId.slice(0, 8)})`, kind: d.kind, groupId: d.groupId })),
+        .map(describeAudioDevice),
       outputs: all
         .filter((d) => d.kind === 'audiooutput')
-        .map((d) => ({ deviceId: d.deviceId, label: d.label || `스피커 (${d.deviceId.slice(0, 8)})`, kind: d.kind, groupId: d.groupId })),
+        .map(describeAudioDevice),
     };
   }
 
   /**
    * 재생 장치 누수 검증용 출력 장치 목록.
    * 이미 권한이 있어 label이 보이면 enumerateDevices()만 호출한다 (TTS 재생마다 마이크를 열지 않음).
-   * label이 전부 비어 있으면(권한 전) 기존 getUserMedia 권한 프라이밍 경로로 폴백한다.
+   * label이 전부 비어 있으면 Electron에서만 권한 프라이밍 경로로 폴백한다.
    * 반환 형태(label 대체 문자열 포함)는 enumerateDevices().outputs 와 동일하다.
    */
   private static async listOutputDevicesForGuard(): Promise<AudioDevice[]> {
     const all = await navigator.mediaDevices.enumerateDevices();
     const outputs = all.filter((d) => d.kind === 'audiooutput');
-    if (outputs.some((d) => d.label)) {
-      return outputs.map((d) => ({
-        deviceId: d.deviceId,
-        label: d.label || `스피커 (${d.deviceId.slice(0, 8)})`,
-        kind: d.kind,
-        groupId: d.groupId,
-      }));
+    if (window.electronAPI?.isElectron !== true || outputs.some((d) => d.label)) {
+      return outputs.map(describeAudioDevice);
     }
     const { outputs: primed } = await AudioRouter.enumerateDevices();
     return primed;
@@ -201,7 +211,9 @@ class AudioRouter {
       audioConstraints.deviceId = { exact: this.micDeviceId };
     } else {
       try {
-        const all = await enumerateAudioDevicesSafely();
+        const all = await enumerateAudioDevicesSafely({
+          requestMicrophonePermission: window.electronAPI?.isElectron === true,
+        });
         const inputs = all.filter((d) => d.kind === 'audioinput');
         const physMic = selectPreferredPhysicalDevice(inputs, 'audioinput');
         if (physMic?.deviceId) {

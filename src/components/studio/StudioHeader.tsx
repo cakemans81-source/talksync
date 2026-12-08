@@ -193,7 +193,7 @@ export function StudioHeader({
           <button
             type="button"
             onClick={onOpenMeetingMicModal}
-            title={isKo ? '회의 앱 마이크 설정' : 'Meeting app mic setup'}
+            title={isKo ? '앱 마이크 설정' : 'App microphone settings'}
             className="ts-btn ts-btn-tinted-violet h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0"
           >
             <span

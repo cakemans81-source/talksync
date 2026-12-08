@@ -18,10 +18,11 @@ import {
 // ── 오디오 자동 설정 패널 (scanning / ready / manual-review / no-cable·error) ──
 // manualSelectors: <ManualDeviceSelectors /> — ready 고급 설정과 manual-review에서 공용
 export function AudioSetupPanel({
-  autoAudio, manualSelectors,
+  autoAudio, manualSelectors, onRequestMicDeviceLabels,
 }: {
   autoAudio: AutoAudioResult;
   manualSelectors: ReactNode;
+  onRequestMicDeviceLabels?: () => void;
 }) {
   const { isKo } = useStudioI18n();
   const [showAdvancedDevices, setShowAdvancedDevices] = useState(false);
@@ -88,6 +89,16 @@ export function AudioSetupPanel({
 
   return (
     <div className="flex-1">
+      {onRequestMicDeviceLabels && !autoAudio.hasNamedMic && (
+        <button
+          type="button"
+          onClick={onRequestMicDeviceLabels}
+          disabled={autoAudio.state === 'scanning'}
+          className="ts-btn ts-btn-surface mb-2 rounded-lg px-3 py-1.5 text-xs font-semibold"
+        >
+          {isKo ? '마이크 권한으로 장치 이름 확인' : 'Allow microphone access to see device names'}
+        </button>
+      )}
 
       {/* 스캔 중 */}
       {autoAudio.state === 'scanning' && (

@@ -9,7 +9,9 @@ import { isVirtualAudioDevice } from '@/lib/audioDeviceBinding';
 // ─────────────────────────────────────────────
 export async function detectVirtualAudioDevice(): Promise<boolean> {
   try {
-    const devices = await enumerateAudioDevicesSafely();
+    const devices = await enumerateAudioDevicesSafely({
+      requestMicrophonePermission: window.electronAPI?.isElectron === true,
+    });
     return devices.some(isVirtualAudioDevice);
   } catch {
     return false;

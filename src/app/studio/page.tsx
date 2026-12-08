@@ -997,7 +997,7 @@ function StudioPageContent({ userId }: { userId: string }) {
 
   function showDesktopSelectionRequired() {
     setLiveToast(
-      isKo ? '먼저 통역할 회의 앱을 선택해 주세요.' : 'Select a meeting app to translate first.'
+      isKo ? '먼저 통역할 앱을 선택해 주세요.' : 'Select an app to interpret first.'
     );
   }
 
@@ -1195,7 +1195,7 @@ function StudioPageContent({ userId }: { userId: string }) {
               desktopSelection.creationTime !== matchedApp.creationTime ||
               desktopSelection !== targetAppCapture.getSelection() || !stillMatches) {
             setLiveToast(
-              isKo ? '회의 앱이 변경되었습니다. 프리셋을 다시 적용해 주세요.' : 'The meeting app changed. Apply the preset again.'
+              isKo ? '선택한 앱이 변경되었습니다. 프리셋을 다시 적용해 주세요.' : 'The selected app changed. Apply the preset again.'
             );
             return;
           }
@@ -1206,8 +1206,8 @@ function StudioPageContent({ userId }: { userId: string }) {
     } else if (!browserTabRx.hasLiveTrack()) {
       setLiveToast(
         isKo
-          ? '먼저 통역할 브라우저 탭 소리를 [탭 공유]로 선택해 주세요.'
-          : 'Please share a browser tab with audio first.'
+          ? '먼저 [탭 소리 연결]에서 통역할 탭을 공유해 주세요.'
+          : 'Use [Connect Tab Audio] to share the tab you want to interpret first.'
       );
       return;
     }
@@ -1430,7 +1430,7 @@ function StudioPageContent({ userId }: { userId: string }) {
         app.pid === currentSelection.pid && app.creationTime === currentSelection.creationTime
       );
       const matched = (selected && findMeetingPresetApp(preset, [selected])) || findMeetingPresetApp(preset, apps);
-      if (!matched?.creationTime) return failure('선택한 회의 앱을 실행한 후 다시 적용해 주세요.', 'Open the selected desktop meeting app and apply the preset again.');
+      if (!matched?.creationTime) return failure('선택한 앱을 실행한 후 다시 적용해 주세요.', 'Open the selected desktop app and apply the preset again.');
       const devices = await navigator.mediaDevices.enumerateDevices();
       if (!studioMountedRef.current) return interrupted();
       let output = devices.find((device) => device.kind === 'audiooutput' && device.deviceId === virtualMicDeviceId);
@@ -1465,8 +1465,8 @@ function StudioPageContent({ userId }: { userId: string }) {
         virtualMicName: pairedInput.label, outputDeviceId: output.deviceId };
     } catch {
       return { ok: false, pending: true, recoveryMode: preset, message: isKo
-        ? '오디오 설정을 확인할 수 없습니다. 회의 앱을 열고 복구 상태를 확인해 주세요.'
-        : 'Open the meeting app and check its audio recovery status.' };
+        ? '오디오 설정을 확인할 수 없습니다. 사용 중인 앱을 열고 복구 상태를 확인해 주세요.'
+        : 'Open the app you are using and check its audio recovery status.' };
     } finally {
       presetBusyRef.current = false;
     }
@@ -1501,6 +1501,10 @@ function StudioPageContent({ userId }: { userId: string }) {
   const isTxTransmittingReady = micTx.txState === 'transmitting';
   const isPreparingOrConnecting = isRxPreparingOrConnecting || isTxPreparingOrConnecting;
   const isAnyChannelReady = isRxTranslatingReady || isTxTransmittingReady;
+  const hasSharedTabAudio = browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack;
+  const isSelectingTab = browserTabAudio.state === 'selecting';
+  const tabShareDisabled =
+    isSelectingTab || isRxActive || isRxPreparingOrConnecting || browserTabRx.panelLiveState === 'stopping';
 
   const wasRxActiveRef = useRef(false);
   const wasTxActiveRef = useRef(false);
@@ -1612,7 +1616,7 @@ function StudioPageContent({ userId }: { userId: string }) {
       if (!txRoutingActiveRef.current) {
         txRoutingActiveRef.current = true;
         void api.activateTxAudioRouting?.(pairedMicLabel, pairedMicLabel).catch(() => {
-          if (studioMountedRef.current) setLiveToast(isKo ? '회의 앱의 마이크 입력을 확인해 주세요.' : 'Check the microphone input in your meeting app.');
+          if (studioMountedRef.current) setLiveToast(isKo ? '사용 중인 앱의 마이크 입력을 확인해 주세요.' : 'Check the microphone input in the app you are using.');
         });
       }
       return;
@@ -2045,6 +2049,10 @@ function StudioPageContent({ userId }: { userId: string }) {
           audioSetupContent={
             <AudioSetupPanel
               autoAudio={autoAudio}
+              onRequestMicDeviceLabels={isElectron === false ? async () => {
+                await autoAudio.requestMicDeviceLabels();
+                await refreshDevices().catch(() => {});
+              } : undefined}
               manualSelectors={
                 <ManualDeviceSelectors
                   inputs={pipeline.devices.inputs}
@@ -2287,6 +2295,66 @@ function StudioPageContent({ userId }: { userId: string }) {
                 onRefresh={() => void targetAppCapture.refreshApps()}
               />
             )}
+            {isElectron === false && (
+              <section
+                aria-labelledby="studio-tab-source-heading"
+                className="shrink-0 rounded-[17px] border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-emerald-50 px-4 py-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 grow items-center gap-3">
+                    <div aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-700 text-white">
+                      <GlobeIcon size={20} />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 id="studio-tab-source-heading" className="text-lg font-bold leading-tight text-zinc-900">
+                        {isKo ? '통역할 탭' : 'Tab to interpret'}
+                      </h2>
+                      <div role="status" className="mt-1 text-xs leading-relaxed text-zinc-700">
+                        {hasSharedTabAudio ? (
+                          <span className="block break-words font-semibold text-emerald-800">
+                            {isKo ? '연결됨 · ' : 'Connected · '}
+                            {browserTabAudio.sourceLabel || (isKo ? '공유 오디오' : 'Shared audio')}
+                          </span>
+                        ) : isSelectingTab ? (
+                          isKo ? '브라우저 공유 창에서 선택을 기다리는 중입니다.' : 'Waiting for your selection in the browser share dialog.'
+                        ) : (
+                          isKo
+                            ? '브라우저 공유 창에서 통역할 탭을 고르고 ‘탭 오디오 공유’를 켜 주세요.'
+                            : 'In the browser share dialog, choose a tab and turn on Share tab audio.'
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={browserTabRx.startCapture}
+                      disabled={tabShareDisabled}
+                      className="ts-btn ts-btn-emerald min-h-9 rounded-xl px-3.5 text-xs font-semibold"
+                    >
+                      {hasSharedTabAudio
+                        ? isKo ? '탭 변경' : 'Change Tab'
+                        : isKo ? '탭 소리 연결' : 'Connect Tab Audio'}
+                    </button>
+                    {hasSharedTabAudio && (
+                      <button
+                        type="button"
+                        onClick={browserTabRx.stopCapture}
+                        disabled={tabShareDisabled}
+                        className="ts-btn ts-btn-surface min-h-9 rounded-xl px-3.5 text-xs font-semibold"
+                      >
+                        {isKo ? '탭 공유 해제' : 'Stop Tab Sharing'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {browserTabAudio.error && (
+                  <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-800">
+                    {browserTabAudio.error}
+                  </p>
+                )}
+              </section>
+            )}
             <UnifiedStudioWorkspace
               isElectron={isElectron === true}
               subtitles={liveSubtitles}
@@ -2304,7 +2372,7 @@ function StudioPageContent({ userId }: { userId: string }) {
               hasRxSource={
                 isElectron === true
                   ? targetAppCapture.selectedApp !== null
-                  : browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack
+                  : hasSharedTabAudio
               }
               firstDesktopAppName={targetAppCapture.apps[0]?.name}
               isScanningDesktopApps={targetAppCapture.isScanning}
@@ -2339,12 +2407,8 @@ function StudioPageContent({ userId }: { userId: string }) {
               rxError={
                 isElectron === true
                   ? targetAppRx.error
-                  : (browserTabRx.error ?? browserTabAudio.error)
+                  : browserTabRx.error
               }
-              onStartTabShare={browserTabRx.startCapture}
-              onStopTabShare={browserTabRx.stopCapture}
-              sharedTabLabel={browserTabAudio.sourceLabel}
-              selectingTab={browserTabAudio.state === 'selecting'}
               onVoiceChange={handleRxVoiceChange}
               onToggleDubbing={
                 isElectron === true ? targetAppRx.setDubbingEnabled : browserTabRx.setDubbingEnabled

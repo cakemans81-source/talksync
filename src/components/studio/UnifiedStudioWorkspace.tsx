@@ -17,7 +17,6 @@ import {
   CopyIcon,
   DownloadIcon,
   DubbingModeToggle,
-  GlobeIcon,
   HeadphonesIcon,
   HeadphonesWaveIcon,
   MicIcon,
@@ -169,10 +168,6 @@ export type UnifiedStudioWorkspaceProps = {
   sourceMuted: boolean;
   rxUnsupportedVolumeHint?: string;
   rxError: string | null;
-  onStartTabShare: () => void;
-  onStopTabShare: () => void;
-  sharedTabLabel: string;
-  selectingTab: boolean;
   onVoiceChange: (voice: string) => void;
   onToggleDubbing: (enabled: boolean) => void;
   onToggleSourceMute: () => void;
@@ -251,10 +246,6 @@ export function UnifiedStudioWorkspace({
   sourceMuted,
   rxUnsupportedVolumeHint,
   rxError,
-  onStartTabShare,
-  onStopTabShare,
-  sharedTabLabel,
-  selectingTab,
   onVoiceChange,
   onToggleDubbing,
   onToggleSourceMute,
@@ -352,25 +343,13 @@ export function UnifiedStudioWorkspace({
     selfTestState === 'recording' ||
     selfTestState === 'synthesizing';
 
-  const tabControlsDisabled = selectingTab || rxLiveOrConnecting || isRxStopping;
-  const tabShareButton = (
-    <button
-      type="button"
-      onClick={onStartTabShare}
-      disabled={tabControlsDisabled}
-      className="ts-btn ts-btn-blue px-4 py-2 rounded-xl text-xs font-semibold shadow-sm"
-    >
-      <GlobeIcon size={13} />
-      <span>{isKo ? '탭 공유로 소리 연결하기' : 'Share Tab Audio'}</span>
-    </button>
-  );
   const meetingMicButton = (
     <button
       type="button"
       onClick={onOpenMeetingMicModal}
       className="ts-btn ts-btn-surface px-3 py-1.5 rounded-xl text-xs font-semibold text-zinc-700"
     >
-      <span>{isKo ? '회의 앱 마이크 설정' : 'Meeting app mic setup'}</span>
+      <span>{isKo ? '앱 마이크 설정' : 'App mic setup'}</span>
     </button>
   );
 
@@ -508,11 +487,11 @@ export function UnifiedStudioWorkspace({
                 !hasRxSource
                   ? isElectron
                     ? isKo
-                      ? '먼저 [통역할 회의 앱]에서 앱을 선택해 주세요'
-                      : 'Choose a meeting app above first'
+                      ? '먼저 [통역할 앱]에서 앱을 선택해 주세요'
+                      : 'Choose an app above first'
                     : isKo
-                      ? '[상대방 듣기]에서 먼저 탭 소리를 연결해 주세요'
-                      : 'Share tab audio in the Counterpart panel first'
+                      ? '먼저 위 [통역할 탭]에서 탭 소리를 연결해 주세요'
+                      : 'Connect audio in the tab source panel above first'
                   : isKo
                     ? '듣기(RX)와 내 말 보내기(TX)를 한 번에 시작합니다 (1배율 차감)'
                     : 'Start listening & speaking simultaneously (1x rate)'
@@ -700,33 +679,8 @@ export function UnifiedStudioWorkspace({
           >
             {/* 상단 RX 제어 바 */}
             <div className="p-3 bg-white/95 border-b border-zinc-200/80 space-y-2 shrink-0">
-              {!isElectron && hasRxSource && (
-                <div className="flex items-center gap-1.5 flex-wrap bg-emerald-50/85 border border-emerald-200/90 rounded-xl px-2.5 py-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                  <span className="text-xs font-semibold text-emerald-800 max-w-[180px] truncate">
-                    {sharedTabLabel || (isKo ? '탭 오디오 연결됨' : 'Tab audio connected')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onStartTabShare}
-                    disabled={tabControlsDisabled}
-                    className="ts-btn ts-btn-surface text-[11px] font-semibold px-2 py-0.5 rounded-lg"
-                  >
-                    {isKo ? '탭 변경' : 'Change'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onStopTabShare}
-                    disabled={tabControlsDisabled}
-                    className="ts-btn ts-btn-surface text-[11px] font-medium px-2 py-0.5 rounded-lg text-zinc-500"
-                  >
-                    {isKo ? '해제' : 'Stop'}
-                  </button>
-                </div>
-              )}
-              {!isElectron && !hasRxSource && (viewMode === 'timeline' || rxItems.length > 0) && tabShareButton}
-              {isElectron && (
-                <div className="min-h-10">
+              {(isElectron || (hasRxSource && dubbingEnabled)) && (
+                <div className={isElectron ? 'min-h-10' : undefined}>
                   {dubbingEnabled && (
                     <SourceVolumeControlBar
                       volumePercent={sourceVolumePercent}
@@ -778,8 +732,8 @@ export function UnifiedStudioWorkspace({
                         : !hasRxSource
                           ? isElectron
                             ? isKo
-                              ? '회의 앱 선택 필요'
-                              : 'Select Meeting App'
+                              ? '통역할 앱 선택 필요'
+                              : 'Select an App First'
                             : isKo
                               ? '탭 소리 연결 필요'
                               : 'Share Tab Audio First'
@@ -817,17 +771,6 @@ export function UnifiedStudioWorkspace({
                 )}
               </div>
 
-              {!isElectron && dubbingEnabled && (
-                <SourceVolumeControlBar
-                  volumePercent={sourceVolumePercent}
-                  muted={sourceMuted}
-                  accent="emerald"
-                  unsupportedHint={rxUnsupportedVolumeHint}
-                  onToggleMute={onToggleSourceMute}
-                  onChangeVolume={onSourceVolumeChange}
-                />
-              )}
-
               {rxError && (
                 <div className="px-3 py-1.5 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-700">
                   {rxError}
@@ -861,31 +804,40 @@ export function UnifiedStudioWorkspace({
                       </>
                     ) : !isElectron && !hasRxSource ? (
                       <>
-                        <p className="text-xs text-zinc-500 max-w-xs leading-relaxed">
-                          {isKo
-                            ? '화면 공개가 아니라 YouTube · Google Meet · Teams 탭의 소리만 가져옵니다.'
-                            : 'Only audio from your chosen YouTube, Meet, or Teams tab is captured.'}
+                        <p className="text-base font-bold text-zinc-900">
+                          {isKo ? '어떤 탭의 소리를 통역할까요?' : 'Which tab would you like to interpret?'}
                         </p>
-                        {tabShareButton}
+                        <p className="max-w-xs text-sm leading-relaxed text-zinc-700">
+                          {isKo
+                            ? <>위에서 <strong className="text-emerald-800">탭 소리 연결</strong>을 누르면 ‘듣기 시작’을 사용할 수 있어요.</>
+                            : <>Use <strong className="text-emerald-800">Connect Tab Audio</strong> above to enable Start Listening.</>}
+                        </p>
                       </>
                     ) : isElectron && !hasRxSource ? (
                       <DesktopMeetingAppHint firstAppName={firstDesktopAppName} isScanning={isScanningDesktopApps} />
                     ) : (
                       <>
-                        <p className="text-xs text-zinc-400 max-w-xs leading-relaxed">
+                        {!isElectron && (
+                          <p className="text-base font-bold text-zinc-900">
+                            {isKo ? '들을 준비가 되었어요' : 'Ready to listen'}
+                          </p>
+                        )}
+                        <p className="max-w-xs text-sm leading-relaxed text-zinc-700">
                           {isKo
-                            ? `연결 완료! 위 [듣기 시작]을 누르면 상대방 음성이 ${rxLangLabel}(으)로 번역됩니다.`
-                            : `Source ready! Click [Start Listening] above to translate into ${rxLangLabel}.`}
+                            ? `[듣기 시작]을 누르면 소리를 ${rxLangLabel}(으)로 번역합니다.`
+                            : `Click Start Listening to translate the audio into ${rxLangLabel}.`}
                         </p>
-                        <button
-                          type="button"
-                          onClick={onStartRx}
-                          disabled={!canStartRx}
-                          className="ts-btn ts-btn-emerald px-4 py-2 rounded-xl text-xs font-semibold"
-                        >
-                          <PlayIcon size={11} />
-                          <span>{isKo ? '바로 듣기 시작' : 'Start Listening'}</span>
-                        </button>
+                        {isElectron && (
+                          <button
+                            type="button"
+                            onClick={onStartRx}
+                            disabled={!canStartRx}
+                            className="ts-btn ts-btn-emerald px-4 py-2 rounded-xl text-xs font-semibold"
+                          >
+                            <PlayIcon size={11} />
+                            <span>{isKo ? '바로 듣기 시작' : 'Start Listening'}</span>
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
@@ -940,26 +892,24 @@ export function UnifiedStudioWorkspace({
                   variant="tx"
                   title={
                     isKo
-                      ? '내 말을 번역해 상대방 회의방으로 보낼 언어 선택'
+                      ? '내 말을 상대방에게 보낼 언어 선택'
                       : 'Target language to translate your voice into'
                   }
                 />
               </div>
             </div>
 
-            <div className="pb-2 flex items-center gap-2 shrink-0 min-w-0">
-              {isElectron && (
-                <button
-                  type="button"
-                  onClick={onOpenAudioSettings}
-                  title={micDeviceLabel}
-                  className="ts-btn ts-btn-surface h-6 min-w-0 max-w-[138px] px-2 rounded-full text-[10px] font-semibold"
-                >
-                  <MicIcon size={10} className="text-violet-700 shrink-0" />
-                  <span className="shrink-0 whitespace-nowrap text-zinc-800">{isKo ? '입력' : 'Input'}</span>
-                  <span className="min-w-0 truncate text-zinc-600">{micDeviceLabel}</span>
-                </button>
-              )}
+            <div className="pb-2 flex items-center flex-wrap gap-2 min-w-0 max-w-full">
+              <button
+                type="button"
+                onClick={onOpenAudioSettings}
+                title={micDeviceLabel}
+                className="ts-btn ts-btn-surface h-6 min-w-0 max-w-[138px] px-2 rounded-full text-[10px] font-semibold"
+              >
+                <MicIcon size={10} className="text-violet-700 shrink-0" />
+                <span className="shrink-0 whitespace-nowrap text-zinc-800">{isKo ? '입력' : 'Input'}</span>
+                <span className="min-w-0 truncate text-zinc-600">{micDeviceLabel}</span>
+              </button>
               <button
                 type="button"
                 onClick={onOpenAudioSettings}
@@ -974,12 +924,16 @@ export function UnifiedStudioWorkspace({
                 }
                 className={`ts-btn text-[10px] font-semibold px-2 py-0.5 rounded-full max-w-[138px] ${
                   hasVirtualMic ? 'ts-btn-tinted-violet' : 'ts-btn-tinted-amber'
-                } ${isElectron ? 'h-6 min-w-0 [&>svg]:shrink-0' : ''}`}
+                } h-6 min-w-0 [&>svg]:shrink-0`}
               >
                 {hasVirtualMic ? <RadioIcon size={10} /> : <HeadphonesIcon size={10} />}
-                {isElectron && <span className="shrink-0 whitespace-nowrap">{isKo ? '송출' : 'Output'}</span>}
-                <span className="truncate">
-                  {hasVirtualMic ? virtualMicLabel : isKo ? '장치 설정' : 'Audio Setup'}
+                <span className="shrink-0 whitespace-nowrap">{isKo ? '송출' : 'Output'}</span>
+                <span className="min-w-0 truncate">
+                  {hasVirtualMic
+                    ? virtualMicLabel
+                    : isElectron
+                      ? isKo ? '장치 설정' : 'Audio Setup'
+                      : isKo ? '미리듣기' : 'Monitor'}
                 </span>
               </button>
               <MicLevelMeter
@@ -1282,7 +1236,7 @@ export function UnifiedStudioWorkspace({
                         <p className="text-xs text-zinc-400 max-w-xs leading-relaxed">
                           {isKo
                             ? `내 말을 ${txLangLabel}(으)로 번역해 상대방에게 들려줄 때 [내 말 시작]을 누르세요. (영상 시청 시에는 끌 수 있습니다)`
-                            : `Click [Start Mic] to translate your speech into ${txLangLabel} for meetings.`}
+                            : `Click Start Mic to translate your speech into ${txLangLabel} for the other person.`}
                         </p>
                         <div className="flex items-center justify-center gap-2 flex-wrap">
                           <button

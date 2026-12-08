@@ -3,17 +3,20 @@
 let inFlightPrime: Promise<void> | null = null;
 
 /**
- * Enumerates browser audio devices without repeatedly opening/closing microphone hardware.
- * Multiple studio hooks mount at the same time; concurrent prime requests share one promise,
- * and `getUserMedia` is skipped whenever device labels are already readable.
+ * Device enumeration is read-only by default. Callers may request microphone access
+ * for an explicit microphone setup action or the native desktop setup flow.
+ * Concurrent label requests share one temporary stream.
  */
-export async function enumerateAudioDevicesSafely(): Promise<MediaDeviceInfo[]> {
+export async function enumerateAudioDevicesSafely(
+  { requestMicrophonePermission = false }: { requestMicrophonePermission?: boolean } = {},
+): Promise<MediaDeviceInfo[]> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
     return [];
   }
 
   let devices = await navigator.mediaDevices.enumerateDevices();
-  const needsLabelPrime = devices.length > 0 && devices.every((d) => !d.label);
+  const inputs = devices.filter((device) => device.kind === 'audioinput');
+  const needsLabelPrime = requestMicrophonePermission && inputs.every((device) => !device.label);
 
   if (needsLabelPrime && typeof navigator.mediaDevices.getUserMedia === 'function') {
     if (!inFlightPrime) {

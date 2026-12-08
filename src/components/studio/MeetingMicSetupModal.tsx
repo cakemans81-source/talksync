@@ -226,7 +226,7 @@ export function MeetingMicSetupModal({
     } catch {
       setPresetResult({
         ok: false,
-        message: isKo ? '회의 오디오를 준비하지 못했습니다. 장치를 확인하고 다시 선택하세요.' : 'Could not prepare meeting audio. Check your devices and select the preset again.',
+        message: isKo ? '앱 오디오를 준비하지 못했습니다. 장치를 확인하고 다시 선택하세요.' : 'Could not prepare app audio. Check your devices and select the preset again.',
       });
     } finally {
       applyingRef.current = false;
@@ -242,7 +242,7 @@ export function MeetingMicSetupModal({
     try {
       const sent = await playVirtualMicTestSignal(resolvedOutputId, isElectron ? presetResult?.virtualMicName : undefined);
       setTestSignalNotice(sent
-        ? (isKo ? '회의 앱의 마이크 입력 표시가 움직이는지 확인하세요.' : 'Check that the microphone meter moves in your meeting app.')
+        ? (isKo ? '선택한 앱에서 마이크 입력 표시가 움직이는지 확인하세요.' : 'Check that the microphone meter moves in the selected app.')
         : (isKo ? '가상 마이크에 테스트 신호를 보내지 못했습니다.' : 'Could not send a test tone to the virtual microphone.'));
     } finally {
       testingRef.current = false;
@@ -280,8 +280,8 @@ export function MeetingMicSetupModal({
           ? `${preset.name}에 가상 마이크와 ‘${preset.profile[0]}’ 설정을 적용했습니다. TalkSync를 종료하면 원래 설정으로 복원합니다.`
           : `Applied the virtual microphone and ${preset.profile[1]} in ${preset.name}. TalkSync restores the previous settings on exit.`)
         : (presetResult?.ok === false && presetResult.message) || (isKo
-          ? '회의 앱과 가상 마이크를 확인한 뒤 프리셋을 다시 선택하세요.'
-          : 'Check your meeting app and virtual microphone, then select the preset again.')
+          ? '선택한 앱과 가상 마이크를 확인한 뒤 프리셋을 다시 선택하세요.'
+          : 'Check the selected app and virtual microphone, then select the preset again.')
     : '';
 
   return (
@@ -301,7 +301,7 @@ export function MeetingMicSetupModal({
         <header className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 id="meeting-mic-setup-title" className="text-base font-bold text-zinc-900">
-              {isKo ? '회의 통역 설정' : 'Meeting Interpretation Setup'}
+              {isKo ? '앱 음성 설정' : 'App audio settings'}
             </h2>
             {sharedSourceLabel && (
               <p className="truncate text-xs text-zinc-600 mt-1">{sharedSourceLabel}</p>
@@ -466,8 +466,8 @@ export function MeetingMicSetupModal({
               {isElectron && ready && !sourceMatchesPreset && (
                 <p className="text-xs text-zinc-700">
                   {isKo
-                    ? `스튜디오의 ‘통역할 회의 앱’에서 ${preset.name}을 선택해 주세요.`
-                    : `Select ${preset.name} in the studio's meeting app picker.`}
+                    ? `스튜디오의 ‘통역할 앱’에서 ${preset.name}을 선택해 주세요.`
+                    : `Select ${preset.name} under ‘App to interpret’ in the studio.`}
                 </p>
               )}
               <div className="flex justify-end gap-2 flex-wrap">

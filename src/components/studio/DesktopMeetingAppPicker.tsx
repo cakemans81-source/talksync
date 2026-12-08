@@ -58,17 +58,17 @@ export function DesktopMeetingAppHint({
           </div>
           <p className="max-w-xs text-sm leading-relaxed text-zinc-600">
             {isKo
-              ? <>위에서 <strong className="text-emerald-700">회의 앱 카드</strong>를 하나 고르면 ‘듣기 시작’을 누를 수 있어요.</>
-              : <>Choose a <strong className="text-emerald-700">meeting app card</strong> above to enable ‘Start Listening’.</>}
+              ? <>위에서 <strong className="text-emerald-700">앱 카드</strong>를 하나 고르면 ‘듣기 시작’을 누를 수 있어요.</>
+              : <>Choose an <strong className="text-emerald-700">app card</strong> above to enable ‘Start Listening’.</>}
           </p>
         </>
       ) : (
         <p className="max-w-xs text-sm leading-relaxed text-zinc-600">
           {isScanning
-            ? isKo ? '실행 중인 회의 앱을 찾고 있어요.' : 'Looking for running meeting apps.'
+            ? isKo ? '실행 중인 앱을 찾고 있어요.' : 'Looking for running apps.'
             : isKo
-              ? '통역할 회의 앱을 연 뒤 위에서 ‘새로고침’을 눌러 주세요.'
-              : 'Open the meeting app you want to interpret, then click ‘Refresh’ above.'}
+              ? '통역할 앱을 연 뒤 위에서 ‘새로고침’을 눌러 주세요.'
+              : 'Open the app you want to listen to, then click ‘Refresh’ above.'}
         </p>
       )}
     </>
@@ -95,7 +95,7 @@ export function DesktopMeetingAppPicker({ apps, selectedPid, isScanning, isBusy,
   const suppressClick = useRef(false);
   const [canScrollBack, setCanScrollBack] = useState(false);
   const [canScrollForward, setCanScrollForward] = useState(false);
-  const refreshLabel = isKo ? '회의 앱 목록 새로고침' : 'Refresh meeting apps';
+  const refreshLabel = isKo ? '앱 목록 새로고침' : 'Refresh app list';
 
   useEffect(() => {
     const rail = railRef.current;
@@ -173,13 +173,13 @@ export function DesktopMeetingAppPicker({ apps, selectedPid, isScanning, isBusy,
         <div className={styles.heading}>
           <span className={styles.headingIcon}><HeadphonesWaveIcon size={21} /></span>
           <div className="min-w-0">
-            <h2 id={headingId}>{isKo ? '통역할 회의 앱' : 'Meeting app to interpret'}</h2>
+            <h2 id={headingId}>{isKo ? '통역할 앱' : 'App to interpret'}</h2>
             <p id={hintId} role="status">
               {apps.length > 0
                 ? isKo ? '소리를 들을 앱을 하나 선택하세요.' : 'Select one app to listen to.'
                 : isScanning
-                  ? isKo ? '회의 앱 검색 중' : 'Scanning for meeting apps'
-                  : isKo ? '실행 중인 회의 앱 없음' : 'No running meeting apps'}
+                  ? isKo ? '앱 검색 중' : 'Scanning for apps'
+                  : isKo ? '실행 중인 앱 없음' : 'No running apps'}
             </p>
           </div>
         </div>
