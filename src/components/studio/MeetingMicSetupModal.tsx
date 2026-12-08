@@ -20,30 +20,6 @@ import {
   VolumeUpIcon,
 } from './StudioIcons';
 
-const HIDE_POST_SHARE_MODAL_KEY = 'talksync_hide_post_share_modal_v1';
-
-export function shouldAutoOpenPostShareModal(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(HIDE_POST_SHARE_MODAL_KEY) !== '1';
-  } catch {
-    return true;
-  }
-}
-
-export function setAutoOpenPostShareModalHidden(hidden: boolean): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (hidden) {
-      window.localStorage.setItem(HIDE_POST_SHARE_MODAL_KEY, '1');
-    } else {
-      window.localStorage.removeItem(HIDE_POST_SHARE_MODAL_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
 type AudioContextWithSink = AudioContext & {
   setSinkId?: (id: string) => Promise<void>;
 };
@@ -133,7 +109,6 @@ export function MeetingMicSetupModal({
   const [testingSignal, setTestingSignal] = useState(false);
   const [testSignalNotice, setTestSignalNotice] = useState<string | null>(null);
   const [copiedMicName, setCopiedMicName] = useState(false);
-  const [dontAutoOpen, setDontAutoOpen] = useState(() => !shouldAutoOpenPostShareModal());
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -541,20 +516,7 @@ export function MeetingMicSetupModal({
         </div>
 
         {/* 푸터 */}
-        <div className="px-6 py-3 border-t border-zinc-100 bg-zinc-50/70 flex items-center justify-between gap-3 flex-wrap">
-          <label className="inline-flex items-center gap-2 text-[11px] text-zinc-500 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={dontAutoOpen}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setDontAutoOpen(checked);
-                setAutoOpenPostShareModalHidden(checked);
-              }}
-              className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
-            />
-            <span>{isKo ? '다음부터 탭 공유 후 자동으로 열지 않기' : 'Do not auto-open after tab sharing'}</span>
-          </label>
+        <div className="px-6 py-3 border-t border-zinc-100 bg-zinc-50/70 flex justify-end">
           <button
             type="button"
             onClick={onClose}

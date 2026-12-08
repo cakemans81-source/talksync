@@ -27,7 +27,6 @@ import { BrowserTabTranslatePanel } from '@/components/audio/BrowserTabTranslate
 import { useAutoAudioSetup } from '@/hooks/useAutoAudioSetup';
 import {
   MeetingMicSetupModal,
-  shouldAutoOpenPostShareModal,
   type DesktopPresetApplyResult,
 } from '@/components/studio/MeetingMicSetupModal';
 import { UnifiedStudioWorkspace } from '@/components/studio/UnifiedStudioWorkspace';
@@ -1393,7 +1392,6 @@ function StudioPageContent({ userId }: { userId: string }) {
 
   const wasRxActiveRef = useRef(false);
   const wasTxActiveRef = useRef(false);
-  const prevBrowserSharedRef = useRef(false);
   const prevPreparingRef = useRef(false);
   const { releaseChannelSession, markSessionReady } = managed;
 
@@ -1451,18 +1449,6 @@ function StudioPageContent({ userId }: { userId: string }) {
       };
     }
   }, [isPreparingOrConnecting, isAnyChannelReady, isKo]);
-
-  useEffect(() => {
-    const sharedNow = browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack;
-    const justShared = sharedNow && !prevBrowserSharedRef.current;
-    prevBrowserSharedRef.current = sharedNow;
-    if (justShared && isElectron === false && !anySessionActive && shouldAutoOpenPostShareModal()) {
-      const t = window.setTimeout(() => {
-        setShowMeetingMicModal(true);
-      }, 0);
-      return () => window.clearTimeout(t);
-    }
-  }, [browserTabAudio.state, browserTabAudio.hasAudioTrack, isElectron, anySessionActive]);
 
   useEffect(() => {
     const anyReady =
@@ -1733,7 +1719,7 @@ function StudioPageContent({ userId }: { userId: string }) {
         />
       )}
 
-      {/* 탭 공유 후 · 회의 앱(Teams/Discord) 마이크 설정 모달 */}
+      {/* 회의 앱 마이크 설정 */}
       {showMeetingMicModal && (
         <MeetingMicSetupModal
           isElectron={isElectron === true}
