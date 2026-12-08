@@ -115,6 +115,11 @@ function Get-DiscordWindow($DiscordProcessId) {
 
 function Show-Control($Element, [string]$Code) {
     if (-not $Element.Current.IsOffscreen) { return }
+    # Discord can mark controls in a background window offscreen even when
+    # scrolling cannot move them. Focus only the PID-verified Discord window.
+    Assert-Parent
+    try { $script:window.SetFocus() } catch {}
+    if (-not $Element.Current.IsOffscreen) { return }
     $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
     $node = $Element
     for ($depth = 0; $node -and $depth -lt 4; $depth++) {
@@ -251,44 +256,69 @@ function Get-MenuItems {
     }
 }
 
+function Get-MicrophoneOptionGroup($Current, $Items) {
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $selectedPattern = Get-Pattern $Current ([Windows.Automation.SelectionItemPattern]::Pattern)
+    $container = if ($selectedPattern) { $selectedPattern.Current.SelectionContainer }
+    if (-not $container) { $container = $walker.GetParent($Current) }
+    if (-not $container) { Fail 'microphone' }
+    $containerId = Get-ElementId $container
+    foreach ($item in $Items) {
+        $pattern = Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)
+        $candidate = if ($pattern) { $pattern.Current.SelectionContainer }
+        if (-not $candidate) { $candidate = $walker.GetParent($item) }
+        if ($candidate -and (Get-ElementId $candidate) -eq $containerId) { $item }
+    }
+}
+
+function Find-MicrophonePopup($Items, $Display, $DisplayKeys) {
+    $currentMatches = @($Items | Where-Object {
+        $DisplayKeys -contains (Normalize-Device $_.Current.Name) -or
+        ((Test-Default $Display) -and (Test-Default $_.Current.Name))
+    })
+    if ($currentMatches.Count -eq 1) {
+        return @{ current = $currentMatches[0]; options = @(Get-MicrophoneOptionGroup $currentMatches[0] $Items) }
+    }
+}
+
+function Collapse-MicrophoneMenu($Toggle, [string[]]$OptionIds) {
+    if ($Toggle.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
+        $Toggle.Collapse()
+    }
+    # The accessibility tree can still contain the old popup after Collapse
+    # returns. Those IDs must not enter the baseline for the next expansion.
+    $null = Wait-ForUi {
+        if ($Toggle.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { return }
+        if ($OptionIds.Count -and @(Get-MenuItems | Where-Object { (Get-ElementId $_) -in $OptionIds }).Count) { return }
+        $true
+    } 'microphone'
+}
+
 function Open-MicrophoneMenu {
     $control = Wait-ForUi { Find-Microphone } 'microphone'
     Show-Control $control 'microphone'
     $display = Read-Text $control.Current.Name
     if (-not $display) { Fail 'microphone' }
+    $displayKeys = @(Get-DeviceKeys $display)
     $toggle = Get-Pattern $control ([Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($toggle.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
         # Reopen so the options can be scoped to this selector's popup.
         $script:keepMenuOpen = $true
-        $toggle.Collapse()
+        $oldPopup = Wait-ForUi { Find-MicrophonePopup @(Get-MenuItems) $display $displayKeys } 'microphone'
+        $oldOptions = @($oldPopup.options | ForEach-Object { Get-ElementId $_ })
+        Collapse-MicrophoneMenu $toggle $oldOptions
     }
     $before = @{}
     foreach ($item in (Get-MenuItems)) { $before[(Get-ElementId $item)] = $true }
     $toggle.Expand()
     $script:menuOpened = $true
-    $displayKeys = @(Get-DeviceKeys $display)
     $popup = Wait-ForUi {
         $items = @(Get-MenuItems | Where-Object { -not $before.ContainsKey((Get-ElementId $_)) })
-        $currentMatches = @($items | Where-Object {
-            $displayKeys -contains (Normalize-Device $_.Current.Name) -or
-            ((Test-Default $display) -and (Test-Default $_.Current.Name))
-        })
-        if ($currentMatches.Count -eq 1) { @{ items = $items; current = $currentMatches[0] } }
+        Find-MicrophonePopup $items $display $displayKeys
     } 'microphone'
-    $matches = $popup.items
     $current = $popup.current
-    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-    $selectedPattern = Get-Pattern $current ([Windows.Automation.SelectionItemPattern]::Pattern)
-    $container = if ($selectedPattern) { $selectedPattern.Current.SelectionContainer }
-    if (-not $container) { $container = $walker.GetParent($current) }
-    if (-not $container) { Fail 'microphone' }
-    $containerId = Get-ElementId $container
-    $options = @(foreach ($item in $matches) {
-        $pattern = Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)
-        $candidate = if ($pattern) { $pattern.Current.SelectionContainer }
-        if (-not $candidate) { $candidate = $walker.GetParent($item) }
-        if ($candidate -and (Get-ElementId $candidate) -eq $containerId) { $item }
-    })
+    $options = $popup.options
+    $script:microphoneOptionIds = @($options | ForEach-Object { Get-ElementId $_ })
     return @{
         current = @{ display = $display; option = (Read-Text $current.Current.Name) }
         options = $options
@@ -301,11 +331,14 @@ function Close-MicrophoneMenu {
         $control = Find-Microphone
         if ($control) {
             $toggle = Get-Pattern $control ([Windows.Automation.ExpandCollapsePattern]::Pattern)
-            if ($toggle -and $toggle.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
-                $toggle.Collapse()
+            if ($toggle) {
+                Collapse-MicrophoneMenu $toggle $script:microphoneOptionIds
             }
         }
-    } catch {} finally { $script:menuOpened = $false }
+    } finally {
+        $script:menuOpened = $false
+        $script:microphoneOptionIds = @()
+    }
 }
 
 function Find-TargetMicrophone($Menu, [string]$NativeName) {
@@ -499,7 +532,7 @@ try {
     if ($messages.ContainsKey($_.Exception.Message)) { $message = $messages[$_.Exception.Message] }
     $result = @{ ok = $false; message = $message }
 } finally {
-    Close-MicrophoneMenu
+    try { Close-MicrophoneMenu } catch {}
     if ($script:keepMenuOpen -and -not $script:openedSettings) {
         try {
             $control = Find-Microphone

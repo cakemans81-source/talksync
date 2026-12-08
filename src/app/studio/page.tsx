@@ -146,6 +146,9 @@ function StudioPageContent({ userId }: { userId: string }) {
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [micDeviceId, setMicDeviceId] = useState('default');
   const [virtualMicDeviceId, setVirtualMicDeviceId] = useState('default');
+  const [appliedAutoVirtualMicId, setAppliedAutoVirtualMicId] = useState<string | null>(null);
+  const meetingPresetAudioLoading = autoAudio.state !== 'error' &&
+    (autoAudio.state === 'scanning' || appliedAutoVirtualMicId !== autoAudio.virtualMicId);
   const [earphoneDeviceId, setEarphoneDeviceId] = useState('default');
   const [vadSpeed, setVadSpeed] = useState<VADSpeed>('balanced');
   const [appUpdateInfo, setAppUpdateInfo] = useState<{
@@ -560,6 +563,7 @@ function StudioPageContent({ userId }: { userId: string }) {
     const t = window.setTimeout(() => {
       setMicDeviceId(autoAudio.micId);
       setVirtualMicDeviceId(autoAudio.virtualMicId);
+      setAppliedAutoVirtualMicId(autoAudio.virtualMicId);
       setEarphoneDeviceId(autoAudio.earphoneId);
       void setMicDevice(autoAudio.micId);
       void setVirtualMicDevice(autoAudio.virtualMicId);
@@ -1407,6 +1411,9 @@ function StudioPageContent({ userId }: { userId: string }) {
     if (!isElectron || !api?.applyMeetingVoicePreset || !api.restoreMeetingVoicePreset) {
       return failure('Windows 데스크톱 앱에서 설정해 주세요.', 'Open the Windows desktop app to apply this preset.');
     }
+    if (meetingPresetAudioLoading) {
+      return failure('오디오 장치를 확인하는 중입니다. 잠시 기다려 주세요.', 'Checking audio devices. Please wait.');
+    }
     if (presetBusyRef.current || anySessionActive || isPreparingOrConnecting ||
         showConsentModal || ['starting', 'capturing'].includes(targetAppCapture.state) ||
         ['connecting', 'recording', 'synthesizing', 'playing'].includes(selfTest.state)) {
@@ -1838,6 +1845,7 @@ function StudioPageContent({ userId }: { userId: string }) {
       {showMeetingMicModal && (
         <MeetingMicSetupModal
           isElectron={isElectron === true}
+          audioDevicesLoading={meetingPresetAudioLoading}
           hasVirtualMic={Boolean(meetingPresetInput)}
           virtualMicOutputId={meetingPresetInput ? virtualMicDeviceId : ''}
           pairedMicName={meetingPresetInput?.label}

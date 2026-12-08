@@ -106,6 +106,7 @@ export type DesktopPresetApplyResult = {
 
 export function MeetingMicSetupModal({
   isElectron,
+  audioDevicesLoading,
   hasVirtualMic,
   virtualMicOutputId,
   pairedMicName,
@@ -121,6 +122,7 @@ export function MeetingMicSetupModal({
   onClose,
 }: {
   isElectron: boolean;
+  audioDevicesLoading: boolean;
   hasVirtualMic: boolean;
   virtualMicOutputId: string;
   pairedMicName?: string;
@@ -186,6 +188,7 @@ export function MeetingMicSetupModal({
   const canTest = Boolean(resolvedOutputId) && (hasVirtualMic || ready) && (!isElectron || ready);
   const matchingAppVisible = selectedMode && findMeetingPresetApp(selectedMode, runningApps ?? []);
   const busy = applying || testingSignal || leaving;
+  const checkingPresetAudio = isElectron && audioDevicesLoading;
 
   const leaveSetup = async (next?: () => void) => {
     if (applyingRef.current || testingRef.current || leavingRef.current) return;
@@ -208,7 +211,7 @@ export function MeetingMicSetupModal({
   const requestClose = () => { void leaveSetup(); };
 
   const handleChooseMeetingApp = async (target: MeetingPreset) => {
-    if (applyingRef.current || testingRef.current || leavingRef.current) return;
+    if (checkingPresetAudio || applyingRef.current || testingRef.current || leavingRef.current) return;
     selectionRef.current += 1;
     setSelectedMode(target);
     setPresetResult(null);
@@ -267,7 +270,9 @@ export function MeetingMicSetupModal({
     }
   };
 
-  const status = preset && isElectron
+  const status = checkingPresetAudio && !applying && !presetResult
+    ? (isKo ? '오디오 장치를 확인하는 중입니다. 잠시 기다려 주세요.' : 'Checking audio devices. Please wait.')
+    : preset && isElectron
     ? applying
       ? (isKo ? `${preset.name} 오디오 준비 중…` : `Preparing ${preset.name} audio…`)
       : ready
@@ -331,7 +336,7 @@ export function MeetingMicSetupModal({
               <button
                 key={mode}
                 type="button"
-                disabled={testingSignal}
+                disabled={testingSignal || checkingPresetAudio}
                 aria-disabled={applying || undefined}
                 aria-pressed={selectedMode === mode}
                 onClick={() => void handleChooseMeetingApp(mode)}
