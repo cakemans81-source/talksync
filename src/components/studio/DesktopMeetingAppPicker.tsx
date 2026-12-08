@@ -13,6 +13,68 @@ const knownApps = [
   { processes: ['msedge', 'microsoft edge'], icon: 'edge', name: 'Microsoft Edge', kind: ['브라우저 창', 'Browser window'] },
 ];
 
+function describeMeetingApp(name: CaptureTargetApp['name'], isKo: boolean) {
+  const process = name.trim().replace(/\.exe$/i, '');
+  const brand = knownApps.find((entry) => entry.processes.includes(process.toLowerCase()));
+  return {
+    icon: brand?.icon,
+    name: brand?.name ?? (process || (isKo ? '알 수 없는 앱' : 'Unknown app')),
+    kind: brand?.kind[isKo ? 0 : 1] ?? (isKo ? '기타 앱' : 'Other app'),
+  };
+}
+
+function MeetingAppIcon({ icon, compact = false }: { icon?: string; compact?: boolean }) {
+  const size = compact ? 16 : 29;
+  return (
+    <span className={styles.logo} data-brand={icon} data-compact={compact || undefined} aria-hidden="true">
+      {icon
+        ? <Image src={`/meeting-apps/${icon}.png`} alt="" width={size} height={size} unoptimized draggable={false} />
+        : <WindowOverlayIcon size={compact ? 14 : 22} />}
+    </span>
+  );
+}
+
+export function DesktopMeetingAppHint({
+  firstAppName,
+  isScanning,
+}: {
+  firstAppName: CaptureTargetApp['name'] | undefined;
+  isScanning: boolean;
+}) {
+  const { isKo } = useStudioI18n();
+  const example = firstAppName === undefined ? undefined : describeMeetingApp(firstAppName, isKo);
+
+  return (
+    <>
+      <p className="text-base font-bold text-zinc-900">
+        {isKo ? '어떤 앱의 소리를 통역할까요?' : 'Which app would you like to interpret?'}
+      </p>
+      {example ? (
+        <>
+          <div className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-xs text-zinc-700">
+            <span className="shrink-0 whitespace-nowrap text-zinc-600">{isKo ? '↑ 예시' : '↑ Example'}</span>
+            <MeetingAppIcon icon={example.icon} compact />
+            <span className="min-w-0 truncate font-semibold" title={example.name}>{example.name}</span>
+          </div>
+          <p className="max-w-xs text-sm leading-relaxed text-zinc-600">
+            {isKo
+              ? <>위에서 <strong className="text-emerald-700">회의 앱 카드</strong>를 하나 고르면 ‘듣기 시작’을 누를 수 있어요.</>
+              : <>Choose a <strong className="text-emerald-700">meeting app card</strong> above to enable ‘Start Listening’.</>}
+          </p>
+        </>
+      ) : (
+        <p className="max-w-xs text-sm leading-relaxed text-zinc-600">
+          {isScanning
+            ? isKo ? '실행 중인 회의 앱을 찾고 있어요.' : 'Looking for running meeting apps.'
+            : isKo
+              ? '통역할 회의 앱을 연 뒤 위에서 ‘새로고침’을 눌러 주세요.'
+              : 'Open the meeting app you want to interpret, then click ‘Refresh’ above.'}
+        </p>
+      )}
+    </>
+  );
+}
+
 type MouseDrag = { pointerId: number; startX: number; scrollLeft: number; moved: boolean };
 
 export function DesktopMeetingAppPicker({ apps, selectedPid, isScanning, isBusy, onSelect, onRefresh }: {
@@ -115,7 +177,9 @@ export function DesktopMeetingAppPicker({ apps, selectedPid, isScanning, isBusy,
             <p id={hintId} role="status">
               {apps.length > 0
                 ? isKo ? '소리를 들을 앱을 하나 선택하세요.' : 'Select one app to listen to.'
-                : isKo ? '실행 중인 회의 앱 없음' : 'No running meeting apps'}
+                : isScanning
+                  ? isKo ? '회의 앱 검색 중' : 'Scanning for meeting apps'
+                  : isKo ? '실행 중인 회의 앱 없음' : 'No running meeting apps'}
             </p>
           </div>
         </div>
@@ -180,10 +244,7 @@ export function DesktopMeetingAppPicker({ apps, selectedPid, isScanning, isBusy,
         }}
       >
         {apps.map((app) => {
-          const process = app.name.trim().replace(/\.exe$/i, '');
-          const brand = knownApps.find((entry) => entry.processes.includes(process.toLowerCase()));
-          const appName = brand?.name ?? (process || (isKo ? '알 수 없는 앱' : 'Unknown app'));
-          const kind = brand?.kind[isKo ? 0 : 1] ?? (isKo ? '기타 앱' : 'Other app');
+          const { icon, name, kind } = describeMeetingApp(app.name, isKo);
           const windowTitle = app.title.trim() || (isKo ? '제목 없는 창' : 'Untitled window');
           return (
             <label key={app.pid} className={styles.card} title={windowTitle}>
@@ -197,13 +258,9 @@ export function DesktopMeetingAppPicker({ apps, selectedPid, isScanning, isBusy,
               />
               <span className={styles.check} aria-hidden="true"><CheckIcon size={11} /></span>
               <span className={styles.appHead}>
-                <span className={styles.logo} data-brand={brand?.icon} aria-hidden="true">
-                  {brand
-                    ? <Image src={`/meeting-apps/${brand.icon}.png`} alt="" width={29} height={29} unoptimized draggable={false} />
-                    : <WindowOverlayIcon size={22} />}
-                </span>
+                <MeetingAppIcon icon={icon} />
                 <span className={styles.appIdentity}>
-                  <strong>{appName}</strong>
+                  <strong>{name}</strong>
                   <small>
                     {kind}
                     {app.hasActiveAudio && (

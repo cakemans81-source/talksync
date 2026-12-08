@@ -227,6 +227,17 @@
 .logo[data-brand='chrome'] { background: #f1f6f2; }
 .logo[data-brand='edge'] { background: #eaf7f8; }
 
+.logo[data-compact] {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.logo[data-compact] img {
+  width: 16px;
+  height: 16px;
+}
+
 .activeAudio {
   color: #087653;
 }

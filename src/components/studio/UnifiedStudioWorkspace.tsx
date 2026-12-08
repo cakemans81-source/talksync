@@ -5,6 +5,7 @@ import { SourceVolumeControlBar } from '@/components/audio/SourceVolumeControlBa
 import { splitSubtitlesByChannel } from '@/lib/overlaySubtitleFormat';
 import { getLiveVoiceOptions } from '@/lib/studioI18n';
 import type { LiveSubtitle } from './constants';
+import { DesktopMeetingAppHint } from './DesktopMeetingAppPicker';
 import { LiveStatusIndicator, type LivePhase } from './GeminiLivePanel';
 import LanguageSelectPopover from './LanguageSelectPopover';
 import { LevelBar, MicLevelMeter } from './LevelBar';
@@ -155,6 +156,8 @@ export type UnifiedStudioWorkspaceProps = {
 
   // RX props
   hasRxSource: boolean;
+  firstDesktopAppName?: string;
+  isScanningDesktopApps: boolean;
   rxLevel: number;
   isRxActive: boolean;
   isRxPreparing: boolean;
@@ -235,6 +238,8 @@ export function UnifiedStudioWorkspace({
   authMissingLabel,
   glossaryCount,
   hasRxSource,
+  firstDesktopAppName,
+  isScanningDesktopApps,
   rxLevel,
   isRxActive,
   isRxPreparing,
@@ -863,28 +868,24 @@ export function UnifiedStudioWorkspace({
                         </p>
                         {tabShareButton}
                       </>
+                    ) : isElectron && !hasRxSource ? (
+                      <DesktopMeetingAppHint firstAppName={firstDesktopAppName} isScanning={isScanningDesktopApps} />
                     ) : (
                       <>
                         <p className="text-xs text-zinc-400 max-w-xs leading-relaxed">
-                          {hasRxSource
-                            ? isKo
-                              ? `연결 완료! 위 [듣기 시작]을 누르면 상대방 음성이 ${rxLangLabel}(으)로 번역됩니다.`
-                              : `Source ready! Click [Start Listening] above to translate into ${rxLangLabel}.`
-                            : isKo
-                              ? '위에서 통역할 회의 앱을 고른 뒤 [듣기 시작]을 누르세요.'
-                              : 'Choose a meeting app above, then click [Start Listening].'}
+                          {isKo
+                            ? `연결 완료! 위 [듣기 시작]을 누르면 상대방 음성이 ${rxLangLabel}(으)로 번역됩니다.`
+                            : `Source ready! Click [Start Listening] above to translate into ${rxLangLabel}.`}
                         </p>
-                        {hasRxSource && (
-                          <button
-                            type="button"
-                            onClick={onStartRx}
-                            disabled={!canStartRx}
-                            className="ts-btn ts-btn-emerald px-4 py-2 rounded-xl text-xs font-semibold"
-                          >
-                            <PlayIcon size={11} />
-                            <span>{isKo ? '바로 듣기 시작' : 'Start Listening'}</span>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={onStartRx}
+                          disabled={!canStartRx}
+                          className="ts-btn ts-btn-emerald px-4 py-2 rounded-xl text-xs font-semibold"
+                        >
+                          <PlayIcon size={11} />
+                          <span>{isKo ? '바로 듣기 시작' : 'Start Listening'}</span>
+                        </button>
                       </>
                     )}
                   </div>
@@ -946,7 +947,19 @@ export function UnifiedStudioWorkspace({
               </div>
             </div>
 
-            <div className="pb-2 flex items-center gap-2 shrink-0">
+            <div className="pb-2 flex items-center gap-2 shrink-0 min-w-0">
+              {isElectron && (
+                <button
+                  type="button"
+                  onClick={onOpenAudioSettings}
+                  title={micDeviceLabel}
+                  className="ts-btn ts-btn-surface h-6 min-w-0 max-w-[138px] px-2 rounded-full text-[10px] font-semibold"
+                >
+                  <MicIcon size={10} className="text-violet-700 shrink-0" />
+                  <span className="shrink-0 whitespace-nowrap text-zinc-800">{isKo ? '입력' : 'Input'}</span>
+                  <span className="min-w-0 truncate text-zinc-600">{micDeviceLabel}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenAudioSettings}
@@ -961,9 +974,10 @@ export function UnifiedStudioWorkspace({
                 }
                 className={`ts-btn text-[10px] font-semibold px-2 py-0.5 rounded-full max-w-[138px] ${
                   hasVirtualMic ? 'ts-btn-tinted-violet' : 'ts-btn-tinted-amber'
-                }`}
+                } ${isElectron ? 'h-6 min-w-0 [&>svg]:shrink-0' : ''}`}
               >
                 {hasVirtualMic ? <RadioIcon size={10} /> : <HeadphonesIcon size={10} />}
+                {isElectron && <span className="shrink-0 whitespace-nowrap">{isKo ? '송출' : 'Output'}</span>}
                 <span className="truncate">
                   {hasVirtualMic ? virtualMicLabel : isKo ? '장치 설정' : 'Audio Setup'}
                 </span>
@@ -985,18 +999,6 @@ export function UnifiedStudioWorkspace({
             {/* 상단 TX 제어 바 */}
             <div className="p-3 bg-white/95 border-b border-zinc-200/80 space-y-2 shrink-0">
               {!isElectron && (viewMode === 'timeline' || txItems.length > 0 || txLiveOrConnecting) && meetingMicButton}
-              {isElectron && (
-                <button
-                  type="button"
-                  onClick={onOpenAudioSettings}
-                  title={micDeviceLabel}
-                  className="ts-well w-full min-h-10 px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-left text-xs"
-                >
-                  <MicIcon size={14} className="text-violet-700 shrink-0" />
-                  <span className="font-semibold text-zinc-700 shrink-0">{isKo ? '마이크' : 'Microphone'}</span>
-                  <span className="text-zinc-500 truncate">{micDeviceLabel}</span>
-                </button>
-              )}
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
                   <select

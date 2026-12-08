@@ -2306,6 +2306,8 @@ function StudioPageContent({ userId }: { userId: string }) {
                   ? targetAppCapture.selectedApp !== null
                   : browserTabAudio.state === 'sharing' && browserTabAudio.hasAudioTrack
               }
+              firstDesktopAppName={targetAppCapture.apps[0]?.name}
+              isScanningDesktopApps={targetAppCapture.isScanning}
               rxLevel={isElectron === true ? targetAppCapture.level : browserTabAudio.level}
               isRxActive={isRxActive}
               isRxPreparing={preparingChannels.rx}
