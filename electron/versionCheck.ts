@@ -144,3 +144,20 @@ export function evaluateGitHubReleasePayload(
     downloadUrl,
   };
 }
+
+/** Only install the exact, newer asset established by a main-process release check. */
+export function isApprovedUpdate(current: string, release: AppUpdateCheckResult | null, requestedUrl?: string): boolean {
+  return !!release?.hasUpdate && !!release.latestVersion &&
+    isNewerSemver(current, release.latestVersion) &&
+    release.downloadUrl === buildVersionedInstallerUrl(release.latestVersion) &&
+    (requestedUrl === undefined || requestedUrl === release.downloadUrl);
+}
+
+/** PowerShell predicate shared by production Authenticode verification and its tests. */
+export const INSTALLER_IDENTITY_FUNCTION = [
+  'function Test-TalkSyncInstallerIdentity($targetStatus, $targetThumb, $selfStatus, $selfThumb, $actualVersion, $expectedVersion) {',
+  "  if ($targetStatus -ne 'Valid' -or $selfStatus -ne 'Valid' -or [string]::IsNullOrWhiteSpace($targetThumb) -or [string]::IsNullOrWhiteSpace($selfThumb) -or $targetThumb -ne $selfThumb) { return $false }",
+  "  if ($actualVersion -notmatch '^([0-9]+)\\.([0-9]+)\\.([0-9]+)(?:\\.0)?$') { return $false }",
+  "  return ($Matches[1..3] -join '.') -eq $expectedVersion",
+  '}',
+].join('\n');

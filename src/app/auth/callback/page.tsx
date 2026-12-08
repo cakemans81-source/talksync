@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatOAuthCallbackError } from '@/lib/authSafeguards';
 import { getSupabaseClient } from '@/lib/supabase';
@@ -8,7 +8,10 @@ import { getSupabaseClient } from '@/lib/supabase';
 function sanitizeNextPath(raw: string | null): string {
   if (!raw) return '/studio';
   if (raw.startsWith('/') && !raw.startsWith('//')) {
-    return raw;
+    try {
+      const target = new URL(raw, window.location.origin);
+      if (target.origin === window.location.origin && !target.pathname.startsWith('//')) return target.pathname + target.search + target.hash;
+    } catch { /* Invalid callback destination. */ }
   }
   return '/studio';
 }
@@ -20,7 +23,10 @@ function sanitizeNextPath(raw: string | null): string {
 export default function AuthCallbackPage() {
   const router = useRouter();
 
+  const started = useRef(false);
   useEffect(() => {
+    if (started.current) return;
+    started.current = true;
     let targetPath = '/studio';
 
     async function handleCallback() {
@@ -28,37 +34,25 @@ export default function AuthCallbackPage() {
         const supabase = getSupabaseClient();
         const url = new URL(window.location.href);
         const code = url.searchParams.get('code');
-        const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
-        const accessToken = hash.get('access_token');
-        const refreshToken = hash.get('refresh_token');
         targetPath = sanitizeNextPath(url.searchParams.get('next'));
 
         const oauthErrMsg = formatOAuthCallbackError(
-          url.searchParams.get('error_code') || url.searchParams.get('error') || hash.get('error_code') || hash.get('error'),
-          url.searchParams.get('error_description') || hash.get('error_description')
+          url.searchParams.get('error_code') || url.searchParams.get('error'),
+          url.searchParams.get('error_description')
         );
         if (oauthErrMsg) {
           targetPath = `/login?auth_error=${encodeURIComponent(oauthErrMsg)}`;
           return;
         }
 
-        if (code) {
+        if (code && !url.hash && url.searchParams.getAll('code').length === 1) {
           const { error: exchangeErr } = await supabase.auth.exchangeCodeForSession(code);
           if (exchangeErr) {
             const msg = formatOAuthCallbackError(exchangeErr.code, exchangeErr.message);
             targetPath = `/login?auth_error=${encodeURIComponent(msg || '로그인 세션 교환에 실패했습니다.')}`;
           }
-        } else if (accessToken && refreshToken) {
-          const { error: sessionErr } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-          if (sessionErr) {
-            const msg = formatOAuthCallbackError(sessionErr.code, sessionErr.message);
-            targetPath = `/login?auth_error=${encodeURIComponent(msg || '로그인 세션 설정에 실패했습니다.')}`;
-          }
         } else {
-          await supabase.auth.getSession();
+          targetPath = '/login?auth_error=' + encodeURIComponent('로그인 요청이 만료되었습니다. 다시 로그인해 주세요.');
         }
       } catch (err) {
         const msg = formatOAuthCallbackError(

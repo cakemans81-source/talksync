@@ -495,43 +495,12 @@ Deno.serve(async (req: Request) => {
         return reply({ ok: false, error: '현재 로그인한 본인 계정의 관리자 권한은 해제할 수 없습니다.' }, 400);
       }
 
-      if (makeAdmin) {
-        const { error } = await supabaseAdmin.from('admin_users').upsert(
-          {
-            user_id: targetUserId,
-            email: targetEmail || null,
-            role: 'admin',
-          },
-          { onConflict: 'user_id' }
-        );
-        if (error) {
-          return reply({ ok: false, error: error.message }, 500);
-        }
-      } else {
-        const { data: targetAdmin } = await supabaseAdmin
-          .from('admin_users')
-          .select('role')
-          .eq('user_id', targetUserId)
-          .maybeSingle();
-
-        if (targetAdmin?.role === 'super_admin') {
-          return reply(
-            {
-              ok: false,
-              code: 'CANNOT_REVOKE_SUPER_ADMIN',
-              error: '최고 관리자(super_admin) 권한은 콘솔에서 해제할 수 없습니다.',
-            },
-            403
-          );
-        }
-
-        const { error } = await supabaseAdmin
-          .from('admin_users')
-          .delete()
-          .eq('user_id', targetUserId);
-        if (error) {
-          return reply({ ok: false, error: error.message }, 500);
-        }
+      const { error } = await supabaseAdmin.rpc('set_console_admin', {
+        p_actor: currentUser.id, p_target: targetUserId, p_email: targetEmail || null, p_grant: makeAdmin,
+      });
+      if (error) {
+        const forbidden = ['SUPER_ADMIN_REQUIRED', 'CANNOT_REVOKE_SUPER_ADMIN'].includes(error.message);
+        return reply({ ok: false, code: forbidden ? error.message : 'ADMIN_UPDATE_FAILED' }, forbidden ? 403 : 500);
       }
 
       return reply({ ok: true });

@@ -1,3 +1,4 @@
+#include "volume-policy.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -210,6 +211,15 @@ bool IsIgnoredSystemExe(const std::string& exeName) {
     return false;
 }
 
+unsigned long long ProcessCreationTime(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+    if (!h) return 0;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    bool ok = GetProcessTimes(h, &created, &exited, &kernel, &user) && WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return ok ? (static_cast<unsigned long long>(created.dwHighDateTime) << 32) | created.dwLowDateTime : 0;
+}
+
 struct TargetAppInfo {
     DWORD pid = 0;
     std::string name;
@@ -400,7 +410,7 @@ int RunListMode(DWORD excludePid) {
     std::vector<TargetAppInfo> list;
     list.reserve(apps.size());
     for (auto& kv : apps) {
-        list.push_back(std::move(kv.second));
+        if (ProcessCreationTime(kv.second.pid) != 0) list.push_back(std::move(kv.second));
     }
 
     std::sort(list.begin(), list.end(), [](const TargetAppInfo& a, const TargetAppInfo& b) {
@@ -413,8 +423,9 @@ int RunListMode(DWORD excludePid) {
         const auto& item = list[i];
         if (i > 0) std::printf(",");
         std::printf(
-            "{\"pid\":%lu,\"name\":\"%s\",\"title\":\"%s\",\"hasActiveAudio\":%s}",
+            "{\"pid\":%lu,\"creationTime\":\"%llu\",\"name\":\"%s\",\"title\":\"%s\",\"hasActiveAudio\":%s}",
             static_cast<unsigned long>(item.pid),
+            ProcessCreationTime(item.pid),
             JsonEscape(item.name).c_str(),
             JsonEscape(item.title).c_str(),
             item.hasActiveAudio ? "true" : "false"
@@ -589,16 +600,25 @@ public:
                 }
                 const std::wstring key = ep.id + L"|" + instanceKey;
 
+                if (relinquished_.count(key)) continue;
                 auto it = saved_.find(key);
                 if (it == saved_.end()) {
-                    float orig = 1.0f;
-                    if (FAILED(simpleVol->GetMasterVolume(&orig))) orig = 1.0f;
-                    if (orig < 0.05f) orig = 1.0f; // Recover cleanly if a previous helper crashed while ducked
-                    it = saved_.emplace(key, orig).first;
+                    float orig = 0.0f;
+                    if (FAILED(simpleVol->GetMasterVolume(&orig))) continue;
+                    it = saved_.emplace(key, SavedVolume{orig, orig}).first;
+                } else {
+                    float current = 0.0f;
+                    if (FAILED(simpleVol->GetMasterVolume(&current))) continue;
+                    // A user's volume change takes precedence over our ducking.
+                    if (!VolumeStillOwned(current, it->second)) {
+                        saved_.erase(it);
+                        relinquished_.insert(key);
+                        continue;
+                    }
                 }
 
-                float desired = std::max(0.0f, std::min(1.0f, it->second * scale));
-                simpleVol->SetMasterVolume(desired, nullptr);
+                float desired = DuckVolume(it->second, scale);
+                if (SUCCEEDED(simpleVol->SetMasterVolume(desired, nullptr))) it->second.lastApplied = desired;
             }
         }
     }
@@ -648,7 +668,11 @@ public:
 
                 ComPtr<ISimpleAudioVolume> simpleVol;
                 if (SUCCEEDED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(simpleVol.Put())))) {
-                    simpleVol->SetMasterVolume(it->second, nullptr);
+                    float current = 0.0f;
+                    if (SUCCEEDED(simpleVol->GetMasterVolume(&current)) &&
+                        VolumeStillOwned(current, it->second)) {
+                        simpleVol->SetMasterVolume(it->second.original, nullptr);
+                    }
                 }
             }
         }
@@ -656,7 +680,8 @@ public:
     }
 
 private:
-    std::map<std::wstring, float> saved_;
+    std::map<std::wstring, SavedVolume> saved_;
+    std::set<std::wstring> relinquished_;
 };
 
 bool IsProcessAlive(DWORD pid) {
@@ -678,10 +703,10 @@ int16_t FloatToInt16(float sample) {
     return static_cast<int16_t>(std::lrintf(scaled));
 }
 
-int RunCaptureMode(DWORD targetPid) {
+int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation) {
     _setmode(_fileno(stdout), _O_BINARY);
 
-    if (targetPid == 0 || !IsProcessAlive(targetPid)) {
+    if (targetPid == 0 || expectedCreation == 0 || ProcessCreationTime(targetPid) != expectedCreation) {
         std::fprintf(stderr, "{\"event\":\"error\",\"message\":\"Target process is not running\"}\n");
         std::fflush(stderr);
         return 1;
@@ -947,7 +972,7 @@ int RunCaptureMode(DWORD targetPid) {
             timeoutCount += 1;
             if (timeoutCount >= 20) {
                 timeoutCount = 0;
-                if (!IsProcessAlive(targetPid)) {
+                if (ProcessCreationTime(targetPid) != expectedCreation) {
                     std::fprintf(stderr, "{\"event\":\"target-exited\",\"pid\":%lu}\n", static_cast<unsigned long>(targetPid));
                     std::fflush(stderr);
                     break;
@@ -1040,6 +1065,7 @@ int main(int argc, char* argv[]) {
     bool listMode = false;
     DWORD excludePid = 0;
     DWORD targetPid = 0;
+    unsigned long long expectedCreation = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--list") == 0) {
@@ -1048,6 +1074,8 @@ int main(int argc, char* argv[]) {
             excludePid = static_cast<DWORD>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--pid") == 0 && i + 1 < argc) {
             targetPid = static_cast<DWORD>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (std::strcmp(argv[i], "--creation-time") == 0 && i + 1 < argc) {
+            expectedCreation = std::strtoull(argv[++i], nullptr, 10);
         } else if (std::strcmp(argv[i], "--duck") == 0 && i + 1 < argc) {
             int val = std::atoi(argv[++i]);
             if (val < 0) val = 0;
@@ -1060,7 +1088,7 @@ int main(int argc, char* argv[]) {
         return RunListMode(excludePid);
     }
     if (targetPid != 0) {
-        return RunCaptureMode(targetPid);
+        return RunCaptureMode(targetPid, expectedCreation);
     }
 
     std::fprintf(stderr, "Usage:\n  talksync-audio-capture.exe --list [--exclude-pid <pid>]\n  talksync-audio-capture.exe --pid <targetPid>\n");

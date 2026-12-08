@@ -33,6 +33,7 @@ try {
       require.resolve('typescript/bin/tsc'),
       join(rootDir, 'electron', 'securityPolicy.ts'),
       join(__dirname, 'crypto.ts'),
+      join(__dirname, 'handoffBinding.ts'),
       '--outDir',
       outDir,
       '--module',
@@ -110,14 +111,53 @@ try {
       prodCsp.includes("object-src 'none'")
   );
 
-  // 6. crypto.ts in-memory API key cache (no sessionStorage.setItem plaintext write)
-  cryptoMod.cacheApiKeyInSession('AIza-test-memory-only');
-  assert('crypto memory cache stores and clears key', cryptoMod.getCachedApiKey() === 'AIza-test-memory-only');
-  cryptoMod.clearCachedApiKey();
-  assert('crypto memory cache cleared', cryptoMod.getCachedApiKey() === null);
+  assert('rejects unknown auth routes', !isValidTalkSyncDeepLink('talksync://auth/unknown'));
+  assert('rejects fragment callbacks', !isValidTalkSyncDeepLink('talksync://auth/callback#payload'));
+  assert('rejects URL credentials', !isValidTalkSyncDeepLink('talksync://user@auth/callback?code=ok'));
+  assert('rejects session credentials in callback query', !isValidTalkSyncDeepLink('talksync://auth/callback?access_token=fixture'));
 
+  const binding = require(join(outDir, 'src', 'lib', 'handoffBinding.js'));
+  const values = new Map();
+  const storage = {
+    setItem: (name, value) => values.set(name, value),
+    getItem: (name) => values.get(name) ?? null,
+    removeItem: (name) => values.delete(name),
+  };
+  const launch = binding.rememberBrowserLaunch(storage, 'account-a');
+  assert('browser rejects a different launch or account', !binding.takeBrowserLaunch(storage, binding.randomProof(), 'account-a')
+    && !binding.takeBrowserLaunch(storage, launch, 'account-b'));
+  assert('browser launch can authorize only once', binding.takeBrowserLaunch(storage, launch, 'account-a')
+    && !binding.takeBrowserLaunch(storage, launch, 'account-a'));
+  const challenge = await binding.beginDeviceLaunch(launch);
+  assert('unsolicited ticket has no device verifier', binding.takeDeviceVerifier(binding.randomProof()) === null);
+  const verifier = binding.takeDeviceVerifier(launch);
+  assert('device verifier matches only its one-time challenge', challenge === await binding.challengeFor(verifier)
+    && binding.takeDeviceVerifier(launch) === null);
+  const expired = binding.rememberBrowserLaunch(storage, 'account-a');
+  await binding.beginDeviceLaunch(expired);
+  const originalNow = Date.now;
+  try {
+    Date.now = () => originalNow() + 91_000;
+    assert('expired browser and device requests cannot be consumed', !binding.takeBrowserLaunch(storage, expired, 'account-a')
+      && binding.takeDeviceVerifier(expired) === null);
+  } finally { Date.now = originalNow; }
+
+  cryptoMod.cacheApiKeyInSession('account-a', 'fixture');
+  assert('credential cache is scoped to the active account', cryptoMod.getCachedApiKey('account-a') === 'fixture'
+    && cryptoMod.getCachedApiKey('account-b') === null);
+  cryptoMod.clearCachedApiKey();
+  assert('empty credential cache is safe', cryptoMod.getCachedApiKey('account-a') === null && cryptoMod.getCachedApiKey() === null);
+  const sealed = structuredClone(await cryptoMod.sealDeviceKey('account-a', 'fixture'));
+  assert('device wrapping key is not exportable', !sealed.wrappingKey.extractable);
+  assert('stored key survives structured clone for its owner', await cryptoMod.openDeviceKey('account-a', sealed) === 'fixture');
+  assert('stored key cannot be read under a different account', await cryptoMod.openDeviceKey('account-b', sealed) === null);
+  const rebound = { ...sealed, owner: 'account-b' };
+  assert('owner is authenticated with the ciphertext',
+    await cryptoMod.openDeviceKey('account-b', rebound).then(() => false, () => true));
   const cryptoSrc = readFileSync(join(__dirname, 'crypto.ts'), 'utf8');
-  assert('crypto.ts never calls sessionStorage.setItem', !cryptoSrc.includes('sessionStorage.setItem'));
+  assert('BYOK never persists plaintext or derives a key from user ID',
+    !cryptoSrc.includes('sessionStorage.setItem') && !cryptoSrc.includes('PBKDF2'));
+
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

@@ -68,9 +68,9 @@ const TRUST_CARDS = [
   {
     icon: 'key',
     badge: 'BYOK',
-    title: '완벽한 키 격리',
+    title: '기기별 API 키 보호',
     desc: 'API 키는 귀하의 기기 로컬 스토리지에만 저장됩니다. TalkSync 서버로 전송되거나 수집되는 일은 구조적으로 불가능합니다.',
-    detail: 'localStorage → AES-256 암호화',
+    detail: '기기별 비추출 키 · AES-256-GCM',
   },
   {
     icon: 'security',

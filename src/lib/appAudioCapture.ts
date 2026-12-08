@@ -1,5 +1,6 @@
 export type CaptureTargetApp = {
   pid: number;
+  creationTime?: string;
   name: string;
   title: string;
   hasActiveAudio: boolean;

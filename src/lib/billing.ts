@@ -1,5 +1,5 @@
 /**
- * billing.ts — TalkSync 시간 이용권 카탈로그 · 원장 정산 수식 · 토스페이먼츠 주문 ID 규격 (SSOT)
+ * billing.ts — TalkSync 시간 이용권 카탈로그 · 원장 정산 수식 (SSOT)
  *
  * - Supabase Edge Functions / PostgreSQL 원장 RPC / 클라이언트 UI가 동일한 상수·수식을 공유합니다.
  * - CommonJS 단위 테스트(`billing.test.mjs`) 호환을 위해 경로 별칭(@/) 없이 순수 TypeScript로 작성합니다.
@@ -67,38 +67,6 @@ export const TIME_PASS_PLANS: readonly TimePassPlan[] = [
 export function getTimePassPlan(planId: string | null | undefined): TimePassPlan | null {
   if (!planId) return null;
   return TIME_PASS_PLANS.find((plan) => plan.id === planId) ?? null;
-}
-
-/**
- * 토스페이먼츠 orderId 규격(영문 대소문자, 숫자, -, _ 조합, 6~64자)에 맞춰 생성합니다.
- */
-export function buildTossOrderId(
-  planId: TimePassPlanId,
-  userId: string,
-  nowMs: number = Date.now(),
-  rand?: string
-): string {
-  const cleanUserPrefix = (userId || 'anon')
-    .replace(/[^A-Za-z0-9]/g, '')
-    .slice(0, 8) || 'anon';
-  const ts = Math.max(0, Math.floor(nowMs)).toString(36);
-  const rawRand =
-    rand ??
-    Math.random()
-      .toString(36)
-      .slice(2, 8);
-  const cleanRand = rawRand.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || '0000';
-  return `TS_${planId}_${cleanUserPrefix}_${ts}_${cleanRand}`.slice(0, 64);
-}
-
-/**
- * orderId 접두사에서 planId를 안전하게 추출합니다.
- */
-export function parsePlanIdFromOrderId(orderId: string | null | undefined): TimePassPlanId | null {
-  if (!orderId) return null;
-  const match = /^TS_(pass_2h|pass_6h|pass_15h)_[A-Za-z0-9_-]+$/.exec(orderId);
-  if (!match) return null;
-  return match[1] as TimePassPlanId;
 }
 
 /**

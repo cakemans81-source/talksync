@@ -1,104 +1,82 @@
 'use client';
 
-// ─────────────────────────────────────────────
-// API 키 암호화 / 복호화 — Google OAuth 전용
-//
-// Google OAuth 사용 시 비밀번호가 없으므로
-// Supabase user.id (UUID)를 암호화 키 재료로 사용
-//
-// 보안 모델:
-//   - DB에는 암호화된 데이터만 저장
-//   - 복호화하려면 인증된 user.id가 필요
-//   - 운영자 또는 DB 유출 시에도 user.id 없으면 복호화 불가
-//
-// 알고리즘: PBKDF2(user.id) → AES-256-GCM
-// ─────────────────────────────────────────────
+type StoredKey = { owner: string; wrappingKey: CryptoKey; iv: Uint8Array<ArrayBuffer>; ciphertext: ArrayBuffer };
+type SessionKey = { owner: string; value: string };
+let sessionKey: SessionKey | null = null;
 
-const SALT = 'talksync-v2-oauth-salt';
-const ITERATIONS = 100_000;
-
-async function deriveKey(userId: string): Promise<CryptoKey> {
-  const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw', enc.encode(userId), 'PBKDF2', false, ['deriveKey']
-  );
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: enc.encode(SALT), iterations: ITERATIONS, hash: 'SHA-256' },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
-}
-
-// ── 암호화: API 키 + userId → Base64 ─────────
-export async function encryptApiKey(apiKey: string, userId: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await deriveKey(userId);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv }, key, enc.encode(apiKey)
-  );
-  const combined = new Uint8Array(iv.byteLength + encrypted.byteLength);
-  combined.set(iv, 0);
-  combined.set(new Uint8Array(encrypted), iv.byteLength);
-  return btoa(String.fromCharCode(...combined));
-}
-
-// ── 복호화: Base64 + userId → API 키 ─────────
-export async function decryptApiKey(encryptedBase64: string, userId: string): Promise<string> {
-  const combined = Uint8Array.from(atob(encryptedBase64), (c) => c.charCodeAt(0));
-  const iv = combined.slice(0, 12);
-  const ciphertext = combined.slice(12);
-  const key = await deriveKey(userId);
-  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
-  return new TextDecoder().decode(decrypted);
-}
-
-// ── 인메모리 세션 캐시 (페이지/앱 종료 시 자동 휘발 — sessionStorage 디스크 평문 노출 차단) ──────
-const LEGACY_SESSION_KEY = 'ts_gemini_key';
-let memoryCachedApiKey: string | null = null;
-
-export function cacheApiKeyInSession(apiKey: string): void {
-  memoryCachedApiKey = apiKey;
+export function discardLegacyKeyCopies(): void {
   try {
-    sessionStorage.removeItem(LEGACY_SESSION_KEY);
-  } catch {
-    // SSR / sandbox 무시
-  }
+    localStorage.removeItem('ts_gemini_enc');
+    localStorage.removeItem('ts_gemini_uid');
+  } catch { /* Persistent storage may be disabled. */ }
+  try {
+    sessionStorage.removeItem('ts_gemini_key');
+  } catch { /* Session storage may be disabled independently. */ }
 }
 
-export function getCachedApiKey(): string | null {
-  return memoryCachedApiKey;
+export function cacheApiKeyInSession(owner: string, value: string): void {
+  sessionKey = { owner, value };
+}
+
+export function getCachedApiKey(owner: string): string | null {
+  return sessionKey && sessionKey.owner === owner ? sessionKey.value : null;
 }
 
 export function clearCachedApiKey(): void {
-  memoryCachedApiKey = null;
+  sessionKey = null;
+}
+
+async function deviceKeyStore(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('talksync-device-keys', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('accounts', { keyPath: 'owner' });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function sealDeviceKey(owner: string, value: string): Promise<StoredKey> {
+  const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(owner) }, wrappingKey, new TextEncoder().encode(value)
+  );
+  return { owner, wrappingKey, iv, ciphertext };
+}
+
+export async function openDeviceKey(owner: string, record: StoredKey): Promise<string | null> {
+  if (record.owner !== owner || record.wrappingKey.extractable) return null;
+  const bytes = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: record.iv, additionalData: new TextEncoder().encode(owner) }, record.wrappingKey, record.ciphertext
+  );
+  return new TextDecoder().decode(bytes);
+}
+
+export async function saveDeviceKey(owner: string, value: string): Promise<void> {
+  const record = await sealDeviceKey(owner, value);
+  const db = await deviceKeyStore();
   try {
-    sessionStorage.removeItem(LEGACY_SESSION_KEY);
-  } catch {
-    // SSR / sandbox 무시
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('accounts', 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore('accounts').put(record);
+    });
+  } finally {
+    db.close();
   }
 }
 
-// ── 로컬 영구 저장 (앱 재시작 후에도 유지) ───
-// 암호화된 키 + userId를 localStorage에 저장 → 매번 API 키 재입력 불필요
-const LOCAL_ENC_KEY = 'ts_gemini_enc';
-const LOCAL_UID_KEY = 'ts_gemini_uid';
-
-export function saveKeyLocally(encryptedKey: string, userId: string): void {
-  localStorage.setItem(LOCAL_ENC_KEY, encryptedKey);
-  localStorage.setItem(LOCAL_UID_KEY, userId);
-}
-
-export function loadKeyLocally(): { encrypted: string; userId: string } | null {
-  const encrypted = localStorage.getItem(LOCAL_ENC_KEY);
-  const userId = localStorage.getItem(LOCAL_UID_KEY);
-  if (!encrypted || !userId) return null;
-  return { encrypted, userId };
-}
-
-export function clearLocalKey(): void {
-  localStorage.removeItem(LOCAL_ENC_KEY);
-  localStorage.removeItem(LOCAL_UID_KEY);
+export async function loadDeviceKey(owner: string): Promise<string | null> {
+  const db = await deviceKeyStore();
+  try {
+    const record = await new Promise<StoredKey | undefined>((resolve, reject) => {
+      const request = db.transaction('accounts').objectStore('accounts').get(owner);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    return record ? await openDeviceKey(owner, record) : null;
+  } finally {
+    db.close();
+  }
 }

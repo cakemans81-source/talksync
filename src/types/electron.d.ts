@@ -79,7 +79,7 @@ interface ElectronAPI {
   isElectron: true;
   getSystemAudioSourceId: () => Promise<string | null>;
   listAudioApps: () => Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }>;
-  startAppAudioCapture: (pid: number) => Promise<{ ok: boolean; reason?: string }>;
+  startAppAudioCapture: (pid: number, creationTime: string) => Promise<{ ok: boolean; reason?: string }>;
   stopAppAudioCapture: () => Promise<void>;
   setAppAudioDuckVolume: (percent: number) => Promise<void>;
   onAppAudioChunk: (callback: (chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) => () => void;

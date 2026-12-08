@@ -56,7 +56,12 @@ export function isValidTalkSyncDeepLink(rawUrl: string): boolean {
   if (!rawUrl || rawUrl.length > MAX_URL_LENGTH) return false;
   try {
     const url = new URL(rawUrl);
-    return url.protocol === 'talksync:' && (url.hostname === 'auth' || url.hostname === 'billing');
+    if (url.protocol !== 'talksync:' || url.username || url.password || url.port || url.hash) return false;
+    if (url.hostname === 'auth') {
+      return ['/callback', '/handoff', '/open'].includes(url.pathname) &&
+        !url.searchParams.has('access_token') && !url.searchParams.has('refresh_token');
+    }
+    return url.hostname === 'billing' && ['/complete', '/cancel'].includes(url.pathname);
   } catch {
     return false;
   }

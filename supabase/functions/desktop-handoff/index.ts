@@ -43,10 +43,16 @@ Deno.serve(async (req: Request) => {
     const body = (await req.json().catch(() => ({}))) as {
       action?: string;
       ticket?: string;
+      challenge?: string;
+      verifier?: string;
     };
     const action = typeof body.action === 'string' ? body.action.trim() : '';
 
     if (action === 'create') {
+      const challenge = body.challenge;
+      if (typeof challenge !== 'string' || !/^[a-f0-9]{64}$/.test(challenge)) {
+        return reply({ ok: false, code: 'DEVICE_CHALLENGE_REQUIRED' }, 400);
+      }
       const authHeader = req.headers.get('Authorization') ?? '';
       const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
       if (!jwt) {
@@ -78,7 +84,7 @@ Deno.serve(async (req: Request) => {
           type: 'magiclink',
           email,
         });
-        if (!linkErr && linkData?.properties?.hashed_token) {
+        if (!linkErr && linkData?.user?.id === userData.user.id && linkData.properties?.hashed_token) {
           tokenHash = linkData.properties.hashed_token;
         }
       }
@@ -86,6 +92,7 @@ Deno.serve(async (req: Request) => {
       const expiresAt = new Date(Date.now() + 90_000).toISOString();
       const { error: insertErr } = await supabaseAdmin.from('desktop_auth_handoffs').insert({
         ticket_hash: ticketHash,
+        device_challenge: challenge,
         user_id: userData.user.id,
         token_hash: tokenHash,
         provider,
@@ -103,7 +110,6 @@ Deno.serve(async (req: Request) => {
       return reply({
         ok: true,
         ticket,
-        deepLink: `talksync://auth/handoff?ticket=${ticket}`,
       });
     }
 
@@ -116,11 +122,17 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const verifier = body.verifier;
+      if (typeof verifier !== 'string' || !/^[a-f0-9]{64}$/.test(verifier)) {
+        return reply({ ok: false, code: 'DEVICE_VERIFIER_REQUIRED' }, 400);
+      }
+      const deviceChallenge = await sha256Hex(verifier);
       const ticketHash = await sha256Hex(rawTicket.toLowerCase());
       const { data: row, error: consumeErr } = await supabaseAdmin
         .from('desktop_auth_handoffs')
         .delete()
         .eq('ticket_hash', ticketHash)
+        .eq('device_challenge', deviceChallenge)
         .gt('expires_at', new Date().toISOString())
         .select('user_id, token_hash, provider')
         .maybeSingle();

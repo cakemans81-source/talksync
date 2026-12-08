@@ -21,3 +21,10 @@ jobs:
       - run: npx tsc --noEmit -p electron/tsconfig.json
       - run: npm run lint
       - run: npm test
+      - name: Verify payment and usage ledgers in a disposable database
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb talksync_ci
+          for file in supabase/tests/ci_bootstrap.sql supabase/migrations/*.sql supabase/tests/managed_grants.sql supabase/tests/toss_payments.sql; do
+            sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d talksync_ci < "$file"
+          done

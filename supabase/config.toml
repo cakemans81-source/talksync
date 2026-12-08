@@ -7,3 +7,11 @@ additional_redirect_urls = [
   "talksync://auth/callback",
   "http://localhost:3000/**",
 ]
+
+# The creation action verifies the user's JWT. Redemption authenticates its two one-time proofs.
+[functions.desktop-handoff]
+verify_jwt = false
+
+# Toss cannot present a Supabase JWT. The handler fetches and verifies the payment at Toss.
+[functions.toss-webhook]
+verify_jwt = false

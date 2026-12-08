@@ -82,6 +82,25 @@ export type ConfirmTossPaymentResult =
       error: string;
     };
 
+type CreateTossOrderResult =
+  | { ok: true; orderId: string; orderName: string; amountKrw: number }
+  | { ok: false; code: string; error: string };
+
+export async function createTossOrder(planId: TimePassPlanId, expectedUserId: string): Promise<CreateTossOrderResult> {
+  const res = await callEdgeFunction<Extract<CreateTossOrderResult, { ok: true }>>('toss-confirm', {
+    action: 'create-order',
+    planId,
+    expectedUserId,
+  });
+  if (!res.ok) return res;
+  const order = res.data;
+  if (order.ok !== true || typeof order.orderId !== 'string' || typeof order.orderName !== 'string' ||
+    !Number.isSafeInteger(order.amountKrw) || order.amountKrw <= 0) {
+    return { ok: false, code: 'ORDER_CREATE_FAILED', error: '결제 주문을 확인하지 못했습니다.' };
+  }
+  return order;
+}
+
 export type PaymentHistoryItem = {
   id: string;
   orderId: string;
@@ -316,7 +335,6 @@ export async function confirmTossPayment(params: {
   paymentKey: string;
   orderId: string;
   amount: number;
-  planId?: string | null;
 }): Promise<ConfirmTossPaymentResult> {
   const res = await callEdgeFunction<{
     ok: true;
@@ -330,7 +348,6 @@ export async function confirmTossPayment(params: {
     paymentKey: params.paymentKey,
     orderId: params.orderId,
     amount: params.amount,
-    planId: params.planId ?? undefined,
   });
 
   if (!res.ok) return res;
@@ -465,25 +482,24 @@ export async function fetchMyBillingHistory(limit = 10): Promise<BillingHistoryR
   }
 }
 
-export async function requestSelfRefund(
-  paymentId: string
-): Promise<
+type SelfRefundResult =
   | {
       ok: true;
+      status: 'completed';
       orderId: string;
       refundedAmountKrw: number;
       debitedSeconds: number;
       balanceSeconds: number;
     }
-  | { ok: false; code: string; error: string }
-> {
-  const res = await callEdgeFunction<{
-    ok: true;
-    orderId: string;
-    refundedAmountKrw: number;
-    debitedSeconds: number;
-    balanceSeconds: number;
-  }>('toss-refund', { paymentId });
+  | { ok: true; status: 'pending' }
+  | { ok: false; code: string; error: string };
+
+export async function requestSelfRefund(paymentId: string): Promise<SelfRefundResult> {
+  const res = await callEdgeFunction<Extract<SelfRefundResult, { ok: true }>>('toss-refund', { paymentId });
   if (!res.ok) return res;
-  return res.data;
+  const refund = res.data;
+  if (refund.ok === true && refund.status === 'completed' && typeof refund.refundedAmountKrw === 'number') {
+    return refund;
+  }
+  return { ok: true, status: 'pending' };
 }

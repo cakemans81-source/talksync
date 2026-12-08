@@ -15,21 +15,21 @@ type ConfirmState =
       balanceSeconds: number;
       fromDesktop: boolean;
     }
-  | { status: 'error'; message: string; fromDesktop: boolean };
+  | { status: 'error'; message: string; fromDesktop: boolean; canRetry: boolean };
 
 export default function BillingSuccessPage() {
   const [state, setState] = useState<ConfirmState>({ status: 'confirming' });
-  const requestedRef = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+  const requestedAttempt = useRef(-1);
 
   useEffect(() => {
-    if (requestedRef.current) return;
-    requestedRef.current = true;
+    if (requestedAttempt.current === attempt) return;
+    requestedAttempt.current = attempt;
 
     const params = new URLSearchParams(window.location.search);
     const paymentKey = params.get('paymentKey') ?? '';
     const orderId = params.get('orderId') ?? '';
     const amount = Number(params.get('amount') ?? '0');
-    const planId = params.get('planId');
     const fromDesktop = params.get('from') === 'desktop';
 
     async function runConfirm() {
@@ -39,16 +39,18 @@ export default function BillingSuccessPage() {
           status: 'error',
           message: '결제 승인 파라미터가 누락되었습니다.',
           fromDesktop,
+          canRetry: false,
         });
         return;
       }
 
-      const res = await confirmTossPayment({ paymentKey, orderId, amount, planId });
+      const res = await confirmTossPayment({ paymentKey, orderId, amount });
       if (!res.ok) {
         setState({
           status: 'error',
           message: res.error,
           fromDesktop,
+          canRetry: !['INVALID_REQUEST', 'AMOUNT_MISMATCH', 'PAYMENT_NOT_COMPLETED'].includes(res.code),
         });
         return;
       }
@@ -67,7 +69,7 @@ export default function BillingSuccessPage() {
     }
 
     void runConfirm();
-  }, []);
+  }, [attempt]);
 
   return (
     <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-6">
@@ -138,9 +140,21 @@ export default function BillingSuccessPage() {
               ⚠
             </div>
             <div>
-              <h1 className="text-xl font-bold text-zinc-900">결제 승인에 실패했습니다</h1>
+              <h1 className="text-xl font-bold text-zinc-900">결제 완료를 확인할 수 없습니다</h1>
               <p className="text-sm text-red-600 mt-2 leading-relaxed">{state.message}</p>
             </div>
+            {state.canRetry && (
+              <button
+                type="button"
+                onClick={() => {
+                  setState({ status: 'confirming' });
+                  setAttempt(attempt + 1);
+                }}
+                className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition"
+              >
+                결제 상태 다시 확인
+              </button>
+            )}
             <Link
               href={state.fromDesktop ? '/billing?from=desktop' : '/billing'}
               className="block w-full py-3 rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold transition"

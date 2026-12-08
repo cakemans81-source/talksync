@@ -19,8 +19,8 @@ import {
   saveStudioLanguagePair,
 } from '@/lib/localeAutoDetect';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
-import { decryptApiKey, cacheApiKeyInSession, getCachedApiKey, clearCachedApiKey, saveKeyLocally, loadKeyLocally } from '@/lib/crypto';
-import { getSupabaseClient, getCurrentUser, loadEncryptedKey } from '@/lib/supabase';
+import { cacheApiKeyInSession, getCachedApiKey, clearCachedApiKey, discardLegacyKeyCopies, loadDeviceKey } from '@/lib/crypto';
+import { getSupabaseClient, getCurrentUser } from '@/lib/supabase';
 import { launchDesktopAppWithHandoff, consumePendingElectronDeepLinkOnce, processElectronAuthDeepLink } from '@/lib/desktopAuthHandoff';
 import { loadUserSettings, saveUserSettings } from '@/lib/userSettings';
 import { BrowserTabTranslatePanel } from '@/components/audio/BrowserTabTranslatePanel';
@@ -87,14 +87,23 @@ import { useVirtualCableCheck } from '@/components/studio/useVirtualCableCheck';
 // 메인 Studio 페이지
 // ─────────────────────────────────────────────
 export default function StudioPage() {
+  const [owner, setOwner] = useState<string | null>(null);
+  useEffect(() => {
+    discardLegacyKeyCopies();
+    const { data } = getSupabaseClient().auth.onAuthStateChange((_event, session) => {
+      setOwner(session?.user.id ?? '');
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
   return (
     <StudioI18nProvider>
-      <StudioPageContent />
+      {owner !== null && <StudioPageContent key={owner} userId={owner} />}
     </StudioI18nProvider>
   );
 }
 
-function StudioPageContent() {
+function StudioPageContent({ userId }: { userId: string }) {
   const { uiLang, isKo } = useStudioI18n();
   const pipeline = useAudioRouter();
   // useAudioRouter / useGeminiLive는 매 렌더 새 객체를 반환하므로 deps에는 안정적인 useCallback 멤버만 사용
@@ -104,8 +113,9 @@ function StudioPageContent() {
   const { setMuteUntil, setTranscriptCallback: setLiveTranscriptCallback } = geminiLive;
   const autoAudio = useAutoAudioSetup();
 
-  const [userId, setUserId] = useState('');
-  const [apiKey, setApiKey] = useState('');
+  const [credential, setCredential] = useState<{ owner: string; value: string } | null>(null);
+  const activeOwner = useRef(userId);
+  const apiKey = credential?.owner === userId ? credential.value : '';
   const [showApiModal, setShowApiModal] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginModalError, setLoginModalError] = useState<string | null>(null);
@@ -213,24 +223,8 @@ function StudioPageContent() {
       return;
     }
 
-    void getCurrentUser()
-      .then((user) => {
-        if (user) {
-          setUserId(user.id);
-          setShowApiModal(true);
-          return;
-        }
-        setShowLoginModal(true);
-      })
-      .catch(() => {
-        setShowLoginModal(true);
-        setLiveToast(
-          isKo
-            ? '로그인 상태를 확인할 수 없습니다. 먼저 로그인해 주세요.'
-            : 'Unable to verify sign-in status. Please sign in first.'
-        );
-      });
-  }, [isKo, userId]);
+    setShowLoginModal(true);
+  }, [userId]);
 
   // ── 자막 추가/갱신 (Rx / Tx / Browser Tab / Target App 공용) ──────────
   const upsertTranscript = useCallback(
@@ -452,6 +446,7 @@ function StudioPageContent() {
   // ── 인증 체크 + 딥링크 핸드오프 + API 키/설정 로드 ─────────────────
   const hydrateAuthenticatedUser = useCallback(async (uid: string) => {
     // 유저별 설정(전문 분야 프리셋 · 고유명사 단어장) 로드
+    if (activeOwner.current !== uid) return;
     const savedSettings = loadUserSettings(uid);
     if (savedSettings.domainPreset) setDomainPreset(savedSettings.domainPreset);
     if (savedSettings.customGlossary) {
@@ -474,43 +469,23 @@ function StudioPageContent() {
       }
     }
 
-    const walletSnapshot = await refreshWallet();
+    const [walletSnapshot, currentUser] = await Promise.all([refreshWallet(), getCurrentUser().catch(() => null)]);
+    if (activeOwner.current !== uid || currentUser?.id !== uid) return;
     const managedAvailable = Boolean(walletSnapshot?.managedEnabled);
 
-    // 1순위: 세션 캐시 (동일 세션 내 빠른 접근 — 로그아웃 시 clearCachedApiKey로 제거됨)
-    const cached = getCachedApiKey();
-    if (cached) { setApiKey(cached); return; }
-
-    // 2순위: localStorage 영구 저장 (앱 재시작 후에도 자동 복원)
-    const local = loadKeyLocally();
-    if (local && local.userId === uid) {
-      try {
-        const decrypted = await decryptApiKey(local.encrypted, local.userId);
-        setApiKey(decrypted);
-        cacheApiKeyInSession(decrypted);
-        return;
-      } catch { /* 손상된 경우 무시하고 Supabase 시도 */ }
-    }
-
-    // 3순위: Supabase에서 복호화
-    const encrypted = await loadEncryptedKey(uid);
-    if (encrypted) {
-      try {
-        const decrypted = await decryptApiKey(encrypted, uid);
-        setApiKey(decrypted);
-        cacheApiKeyInSession(decrypted);
-        saveKeyLocally(encrypted, uid); // 다음 재시작을 위해 로컬 저장
-      } catch {
-        if (!managedAvailable) setShowApiModal(true);
-      }
+    const stored = getCachedApiKey(uid) ?? await loadDeviceKey(uid).catch(() => null);
+    if (activeOwner.current !== uid) return;
+    const value = getCachedApiKey(uid) ?? stored;
+    if (value) {
+      setCredential({ owner: uid, value });
     } else if (!managedAvailable) {
-      setShowApiModal(true); // Managed 미구성 환경 최초 로그인 → BYOK API 키 입력 요청
+      setShowApiModal(true);
     }
   }, [refreshWallet]);
 
   useEffect(() => {
     let active = true;
-    const supabase = getSupabaseClient();
+    activeOwner.current = userId;
 
     const handleDeepLinkAuth = async (url: string, notifyToast = false) => {
       if (!url.startsWith('talksync://auth/')) return;
@@ -520,14 +495,7 @@ function StudioPageContent() {
       if (res.signedIn) {
         setShowLoginModal(false);
         setLoginModalError(null);
-        const signedUser = await getCurrentUser();
-        if (active && signedUser) {
-          setUserId(signedUser.id);
-          await hydrateAuthenticatedUser(signedUser.id);
-          if (notifyToast) {
-            setLiveToast(isKoreanUi() ? '✓ 로그인되었습니다!' : '✓ Signed in successfully!');
-          }
-        }
+        if (notifyToast) setLiveToast(isKoreanUi() ? '로그인되었습니다.' : 'Signed in successfully.');
         return;
       }
 
@@ -554,20 +522,6 @@ function StudioPageContent() {
       });
     }
 
-    const {
-      data: { subscription: authSub },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!active) return;
-      if (event === 'SIGNED_IN' && session?.user) {
-        setUserId(session.user.id);
-        setShowLoginModal(false);
-        setLoginModalError(null);
-        void hydrateAuthenticatedUser(session.user.id);
-      } else if (event === 'SIGNED_OUT') {
-        setUserId('');
-      }
-    });
-
     async function init() {
       if (window.electronAPI?.isElectron) {
         const pending = await consumePendingElectronDeepLinkOnce();
@@ -575,16 +529,12 @@ function StudioPageContent() {
           await handleDeepLinkAuth(pending, false);
         }
       }
-
-      const user = await getCurrentUser();
       if (!active) return;
-      if (!user) {
+      if (userId) {
+        await hydrateAuthenticatedUser(userId);
+      } else {
         setShowLoginModal(true);
-        return;
       }
-      setUserId(user.id);
-      setShowLoginModal(false);
-      await hydrateAuthenticatedUser(user.id);
     }
 
     void init();
@@ -592,9 +542,10 @@ function StudioPageContent() {
     return () => {
       active = false;
       unsubDeepLink?.();
-      authSub.unsubscribe();
+      activeOwner.current = '';
+      clearCachedApiKey();
     };
-  }, [hydrateAuthenticatedUser]);
+  }, [hydrateAuthenticatedUser, userId]);
 
   // ── 자동 오디오 설정 결과 → device state 반영 ──────────
   // ready(TalkSync 전용)뿐 아니라 manual-review(VB-Cable 등)·no-cable에서도
@@ -622,12 +573,10 @@ function StudioPageContent() {
 
   // ── 로그아웃 ────────────────────────────────
   async function handleLogout() {
-    // 메모리·세션에 올라간 API 키 즉시 초기화 — 다음 사용자가 볼 수 없도록
-    // sessionStorage 평문 캐시는 init()이 사용자 확인 없이 신뢰하므로 반드시 제거
-    // (localStorage 암호화 사본은 userId 검증 후에만 복호화되므로 유지)
+    handleStopAll();
     clearCachedApiKey();
-    setApiKey('');
-    setUserId('');
+    activeOwner.current = '';
+    setCredential(null);
     setShowSettingsModal(false);
     const supabase = getSupabaseClient();
     await supabase.auth.signOut();
@@ -1819,10 +1768,16 @@ function StudioPageContent() {
       {/* API 키 모달 */}
       {showApiModal && (
         <ApiKeyModal
+          key={userId}
           userId={userId || null}
           hasExistingKey={Boolean(apiKey)}
-          onUserResolved={setUserId}
-          onSave={(key) => { setApiKey(key); setShowApiModal(false); }}
+          onSave={(owner, value, persisted) => {
+            if (activeOwner.current !== owner) return;
+            cacheApiKeyInSession(owner, value);
+            setCredential({ owner, value });
+            setShowApiModal(false);
+            if (!persisted) setLiveToast(isKo ? '이 기기의 저장소를 사용할 수 없어 이번 세션에서만 키를 사용합니다.' : 'Device storage is unavailable. Your key will be used for this session.');
+          }}
           onClose={() => setShowApiModal(false)}
         />
       )}

@@ -196,7 +196,7 @@ export function useManagedLiveSession({
 
     const isBillingReturnUrl = (rawUrl: string) =>
       rawUrl.startsWith('talksync://billing/complete') ||
-      (rawUrl.startsWith('talksync://auth/handoff') && rawUrl.includes('from=billing'));
+      (rawUrl.startsWith('talksync://auth/open') && new URL(rawUrl).searchParams.get('from') === 'billing');
 
     void consumePendingElectronDeepLinkOnce().then((pending) => {
       if (pending && isBillingReturnUrl(pending)) {

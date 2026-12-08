@@ -4,6 +4,7 @@ type IpcRendererEvent = import('electron').IpcRendererEvent;
 
 type CaptureTargetApp = {
   pid: number;
+  creationTime: string;
   name: string;
   title: string;
   hasActiveAudio: boolean;
@@ -38,8 +39,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listAudioApps: (): Promise<{ ok: boolean; apps: CaptureTargetApp[]; reason?: string }> =>
     ipcRenderer.invoke('app-audio:list'),
 
-  startAppAudioCapture: (pid: number): Promise<{ ok: boolean; reason?: string }> =>
-    ipcRenderer.invoke('app-audio:start', pid),
+  startAppAudioCapture: (pid: number, creationTime: string): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke('app-audio:start', pid, creationTime),
 
   stopAppAudioCapture: (): Promise<void> =>
     ipcRenderer.invoke('app-audio:stop'),

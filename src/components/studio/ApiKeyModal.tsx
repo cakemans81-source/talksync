@@ -4,17 +4,16 @@ import { useState } from 'react';
 import { CheckIcon, CloseIcon, KeyIcon, LockIcon } from './StudioIcons';
 import { useStudioI18n } from './StudioI18nProvider';
 import { validateGeminiKey } from '@/lib/gemini';
-import { encryptApiKey, cacheApiKeyInSession, saveKeyLocally } from '@/lib/crypto';
-import { getCurrentUser, saveEncryptedKey } from '@/lib/supabase';
+import { saveDeviceKey } from '@/lib/crypto';
+import { getCurrentUser } from '@/lib/supabase';
 
 // ── API 키 설정 모달 ──────────────────────────
 export function ApiKeyModal({
-  userId, hasExistingKey, onUserResolved, onSave, onClose,
+  userId, hasExistingKey, onSave, onClose,
 }: {
   userId: string | null;
   hasExistingKey: boolean;
-  onUserResolved: (userId: string) => void;
-  onSave: (key: string) => void;
+  onSave: (owner: string, key: string, persisted: boolean) => void;
   onClose: () => void;
 }) {
   const { isKo } = useStudioI18n();
@@ -47,32 +46,18 @@ export function ApiKeyModal({
   async function handleSave() {
     setLoading(true);
     try {
-      let resolvedUserId = userId;
-      if (!resolvedUserId) {
-        const user = await getCurrentUser();
-        if (!user) {
-          throw new Error(
-            isKo
-              ? '로그인 상태를 확인할 수 없습니다. 다시 로그인한 뒤 API 키를 저장해 주세요.'
-              : 'Unable to verify your login session. Please sign in again before saving your API key.'
-          );
-        }
-        resolvedUserId = user.id;
-        onUserResolved(user.id);
+      const user = await getCurrentUser();
+      if (!userId || user?.id !== userId) {
+        throw new Error(isKo ? '현재 로그인 계정을 다시 확인해주세요.' : 'Please confirm your signed-in account.');
       }
-
-      const encrypted = await encryptApiKey(apiKey.trim(), resolvedUserId);
-
-      // 로컬 저장 먼저 — Supabase가 실패해도 다음 로그인 시 복원 가능
-      saveKeyLocally(encrypted, resolvedUserId);
-      cacheApiKeyInSession(apiKey.trim());
-
-      // Supabase 저장 (실패해도 로컬에 있으므로 앱 동작엔 영향 없음)
+      const value = apiKey.trim();
+      let persisted = true;
       try {
-        await saveEncryptedKey(resolvedUserId, encrypted);
-      } catch { /* Supabase 저장 실패 — 로컬에 저장됐으므로 계속 진행 */ }
-
-      onSave(apiKey.trim());
+        await saveDeviceKey(userId, value);
+      } catch {
+        persisted = false;
+      }
+      onSave(userId, value, persisted);
     } catch (err) {
       setError(err instanceof Error ? err.message : JSON.stringify(err));
     } finally {
@@ -156,7 +141,9 @@ export function ApiKeyModal({
         {/* 입력 */}
         <div className="relative mb-4">
           <input
-            type="text"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
             value={apiKey}
             onChange={(e) => { setApiKey(e.target.value); setValidated(false); setError(''); }}
             placeholder="AIzaSy..."
@@ -201,8 +188,8 @@ export function ApiKeyModal({
           <LockIcon size={12} />
           <span>
             {isKo
-              ? '키는 AES-256으로 암호화 저장됩니다'
-              : 'Your key is encrypted with AES-256 before storage'}
+              ? '이 기기에만 암호화해 저장합니다. 이전 버전에 저장한 키는 한 번 다시 입력해주세요.'
+              : 'Stored encrypted on this device. Enter keys saved by earlier versions once more.'}
           </span>
         </p>
       </div>

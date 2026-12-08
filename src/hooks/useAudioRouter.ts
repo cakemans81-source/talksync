@@ -233,49 +233,18 @@ class AudioRouter {
   }
 
   async captureSystemAudio(): Promise<void> {
-    // ── Electron 경로: getUserMedia + chromeMediaSource 정석 ──────────────
-    // Chromium 스펙:
-    //   audio mandatory에는 chromeMediaSourceId를 넣지 않음 (넣으면 silent stream)
-    //   video mandatory에만 sourceId를 바인딩해야 loopback audio가 올바르게 캡처됨
-    const win = window as Window & { electronAPI?: { getSystemAudioSourceId: () => Promise<string | null> } };
-    if (win.electronAPI?.getSystemAudioSourceId) {
-      const sourceId = await win.electronAPI.getSystemAudioSourceId();
-      if (!sourceId) throw new Error('시스템 오디오 소스를 찾을 수 없어요');
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          mandatory: { chromeMediaSource: 'desktop' },
-        } as unknown as MediaTrackConstraints,
-        video: {
-          mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId },
-        } as unknown as MediaTrackConstraints,
-      });
-
-      // video 트랙은 즉시 종료 (오디오만 필요)
-      stream.getVideoTracks().forEach((t) => t.stop());
-
-      const audioTrack = stream.getAudioTracks()[0];
-      if (!audioTrack) throw new Error('시스템 오디오 트랙 없음 — 사운드 카드 설정을 확인해 주세요');
-
-      // ── 디버깅: 트랙 생존 여부 확인 ──
-      console.log('🎙️ Track Settings:', audioTrack.getSettings());
-      console.log('🎙️ Track Status (muted/enabled):', audioTrack.muted, audioTrack.enabled);
-
-      // 오디오 트랙만 있는 새 MediaStream — stream.active = true 보장
-      this.replaceSysStream(new MediaStream([audioTrack]));
-      return;
-    }
-
     // ── 브라우저 fallback: getDisplayMedia (탭 공유 방식) ────────
     const displayStream = await navigator.mediaDevices.getDisplayMedia({
       video: true,
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 16000 },
     } as DisplayMediaStreamOptions);
     // video 트랙은 의도적으로 유지 — Chrome에서 getDisplayMedia의 video를 멈추면 공유 세션과 함께 탭 오디오도 끝날 수 있음
-    this.replaceSysStream(displayStream);
-
     const audioTrack = displayStream.getAudioTracks()[0];
-    if (!audioTrack) throw new Error('오디오 트랙 없음 — 화면 공유 시 "오디오도 공유" 체크 필수');
+    if (!audioTrack) {
+      displayStream.getTracks().forEach((track) => track.stop());
+      throw new Error('오디오 트랙 없음 — 화면 공유 시 "오디오도 공유" 체크 필수');
+    }
+    this.replaceSysStream(displayStream);
   }
 
   getMicLevel(): number {

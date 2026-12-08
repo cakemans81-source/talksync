@@ -4,6 +4,7 @@ import { pickOsLocaleMessage } from './localeUtil';
 
 export type CaptureTargetApp = {
   pid: number;
+  creationTime: string;
   name: string;
   title: string;
   hasActiveAudio: boolean;
@@ -63,11 +64,14 @@ function parseAndSortApps(rawJson: string): CaptureTargetApp[] {
     const obj = item as Record<string, unknown>;
     const pid = typeof obj.pid === 'number' ? obj.pid : Number(obj.pid);
     if (!Number.isInteger(pid) || pid <= 0) continue;
+    const creationTime = typeof obj.creationTime === 'string' ? obj.creationTime : '';
+    if (!/^[1-9]\d{0,19}$/.test(creationTime)) continue;
     const name = typeof obj.name === 'string' ? obj.name.trim() : '';
     const title = typeof obj.title === 'string' ? obj.title.trim() : '';
     if (!name && !title) continue;
     valid.push({
       pid,
+      creationTime,
       name: name || 'unknown.exe',
       title: title || name || `PID ${pid}`,
       hasActiveAudio: Boolean(obj.hasActiveAudio),
@@ -146,6 +150,14 @@ export class AppAudioCaptureManager {
   private child: ChildProcessWithoutNullStreams | null = null;
   private stopping = false;
   private duckPercent = 100;
+  private generation = 0;
+  private retiring: Promise<boolean> | null = null;
+
+  constructor(
+    private readonly spawnHelper: typeof spawn = spawn,
+    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly helperExists: (path: string) => boolean = fs.existsSync,
+  ) {}
 
   setDuckPercent(percent: number): void {
     const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(percent) ? percent : 100)));
@@ -160,10 +172,18 @@ export class AppAudioCaptureManager {
   }
 
   stop(): void {
+    this.generation++;
     const proc = this.child;
     if (!proc) return;
     this.stopping = true;
     this.child = null;
+    const retiring = new Promise<boolean>((resolve) => {
+      if (proc.exitCode !== null || proc.signalCode !== null) return resolve(true);
+      const timer = setTimeout(() => resolve(false), 2000);
+      proc.once('exit', () => { clearTimeout(timer); resolve(true); });
+    });
+    this.retiring = retiring;
+    void retiring.then((exited) => { if (exited && this.retiring === retiring) this.retiring = null; });
     try {
       if (proc.stdin.writable) {
         proc.stdin.write('VOL 100\n');
@@ -186,12 +206,18 @@ export class AppAudioCaptureManager {
   async start(
     exePath: string,
     pid: number,
+    creationTime: string,
     onChunk: (chunk: AppAudioChunk) => void,
     onEnded: (info: AppAudioEndedInfo) => void
   ): Promise<{ ok: boolean; reason?: string }> {
     this.stop();
+    const generation = this.generation;
+    if (this.retiring && !(await this.retiring)) {
+      return { ok: false, reason: 'Previous capture has not stopped.' };
+    }
+    if (this.generation !== generation) return { ok: false, reason: 'Capture was replaced.' };
 
-    if (process.platform !== 'win32') {
+    if (this.platform !== 'win32') {
       return {
         ok: false,
         reason: pickOsLocaleMessage(
@@ -200,7 +226,7 @@ export class AppAudioCaptureManager {
         ),
       };
     }
-    if (!fs.existsSync(exePath)) {
+    if (!this.helperExists(exePath)) {
       return {
         ok: false,
         reason: pickOsLocaleMessage(
@@ -209,7 +235,7 @@ export class AppAudioCaptureManager {
         ),
       };
     }
-    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || typeof creationTime !== 'string' || !/^[1-9]\d{0,19}$/.test(creationTime)) {
       return {
         ok: false,
         reason: pickOsLocaleMessage('유효하지 않은 프로세스 ID입니다.', 'Invalid target process ID.'),
@@ -217,7 +243,7 @@ export class AppAudioCaptureManager {
     }
 
     return new Promise((resolve) => {
-      const proc = spawn(exePath, ['--pid', String(pid), '--duck', String(this.duckPercent)], {
+      const proc = this.spawnHelper(exePath, ['--pid', String(pid), '--creation-time', creationTime, '--duck', String(this.duckPercent)], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });
@@ -240,7 +266,7 @@ export class AppAudioCaptureManager {
 
       const readyTimer = setTimeout(() => {
         if (!settled) {
-          this.stop();
+          if (this.child === proc) this.stop();
           finishStart({
             ok: false,
             reason: pickOsLocaleMessage(
@@ -304,7 +330,7 @@ export class AppAudioCaptureManager {
             try {
               const ev = JSON.parse(line) as { event?: string; message?: string };
               if (ev.event === 'ready') {
-                finishStart({ ok: true });
+                finishStart(this.child === proc && !this.stopping ? { ok: true } : { ok: false, reason: 'Capture was replaced' });
               } else if (ev.event === 'error') {
                 const reason =
                   ev.message ||
@@ -329,7 +355,8 @@ export class AppAudioCaptureManager {
       });
 
       proc.on('error', (err) => {
-        if (this.child === proc) this.child = null;
+        const isCurrent = this.child === proc;
+        if (isCurrent) this.child = null;
         const reason =
           err.message ||
           pickOsLocaleMessage(
@@ -337,14 +364,15 @@ export class AppAudioCaptureManager {
             'Failed to launch app audio capture helper.'
           );
         finishStart({ ok: false, reason });
-        if (!this.stopping) {
+        if (isCurrent && !this.stopping && settled) {
           onEnded({ pid, reason });
         }
       });
 
       proc.on('exit', (code) => {
-        const wasStopping = this.stopping;
-        if (this.child === proc) this.child = null;
+        const isCurrent = this.child === proc;
+        const wasStopping = this.stopping || !isCurrent;
+        if (isCurrent) this.child = null;
         if (!settled) {
           finishStart({
             ok: false,
