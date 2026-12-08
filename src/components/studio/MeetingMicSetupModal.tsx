@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
-import { findMeetingPresetApp, type MeetingPreset } from '@/lib/meetingPreset';
+import { findMeetingPresetApp, meetingPresets, type MeetingPreset } from '@/lib/meetingPreset';
 import { findMeetingPresetVirtualInput } from '@/lib/audioDeviceBinding';
 import { useStudioI18n } from './StudioI18nProvider';
 import {
@@ -96,27 +96,30 @@ async function playVirtualMicTestSignal(virtualOutputDeviceId: string, nativeMic
 const presetGuidance = {
   discord: {
     name: 'Discord',
+    profile: ['스튜디오', 'Studio'],
     path: ['사용자 설정 → 음성 및 비디오 → 입력 장치', 'User Settings → Voice & Video → Input Device'],
     advanced: ['음성이 끊기면 음성 처리 모드를 스튜디오로 설정하고 에코 제거와 자동 입력 감도를 확인하세요.', 'If audio cuts out, select Studio voice processing and check echo cancellation and automatic input sensitivity.'],
   },
   zoom: {
     name: 'Zoom',
+    profile: ['뮤지션용 원음', 'Original sound for musicians'],
     path: ['설정 → 오디오 → 마이크', 'Settings → Audio → Microphone'],
     advanced: ['번역 음성이 끊기면 마이크 테스트에서 입력을 확인하고 배경 소음 억제 수준을 조정하세요.', 'If translated audio cuts out, check the microphone test and adjust background noise suppression.'],
   },
   teams: {
     name: 'Microsoft Teams',
+    profile: ['소음 억제 끔', 'Noise suppression off'],
     path: ['설정 → 장치 → 마이크', 'Settings → Devices → Microphone'],
     advanced: ['번역 음성이 끊기면 노이즈 억제 수준을 낮춰 보세요.', 'If translated audio cuts out, try lowering noise suppression.'],
   },
-} satisfies Record<MeetingPreset, { name: string; path: [string, string]; advanced: [string, string] }>;
+} satisfies Record<MeetingPreset, { name: string; profile: [string, string]; path: [string, string]; advanced: [string, string] }>;
 
-const desktopPresets: MeetingPreset[] = ['discord', 'zoom', 'teams'];
 const webPresets: MeetingPreset[] = ['teams', 'discord'];
 
 export type DesktopPresetApplyResult = {
   ok: boolean;
   pending?: boolean;
+  recoveryMode?: MeetingPreset;
   matchedAppName?: string;
   matchedPid?: number;
   virtualMicName?: string;
@@ -133,7 +136,7 @@ export function MeetingMicSetupModal({
   runningApps,
   onSelectListenOnly,
   onApplyDesktopPreset,
-  onRestoreDiscordPreset,
+  onRestoreMeetingPreset,
   onStartSimultaneous,
   onLaunchDesktopApp,
   onOpenAudioSettings,
@@ -147,7 +150,7 @@ export function MeetingMicSetupModal({
   runningApps?: CaptureTargetApp[];
   onSelectListenOnly: () => void;
   onApplyDesktopPreset?: (targetApp: MeetingPreset) => Promise<DesktopPresetApplyResult>;
-  onRestoreDiscordPreset?: () => Promise<DesktopPresetApplyResult>;
+  onRestoreMeetingPreset?: (mode: MeetingPreset) => Promise<DesktopPresetApplyResult>;
   onStartSimultaneous: (preset?: MeetingPreset, matchedPid?: number) => void;
   onLaunchDesktopApp?: () => void;
   onOpenAudioSettings: () => void;
@@ -175,15 +178,20 @@ export function MeetingMicSetupModal({
   }, []);
 
   useEffect(() => {
-    if (!isElectron || !window.electronAPI?.getDiscordVoicePresetStatus) return;
+    const getStatus = window.electronAPI?.getMeetingVoicePresetStatus;
+    if (!isElectron || !getStatus) return;
     let cancelled = false;
-    void window.electronAPI.getDiscordVoicePresetStatus().then((result) => {
-      if (!cancelled && selectionRef.current === 0 && result.pending) {
-        setSelectedMode('discord');
-        setPresetResult({ ok: false, pending: true, message: isKo
-          ? 'Discord 설정 복원이 대기 중입니다. Discord를 열고 복원을 다시 시도해 주세요.'
-          : 'Discord settings restoration is pending. Open Discord and retry restoration.' });
-      }
+    void Promise.all(meetingPresets.map(async (mode) => {
+      const status = await getStatus(mode);
+      return status.pending ? mode : null;
+    })).then((modes) => {
+      const mode = modes.find((candidate) => candidate !== null);
+      if (!mode || cancelled || selectionRef.current !== 0) return;
+      setSelectedMode(mode);
+      const name = presetGuidance[mode].name;
+      setPresetResult({ ok: false, pending: true, recoveryMode: mode, message: isKo
+        ? `${name}을 열고 원래 설정 복원을 다시 시도해 주세요.`
+        : `Open ${name} and retry settings restoration.` });
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [isElectron, isKo]);
@@ -194,7 +202,7 @@ export function MeetingMicSetupModal({
   const ready = Boolean(presetResult?.ok && presetResult.matchedAppName && presetResult.matchedPid && resolvedOutputId);
   const canStart = !applying && !testingSignal && (!isElectron || ready);
   const meetingMicName = (ready && presetResult?.virtualMicName) || pairedMicName || '';
-  const isDiscordDesktop = isElectron && selectedMode === 'discord';
+  const recoveryMode = presetResult?.recoveryMode ?? selectedMode;
   const canTest = Boolean(resolvedOutputId) && (hasVirtualMic || ready) && (!isElectron || ready);
   const matchingAppVisible = selectedMode && findMeetingPresetApp(selectedMode, runningApps ?? []);
   const busy = applying || testingSignal || leaving;
@@ -283,9 +291,9 @@ export function MeetingMicSetupModal({
     ? applying
       ? (isKo ? `${preset.name} 오디오 준비 중…` : `Preparing ${preset.name} audio…`)
       : ready
-        ? isDiscordDesktop
-          ? (isKo ? 'Discord 입력 장치와 스튜디오 설정을 적용했습니다. 설정창을 닫아도 유지되며 TalkSync 종료 시 복원을 시도합니다.' : 'Discord input and Studio settings are applied. They remain active after closing setup; TalkSync attempts restoration on exit.')
-          : (isKo ? `선택한 앱 · ${presetResult?.matchedAppName}. 이 설정창을 닫으면 Windows 기본 마이크를 복원합니다.` : `Selected app · ${presetResult?.matchedAppName}. Closing setup restores your Windows default microphone.`)
+        ? (isKo
+          ? `${preset.name}에 가상 마이크와 ‘${preset.profile[0]}’ 설정을 적용했습니다. TalkSync를 종료하면 원래 설정으로 복원합니다.`
+          : `Applied the virtual microphone and ${preset.profile[1]} in ${preset.name}. TalkSync restores the previous settings on exit.`)
         : (presetResult?.ok === false && presetResult.message) || (isKo
           ? '회의 앱과 가상 마이크를 확인한 뒤 프리셋을 다시 선택하세요.'
           : 'Check your meeting app and virtual microphone, then select the preset again.')
@@ -339,7 +347,7 @@ export function MeetingMicSetupModal({
           </button>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {(isElectron ? desktopPresets : webPresets).map((mode) => (
+            {(isElectron ? meetingPresets : webPresets).map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -371,19 +379,13 @@ export function MeetingMicSetupModal({
               )}
               <div className="space-y-1.5">
                 <p className="text-xs text-zinc-700">
-                  {isDiscordDesktop
-                    ? (ready
-                      ? (isKo ? 'Discord에서 입력 표시가 움직이는지 확인하세요.' : 'Check the input meter in Discord.')
-                      : (isKo ? '자동 설정을 완료하지 못하면 Discord 음성 설정에서 입력 장치와 스튜디오를 확인하세요.' : 'If automatic setup fails, check the input device and Studio profile in Discord voice settings.'))
-                    : isElectron
-                      ? (isKo
-                        ? `${preset.name}이 시스템 기본 마이크를 사용하면 자동으로 전환됩니다. ${preset.path[localeIndex]}에서 입력 표시를 확인하세요.`
-                        : `When ${preset.name} uses the system default microphone, it follows the switch automatically. Check the meter in ${preset.path[localeIndex]}.`)
+                  {isElectron
+                      ? (isKo ? `${preset.path[0]}에서 입력 표시를 확인하세요.` : `Check the input meter in ${preset.path[1]}.`)
                       : (isKo
                         ? '웹에서는 Windows 기본 마이크를 그대로 사용합니다. 마이크 자동 전환과 복원은 데스크톱 앱에서 이용하세요.'
                         : 'The web app leaves your Windows default microphone in place. Use the desktop app for automatic switching and restoration.')}
                 </p>
-                {isDiscordDesktop && !ready && meetingMicName && (hasVirtualMic || ready) && (
+                {isElectron && !ready && meetingMicName && hasVirtualMic && (
                   <p className="text-xs text-zinc-700">
                     {isKo
                       ? '입력 장치에서 아래 가상 마이크를 선택하세요. 시스템 기본값이 이미 이 마이크를 사용 중이면 기본값을 유지해도 됩니다.'
@@ -404,16 +406,14 @@ export function MeetingMicSetupModal({
                   </div>
                 ) : (
                   <p className="text-xs text-zinc-600">
-                    {isDiscordDesktop
-                      ? (isKo
-                        ? '선택할 가상 마이크가 확인되지 않았습니다. TalkSync 오디오 설정에서 가상 장치를 확인한 뒤 Discord 프리셋을 다시 선택하세요.'
-                        : 'No virtual microphone is available to select. Check the virtual device in TalkSync Audio Settings, then select the Discord preset again.')
+                    {isElectron
+                      ? (isKo ? 'TalkSync 오디오 설정에서 송출 장치를 확인한 뒤 다시 선택하세요.' : 'Check the output device in TalkSync Audio Settings and try again.')
                       : (isKo ? '감지된 가상 마이크가 없습니다.' : 'No virtual microphone detected.')}
                   </p>
                 )}
               </div>
 
-              {presetResult?.pending && onRestoreDiscordPreset && (
+              {presetResult?.pending && recoveryMode && onRestoreMeetingPreset && (
                 <button
                   type="button"
                   disabled={busy}
@@ -422,9 +422,9 @@ export function MeetingMicSetupModal({
                     applyingRef.current = true;
                     setApplying(true);
                     try {
-                      const result = await onRestoreDiscordPreset();
+                      const result = await onRestoreMeetingPreset(recoveryMode);
                       setPresetResult(result.ok
-                        ? { ok: false, message: isKo ? 'Discord 설정을 복원했습니다. 프리셋을 다시 선택할 수 있습니다.' : 'Discord settings restored. You can select a preset again.' }
+                        ? { ok: false, message: isKo ? '원래 설정을 복원했습니다. 프리셋을 다시 선택할 수 있습니다.' : 'Settings restored. You can select a preset again.' }
                         : result);
                     } finally {
                       applyingRef.current = false;
@@ -433,7 +433,7 @@ export function MeetingMicSetupModal({
                   }}
                   className="ts-btn ts-btn-surface px-3 py-1.5 rounded-lg text-xs font-semibold"
                 >
-                  {isKo ? 'Discord 설정 복원 다시 시도' : 'Retry Discord settings restoration'}
+                  {isKo ? `${presetGuidance[recoveryMode].name} 설정 복원 다시 시도` : `Retry ${presetGuidance[recoveryMode].name} settings restoration`}
                 </button>
               )}
 
@@ -442,7 +442,7 @@ export function MeetingMicSetupModal({
                   {isKo ? '수동·고급 설정' : 'Manual and Advanced Settings'}
                 </summary>
                 <div className="mt-2 space-y-2">
-                  {!isDiscordDesktop && (
+                  {!isElectron && (
                     <>
                       <p className="text-xs text-zinc-600">
                         {isKo

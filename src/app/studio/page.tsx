@@ -5,7 +5,7 @@ import { useAudioRouter } from '@/hooks/useAudioRouter';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import { useManagedLiveSession, type ManagedChannelId } from '@/hooks/useManagedLiveSession';
 import { findMeetingPresetVirtualInput } from '@/lib/audioDeviceBinding';
-import { findMeetingPresetApp, type MeetingPreset } from '@/lib/meetingPreset';
+import { findMeetingPresetApp, meetingAppNames, meetingPresets, type MeetingPreset } from '@/lib/meetingPreset';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import { sanitizeGlossaryEntries, type GlossaryEntry } from '@/lib/customGlossary';
 import { formatTranscriptMarkdown, type TranscriptTurnInput } from '@/lib/meetingMinutes';
@@ -1378,49 +1378,26 @@ function StudioPageContent() {
     void managed.endManagedSession();
   }
 
-  async function restoreMeetingPresetRouting() {
-    if (!presetRoutingOwnedRef.current) return true;
-    try {
-      const status = await window.electronAPI?.restoreAudioRouting?.();
-      if (status?.supported && !status.txSwitchedActive) {
-        presetRoutingOwnedRef.current = false;
-        return true;
-      }
-    } catch {
-      // Keep ownership so the next close or Studio teardown can retry restoration.
-    }
-    if (studioMountedRef.current) {
-      setLiveToast(isKo ? 'Windows 기본 마이크를 복원했는지 확인해 주세요.' : 'Check whether the Windows default microphone was restored.');
-    }
-    return false;
-  }
-
   async function closeMeetingSetup() {
-    if (presetBusyRef.current) return false;
-    presetBusyRef.current = true;
-    try {
-      const restored = await restoreMeetingPresetRouting();
-      if (!studioMountedRef.current || !restored) return false;
-      setShowMeetingMicModal(false);
-      return true;
-    } finally {
-      presetBusyRef.current = false;
-    }
+    if (presetBusyRef.current || !studioMountedRef.current) return false;
+    setShowMeetingMicModal(false);
+    return true;
   }
 
-  async function restoreDiscordPreset(): Promise<DesktopPresetApplyResult> {
+  async function restoreMeetingPreset(mode: MeetingPreset): Promise<DesktopPresetApplyResult> {
     try {
-      const result = await window.electronAPI?.restoreDiscordVoicePreset?.();
+      const result = await window.electronAPI?.restoreMeetingVoicePreset?.(mode);
       if (result?.ok && !result.active && !result.pending) return { ok: true };
     } catch {
-      // The native journal remains available for a later retry.
+      // The main process retains the journal until both fields are accounted for.
     }
-    return { ok: false, pending: true, message: isKo
-      ? 'Discord 설정 복원이 대기 중입니다. Discord를 열고 복원을 다시 시도해 주세요.'
-      : 'Discord settings restoration is pending. Open Discord and retry restoration.' };
+    const name = meetingAppNames[mode];
+    return { ok: false, pending: true, recoveryMode: mode, message: isKo
+      ? `${name} 설정 복원이 대기 중입니다. 앱을 열고 복원을 다시 시도해 주세요.`
+      : `Open ${name} and retry settings restoration.` };
   }
 
-  async function retryDiscordPreset(): Promise<DesktopPresetApplyResult> {
+  async function retryMeetingPreset(mode: MeetingPreset): Promise<DesktopPresetApplyResult> {
     if (presetBusyRef.current || anySessionActive || isPreparingOrConnecting ||
         ['starting', 'capturing'].includes(targetAppCapture.state) ||
         ['connecting', 'recording', 'synthesizing', 'playing'].includes(selfTest.state)) {
@@ -1429,7 +1406,7 @@ function StudioPageContent() {
         : 'Finish the current audio operation before retrying restoration.' };
     }
     presetBusyRef.current = true;
-    try { return await restoreDiscordPreset(); }
+    try { return await restoreMeetingPreset(mode); }
     finally { presetBusyRef.current = false; }
   }
 
@@ -1438,7 +1415,7 @@ function StudioPageContent() {
       ok: false, message: isKo ? ko : en,
     });
     const api = window.electronAPI;
-    if (!isElectron || !api?.activateTxAudioRouting || !api.restoreAudioRouting) {
+    if (!isElectron || !api?.applyMeetingVoicePreset || !api.restoreMeetingVoicePreset) {
       return failure('Windows 데스크톱 앱에서 설정해 주세요.', 'Open the Windows desktop app to apply this preset.');
     }
     if (presetBusyRef.current || anySessionActive || isPreparingOrConnecting ||
@@ -1449,16 +1426,7 @@ function StudioPageContent() {
     presetBusyRef.current = true;
     targetAppCapture.setSelectedPid(null);
     const interrupted = () => failure('설정이 중단되었습니다.', 'Setup was interrupted.');
-    let applied = false;
     try {
-      if (preset !== 'discord') {
-        // Attempt independent recoveries even if one of them fails.
-        const discordRestored = await restoreDiscordPreset();
-        const windowsRestored = await restoreMeetingPresetRouting();
-        if (!discordRestored.ok || !windowsRestored) {
-          return !discordRestored.ok ? discordRestored : failure('Windows 마이크 복원이 대기 중입니다.', 'Windows microphone restoration is pending.');
-        }
-      }
       const apps = await targetAppCapture.refreshApps(false);
       if (!studioMountedRef.current) return interrupted();
       if (!apps) return failure('실행 중인 앱을 조회하지 못했습니다.', 'Could not list running apps.');
@@ -1476,82 +1444,33 @@ function StudioPageContent() {
         return failure('오디오 설정에서 가상 장치 설치 및 송출 장치 선택을 확인해 주세요.', 'Check the virtual driver installation and select its output in Audio settings.');
       }
 
-      if (preset === 'discord') {
-        if (!api.applyDiscordVoicePreset || !api.restoreDiscordVoicePreset || !api.getDiscordVoicePresetStatus) {
-          return failure('이 버전에서는 Discord 자동 설정을 사용할 수 없습니다.', 'Discord automatic setup is unavailable in this version.');
-        }
-        const windowsRestored = await restoreMeetingPresetRouting();
-        if (!windowsRestored) return failure('Windows 마이크 복원이 대기 중입니다.', 'Windows microphone restoration is pending.');
-        const result = await api.applyDiscordVoicePreset(pairedInput.label, matched.pid);
-        if (!result.ok || !result.active || result.pending) {
-          return { ok: false, pending: result.pending || result.active, message: result.pending || result.active
-            ? (isKo ? 'Discord 설정을 완료하지 못해 복원이 대기 중입니다. Discord를 열고 복원을 시도해 주세요.' : 'Discord setup was incomplete and restoration is pending. Open Discord and retry restoration.')
-            : (isKo ? 'Discord 자동 설정을 완료하지 못했습니다. Discord 음성 설정을 확인해 주세요.' : 'Discord automatic setup could not be completed. Check Discord voice settings.') };
-        }
-        if (!studioMountedRef.current) return interrupted();
-        setVirtualMicDeviceId(output.deviceId);
-        void setVirtualMicDevice(output.deviceId);
-        targetAppCapture.setSelectedPid(matched.pid);
-        applied = true;
-        return { ok: true, matchedPid: matched.pid,
-          matchedAppName: matched.title ? `${matched.title} (${matched.name})` : matched.name,
-          virtualMicName: pairedInput.label, outputDeviceId: output.deviceId,
-          message: isKo ? 'Discord 입력 장치와 스튜디오 설정을 적용했습니다.' : 'Discord input device and Studio settings are applied.' };
+      for (const other of meetingPresets) {
+        if (other === preset) continue;
+        const restored = await restoreMeetingPreset(other);
+        if (!restored.ok) return restored;
       }
-
-      // The native guard records restore targets before changing the Windows defaults.
-      const previouslyOwned = presetRoutingOwnedRef.current;
-      presetRoutingOwnedRef.current = true;
-      const routing = await api.activateTxAudioRouting(pairedInput.label, pairedInput.label);
       if (!studioMountedRef.current) return interrupted();
-      if (!routing.txSwitchedActive) presetRoutingOwnedRef.current = previouslyOwned;
-      if (!routing.supported) return failure('이 환경에서 Windows 자동 전환을 사용할 수 없습니다.', 'Windows audio routing is unavailable on this device.');
-      if (!routing.autoManageEnabled) {
-        return failure('Windows 기본 장치 자동 관리가 꺼져 있습니다. 수동 장치 설정을 확인해 주세요.', 'Automatic Windows device management is off. Check the manual audio settings.');
+      const name = meetingAppNames[preset];
+      const result = await api.applyMeetingVoicePreset(preset, pairedInput.label, matched.pid);
+      if (!result.ok || !result.active || result.pending) {
+        const pending = result.pending || result.active;
+        const message = pending
+          ? (isKo ? `${name} 설정 복원이 대기 중입니다. 앱을 열고 복원을 다시 시도해 주세요.` : `Open ${name} and retry settings restoration.`)
+          : (isKo ? `${name} 오디오 설정을 확인하지 못했습니다. 앱의 오디오 설정을 열고 다시 시도해 주세요.` : `Open the audio settings in ${name} and try again.`);
+        return { ok: false, pending, recoveryMode: preset, message };
       }
-      if (!routing.txSwitchedActive) return failure('가상 마이크로 전환하지 못했습니다. 장치 설정을 확인해 주세요.', 'Could not switch to the virtual microphone. Check the audio settings.');
-
-      const currentDevices = await navigator.mediaDevices.enumerateDevices();
       if (!studioMountedRef.current) return interrupted();
-      const currentOutput = currentDevices.find((device) => device.kind === 'audiooutput' && device.deviceId === output.deviceId);
-      if (!routing.virtualMicName.trim() || !findMeetingPresetVirtualInput(currentOutput, currentDevices, routing.virtualMicName)) {
-        return failure('Windows 기본 마이크와 선택한 가상 송출 장치의 연결을 확인하지 못했습니다.', 'Could not verify that the Windows default microphone matches the selected virtual output.');
-      }
-
       setVirtualMicDeviceId(output.deviceId);
       void setVirtualMicDevice(output.deviceId);
       targetAppCapture.setSelectedPid(matched.pid);
-      applied = true;
-      return {
-        ok: true,
-        matchedPid: matched.pid,
-        matchedAppName: matched.title ? `${matched.title} (${matched.name})` : matched.name,
-        virtualMicName: routing.virtualMicName,
-        outputDeviceId: output.deviceId,
-        message: isKo
-          ? '듣기 앱을 선택하고 Windows 기본 마이크를 전환했습니다. 회의 앱의 입력 장치를 확인해 주세요. 닫으면 원래 마이크로 돌아갑니다.'
-          : 'Selected the listening app and switched the Windows default microphone. Check the meeting app input. Closing setup restores your previous microphone.',
-      };
+      return { ok: true, matchedPid: matched.pid, matchedAppName: name,
+        virtualMicName: pairedInput.label, outputDeviceId: output.deviceId };
     } catch {
-      if (preset === 'discord') {
-        try {
-          const status = await api.getDiscordVoicePresetStatus?.();
-          if (status?.pending || status?.active) return { ok: false, pending: true, message: isKo
-            ? 'Discord 설정 복원이 대기 중입니다. Discord를 열고 복원을 다시 시도해 주세요.'
-            : 'Discord settings restoration is pending. Open Discord and retry restoration.' };
-        } catch {
-          return { ok: false, pending: true, message: isKo
-            ? 'Discord 설정 상태를 확인하지 못했습니다. Discord를 열고 복원을 다시 시도해 주세요.'
-            : 'Could not verify Discord settings. Open Discord and retry restoration.' };
-        }
-      }
-      return failure('오디오 설정을 적용하지 못했습니다. 장치 설정을 확인해 주세요.', 'Could not apply audio settings. Check your devices.');
+      return { ok: false, pending: true, recoveryMode: preset, message: isKo
+        ? '오디오 설정을 확인할 수 없습니다. 회의 앱을 열고 복구 상태를 확인해 주세요.'
+        : 'Open the meeting app and check its audio recovery status.' };
     } finally {
-      try {
-        if (!applied && studioMountedRef.current) await restoreMeetingPresetRouting();
-      } finally {
-        presetBusyRef.current = false;
-      }
+      presetBusyRef.current = false;
     }
   }
 
@@ -1697,7 +1616,6 @@ function StudioPageContent() {
   const meetingPresetOutput = pipeline.devices.outputs.find((device) => device.deviceId === virtualMicDeviceId);
   const meetingPresetInput = findMeetingPresetVirtualInput(meetingPresetOutput, [...pipeline.devices.inputs, ...pipeline.devices.outputs]);
   const txRoutingActiveRef = useRef(false);
-  const presetRoutingOwnedRef = useRef(false);
 
   const pairedMicLabel = meetingPresetInput?.label;
   // The main process owns the restore journal, including after the renderer closes.
@@ -1729,7 +1647,7 @@ function StudioPageContent() {
     studioMountedRef.current = true;
     return () => {
       studioMountedRef.current = false;
-      if (presetRoutingOwnedRef.current || txRoutingActiveRef.current) {
+      if (txRoutingActiveRef.current) {
         txRoutingActiveRef.current = false;
         void window.electronAPI?.restoreAudioRouting?.().catch(() => {});
       }
@@ -1955,7 +1873,7 @@ function StudioPageContent() {
             }
           }}
           onApplyDesktopPreset={handleApplyDesktopPreset}
-          onRestoreDiscordPreset={retryDiscordPreset}
+          onRestoreMeetingPreset={retryMeetingPreset}
           onStartSimultaneous={handleStartSimultaneous}
           onLaunchDesktopApp={
             isElectron === false

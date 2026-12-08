@@ -5,7 +5,8 @@ import path from 'path';
 import { pickOsLocaleMessage as msg } from './localeUtil';
 
 type VoiceSettings = { microphone: { display: string; option: string }; profile: string };
-type Edition = 'discord' | 'discordptb' | 'discordcanary';
+type Edition = 'discord' | 'discordptb' | 'discordcanary' | 'zoom' | 'teams' | 'ms-teams' | 'msteams';
+export type MeetingVoiceMode = 'zoom' | 'teams';
 type Journal = {
   version: 1;
   phase: 'prepared' | 'active' | 'restoring';
@@ -27,6 +28,7 @@ type Journal = {
 export type DiscordVoicePresetStatus = { ok: boolean; active: boolean; pending: boolean; message?: string };
 type HelperResult = {
   ok: boolean;
+  failureStage?: string;
   original?: VoiceSettings;
   applied?: VoiceSettings;
   state?: VoiceSettings;
@@ -55,9 +57,12 @@ function sameSettings(a: VoiceSettings, b: VoiceSettings) {
   return sameMic(a, b) && a.profile === b.profile;
 }
 
-function edition(name: string): Edition | undefined {
+function edition(name: string, mode: 'discord' | MeetingVoiceMode): Edition | undefined {
   const base = name.trim().toLowerCase().replace(/\.exe$/, '');
-  return base === 'discord' || base === 'discordptb' || base === 'discordcanary' ? base : undefined;
+  const allowed: Record<'discord' | MeetingVoiceMode, readonly string[]> = {
+    discord: ['discord', 'discordptb', 'discordcanary'], zoom: ['zoom'], teams: ['teams', 'ms-teams', 'msteams'],
+  };
+  return allowed[mode].includes(base) ? base as Edition : undefined;
 }
 
 function validPid(value: unknown): value is number {
@@ -105,6 +110,7 @@ export class DiscordVoicePresetManager {
   private ownedSession?: string;
 
   constructor(private readonly options: {
+    mode?: 'discord' | MeetingVoiceMode;
     journalPath: () => string;
     scriptPath: () => string;
     listApps: () => Promise<{ ok: boolean; apps: { pid: number; name: string }[] }>;
@@ -126,7 +132,7 @@ export class DiscordVoicePresetManager {
     }
     const entry = JSON.parse(raw) as Journal;
     if (!entry || entry.version !== 1 || !['prepared', 'active', 'restoring'].includes(entry.phase) ||
-        !validPid(entry.pid) || !label(entry.edition) || edition(entry.edition) !== entry.edition ||
+        !validPid(entry.pid) || !label(entry.edition) || edition(entry.edition, this.options.mode ?? 'discord') !== entry.edition ||
         !label(entry.captureName) || !settings(entry.original) || !settings(entry.applied) ||
         typeof entry.restoreMicrophone !== 'boolean' || typeof entry.restoreProfile !== 'boolean' ||
         (entry.sessionId !== undefined && (!validSession(entry.sessionId) || !validPid(entry.ownerPid) || !validTicks(entry.ownerStartUtcTicks))) ||
@@ -202,6 +208,9 @@ export class DiscordVoicePresetManager {
   }
 
   private failure(message = msg('Discord 설정을 확인하지 못했습니다. Discord 창을 열고 다시 시도하세요.', 'Could not confirm Discord settings. Open the Discord window and try again.')): DiscordVoicePresetStatus {
+    if (this.options.mode && this.options.mode !== 'discord') message = msg(
+      `${this.options.mode === 'zoom' ? 'Zoom' : 'Teams'} 설정을 확인하지 못했습니다. 앱 창과 복구 상태를 확인하세요.`,
+      `Could not confirm ${this.options.mode === 'zoom' ? 'Zoom' : 'Teams'} settings. Check the app window and recovery status.`);
     try {
       const entry = this.read();
       return { ok: false, active: Boolean(entry), pending: Boolean(entry && (entry.phase !== 'active' || this.ownedSession !== entry.sessionId || !entry.sessionId)), message };
@@ -216,15 +225,24 @@ export class DiscordVoicePresetManager {
     if (!fs.existsSync(script)) throw new Error('Discord UI Automation helper unavailable.');
     return new Promise((resolve, reject) => {
       const child = execFile(powershell, ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script],
-        { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 32768 }, (error, stdout) => {
+        { encoding: 'utf8', windowsHide: true, timeout: this.options.mode === 'zoom' ? 60000 : 30000, maxBuffer: 32768 }, (error, stdout) => {
           try {
             // Only a completed helper may report per-field results. A timeout or
             // signal can leave the UI between two writes.
             if (error && (error.killed || error.signal || typeof error.code !== 'number')) throw error;
             const result = JSON.parse(stdout.trim()) as HelperResult;
             if (typeof result?.ok !== 'boolean' || (error && result.ok)) throw new Error();
+            if (!result.ok && process.env.TALKSYNC_PRESET_DIAGNOSTICS === '1') {
+              const stage = /^[a-z-]{1,48}$/.test(result.failureStage ?? '') ? result.failureStage : 'unconfirmed';
+              console.warn('[meeting-voice]', this.options.mode, request.op, stage, {
+                attemptedMicrophone: result.attemptedMicrophone, attemptedProfile: result.attemptedProfile,
+              });
+            }
             resolve(result);
           } catch {
+            if (process.env.TALKSYNC_PRESET_DIAGNOSTICS === '1') {
+              console.warn('[meeting-voice]', this.options.mode, request.op, error?.killed ? 'timed-out' : 'invalid-reply');
+            }
             reject(new Error('Discord UI operation did not complete.'));
           }
         });
@@ -245,7 +263,7 @@ export class DiscordVoicePresetManager {
     const result = await this.options.listApps();
     if (!result.ok) return undefined;
     const candidates = result.apps.filter(app => {
-      const name = edition(app.name);
+      const name = edition(app.name, this.options.mode ?? 'discord');
       return name && (!variant || name === variant);
     });
     return candidates.find(app => app.pid === pid) ?? (variant && candidates.length === 1 ? candidates[0] : undefined);
@@ -328,7 +346,7 @@ export class DiscordVoicePresetManager {
       }
 
       const app = await this.target(pid);
-      const variant = app && edition(app.name);
+      const variant = app && edition(app.name, this.options.mode ?? 'discord');
       if (!variant) return this.failure();
       const plan = await this.run({ op: 'plan', pid, targetMicName: captureName });
       if (!plan.ok || !settings(plan.original) || !settings(plan.applied)) return this.failure();

@@ -1,11 +1,18 @@
 import type { CaptureTargetApp } from './appAudioCapture';
 
-export type MeetingPreset = 'discord' | 'zoom' | 'teams';
+export const meetingPresets = ['discord', 'zoom', 'teams'] as const;
+export type MeetingPreset = typeof meetingPresets[number];
+
+export const meetingAppNames: Record<MeetingPreset, string> = {
+  discord: 'Discord',
+  zoom: 'Zoom',
+  teams: 'Microsoft Teams',
+};
 
 const processNames: Record<MeetingPreset, readonly string[]> = {
   discord: ['discord', 'discordptb', 'discordcanary'],
   zoom: ['zoom'],
-  teams: ['ms-teams', 'teams'],
+  teams: ['ms-teams', 'teams', 'msteams'],
 };
 
 export function findMeetingPresetApp(

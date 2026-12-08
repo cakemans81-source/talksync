@@ -48,7 +48,8 @@ function Read-Journal {
     if ($value.version -ne 1 -or $value.sessionId -cne $SessionId -or
         $value.ownerPid -ne $OwnerPid -or $value.ownerStartUtcTicks -cne $script:ownerTicks -or
         $value.phase -cnotin @('prepared', 'active', 'restoring') -or
-        $value.edition -cnotin @('discord', 'discordptb', 'discordcanary') -or
+        $value.edition -cnotin @('discord', 'discordptb', 'discordcanary', 'zoom', 'teams', 'ms-teams', 'msteams') -or
+        ($script:fixedEdition -and $value.edition -cne $script:fixedEdition) -or
         $value.restoreMicrophone -isnot [bool] -or $value.restoreProfile -isnot [bool]) { return }
     return $snapshot
 }
@@ -143,20 +144,29 @@ function Wait-ForOldHelper($HelperPid, $StartUtcTicks) {
 }
 
 function Find-DiscordProcess($Record) {
-    # A restarted Discord can have a new PID. Never substitute another edition or session.
-    $candidates = [Collections.Generic.List[int]]::new()
-    foreach ($process in [Diagnostics.Process]::GetProcessesByName([string]$Record.edition)) {
-        try {
-            if (-not $process.HasExited -and $process.SessionId -eq $script:workerSession -and
-                $process.MainWindowHandle -ne [IntPtr]::Zero) { $candidates.Add($process.Id) }
-        } catch {} finally { $process.Dispose() }
-    }
-    if ($Record.pid -is [int] -or $Record.pid -is [long]) {
-        if ($Record.pid -gt 0 -and $Record.pid -le [int]::MaxValue -and $candidates.Contains([int]$Record.pid)) {
-            return [int]$Record.pid
+    # Discord keeps its existing exact-edition, window-bearing behavior.
+    $isDiscord = $Record.edition -cin @('discord', 'discordptb', 'discordcanary')
+    # Replacement processes must match the recorded edition, as in the host.
+    $family = @([string]$Record.edition)
+    $windows = [Collections.Generic.List[int]]::new()
+    $original = $null
+    foreach ($name in $family) {
+        foreach ($process in [Diagnostics.Process]::GetProcessesByName($name)) {
+            try {
+                if ($process.HasExited -or $process.SessionId -ne $script:workerSession) { continue }
+                if (($Record.pid -is [int] -or $Record.pid -is [long]) -and
+                    $Record.pid -gt 0 -and $Record.pid -le [int]::MaxValue -and
+                    $process.Id -eq [int]$Record.pid -and $name -ceq $Record.edition -and
+                    (-not $isDiscord -or $process.MainWindowHandle -ne [IntPtr]::Zero)) {
+                    $original = $process.Id
+                }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $windows.Add($process.Id) }
+            } catch {} finally { $process.Dispose() }
         }
     }
-    if ($candidates.Count -eq 1) { return $candidates[0] }
+    if ($original) { return $original }
+    # A replacement is accepted only when exactly one matching-edition window exists.
+    if ($windows.Count -eq 1) { return $windows[0] }
 }
 
 function Start-VoiceRestore($Snapshot, [int]$DiscordProcessId) {
@@ -199,7 +209,8 @@ function Start-VoiceRestore($Snapshot, [int]$DiscordProcessId) {
         # A UTF-8 StreamWriter without BOM is needed for the helper's one-line JSON protocol.
         $writer = [IO.StreamWriter]::new($child.StandardInput.BaseStream, $script:utf8)
         try { $writer.WriteLine(($request | ConvertTo-Json -Depth 8 -Compress)) } finally { $writer.Dispose() }
-        if (-not $child.WaitForExit(30000)) { return }
+        $restoreTimeoutMs = if ($script:fixedEdition -ceq 'zoom') { 60000 } else { 30000 }
+        if (-not $child.WaitForExit($restoreTimeoutMs)) { return }
         $output = $stdout.GetAwaiter().GetResult()
         $null = $stderr.GetAwaiter().GetResult()
         if ($child.ExitCode -ne 0 -or -not $output -or $output.Length -gt 5000) { return }
@@ -275,14 +286,24 @@ try {
     $null = Quote-PathArgument $journal
     $readyPath = $journal + '.' + $SessionId + '.ready'
     $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    $voiceHelper = Join-Path $PSScriptRoot 'discord-voice.ps1'
-    if (-not [IO.File]::Exists($powershell) -or -not [IO.File]::Exists($voiceHelper)) { throw 'Recovery helper missing.' }
+    if (-not [IO.File]::Exists($powershell)) { throw 'Recovery helper missing.' }
     $process = [Diagnostics.Process]::GetCurrentProcess()
     $workerSession = $process.SessionId
     $workerTicks = Get-StartTicks $process
     $owner = Open-Owner
     $ownerTicks = Get-StartTicks $owner
-    if (-not (Read-Journal)) { throw 'Recovery session not available.' }
+    $initial = Read-Journal
+    if (-not $initial) { throw 'Recovery session not available.' }
+    # The validated edition selects only a fixed sibling helper; journal data never forms a path.
+    $helperName = switch -CaseSensitive ($initial.value.edition) {
+        { $_ -cin @('discord', 'discordptb', 'discordcanary') } { 'discord-voice.ps1'; break }
+        'zoom' { 'zoom-voice.ps1'; break }
+        { $_ -cin @('teams', 'ms-teams', 'msteams') } { 'teams-voice.ps1'; break }
+        default { throw 'Unsupported recovery edition.' }
+    }
+    $fixedEdition = $initial.value.edition
+    $voiceHelper = Join-Path $PSScriptRoot $helperName
+    if (-not [IO.File]::Exists($voiceHelper)) { throw 'Recovery helper missing.' }
     if ($Launch) {
         $arguments = @(
             '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
