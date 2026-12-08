@@ -1,20 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
-import { mapVirtualOutputToMeetingMicLabel } from '@/lib/audioDeviceBinding';
-import type { AudioRoutingStatus } from '@/types/electron';
+import { findMeetingPresetApp, meetingPresets, type MeetingPreset } from '@/lib/meetingPreset';
+import { findMeetingPresetVirtualInput } from '@/lib/audioDeviceBinding';
 import { useStudioI18n } from './StudioI18nProvider';
 import {
-  AlertIcon,
   BoltIcon,
-  CheckCircleIcon,
   CheckIcon,
   CloseIcon,
   CopyIcon,
   ExternalLinkIcon,
   HeadphonesWaveIcon,
-  MicIcon,
   PlayIcon,
   SettingsGearIcon,
   VolumeUpIcon,
@@ -48,24 +45,30 @@ type AudioContextWithSink = AudioContext & {
   setSinkId?: (id: string) => Promise<void>;
 };
 
-async function playVirtualMicTestSignal(virtualOutputDeviceId: string): Promise<{ ok: boolean; error?: string }> {
+async function playVirtualMicTestSignal(virtualOutputDeviceId: string, nativeMicName?: string): Promise<boolean> {
   if (typeof window === 'undefined' || typeof AudioContext === 'undefined') {
-    return { ok: false, error: '이 환경에서는 테스트 신호 재생을 지원하지 않습니다.' };
+    return false;
   }
-  const ctx = new AudioContext({ latencyHint: 'interactive' }) as AudioContextWithSink;
+  let ctx: AudioContextWithSink | undefined;
   try {
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const device = devices.find((item) => item.kind === 'audiooutput' && item.deviceId === virtualOutputDeviceId);
+    if (!findMeetingPresetVirtualInput(device, devices, nativeMicName)) return false;
+    const output = new AudioContext({ latencyHint: 'interactive' }) as AudioContextWithSink;
+    ctx = output;
+    if (!virtualOutputDeviceId || virtualOutputDeviceId === 'default' || typeof output.setSinkId !== 'function') {
+      return false;
     }
-    if (virtualOutputDeviceId && virtualOutputDeviceId !== 'default' && typeof ctx.setSinkId === 'function') {
-      await ctx.setSinkId(virtualOutputDeviceId);
+    await output.setSinkId(virtualOutputDeviceId);
+    if (output.state === 'suspended') {
+      await output.resume();
     }
 
     const notes = [440, 554.37, 659.25];
-    const now = ctx.currentTime + 0.05;
+    const now = output.currentTime + 0.05;
     notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const osc = output.createOscillator();
+      const gain = output.createGain();
       osc.type = 'sine';
       osc.frequency.value = freq;
       const start = now + idx * 0.45;
@@ -74,7 +77,7 @@ async function playVirtualMicTestSignal(virtualOutputDeviceId: string): Promise<
       gain.gain.exponentialRampToValueAtTime(0.18, start + 0.04);
       gain.gain.exponentialRampToValueAtTime(0.0001, end);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(output.destination);
       osc.start(start);
       osc.stop(end + 0.02);
     });
@@ -82,18 +85,45 @@ async function playVirtualMicTestSignal(virtualOutputDeviceId: string): Promise<
     await new Promise<void>((resolve) => {
       window.setTimeout(resolve, 1650);
     });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : '테스트 신호 전송에 실패했습니다.' };
+    return true;
+  } catch {
+    return false;
   } finally {
-    await ctx.close().catch(() => {});
+    await ctx?.close().catch(() => {});
   }
 }
 
+const presetGuidance = {
+  discord: {
+    name: 'Discord',
+    profile: ['스튜디오', 'Studio'],
+    path: ['사용자 설정 → 음성 및 비디오 → 입력 장치', 'User Settings → Voice & Video → Input Device'],
+    advanced: ['음성이 끊기면 음성 처리 모드를 스튜디오로 설정하고 에코 제거와 자동 입력 감도를 확인하세요.', 'If audio cuts out, select Studio voice processing and check echo cancellation and automatic input sensitivity.'],
+  },
+  zoom: {
+    name: 'Zoom',
+    profile: ['뮤지션용 원음', 'Original sound for musicians'],
+    path: ['설정 → 오디오 → 마이크', 'Settings → Audio → Microphone'],
+    advanced: ['번역 음성이 끊기면 마이크 테스트에서 입력을 확인하고 배경 소음 억제 수준을 조정하세요.', 'If translated audio cuts out, check the microphone test and adjust background noise suppression.'],
+  },
+  teams: {
+    name: 'Microsoft Teams',
+    profile: ['소음 억제 끔', 'Noise suppression off'],
+    path: ['설정 → 장치 → 마이크', 'Settings → Devices → Microphone'],
+    advanced: ['번역 음성이 끊기면 노이즈 억제 수준을 낮춰 보세요.', 'If translated audio cuts out, try lowering noise suppression.'],
+  },
+} satisfies Record<MeetingPreset, { name: string; profile: [string, string]; path: [string, string]; advanced: [string, string] }>;
+
+const webPresets: MeetingPreset[] = ['teams', 'discord'];
+
 export type DesktopPresetApplyResult = {
   ok: boolean;
+  pending?: boolean;
+  recoveryMode?: MeetingPreset;
   matchedAppName?: string;
+  matchedPid?: number;
   virtualMicName?: string;
+  outputDeviceId?: string;
   message?: string;
 };
 
@@ -101,12 +131,12 @@ export function MeetingMicSetupModal({
   isElectron,
   hasVirtualMic,
   virtualMicOutputId,
-  virtualMicOutputLabel,
+  pairedMicName,
   sharedSourceLabel,
   runningApps,
-  routingStatus,
   onSelectListenOnly,
   onApplyDesktopPreset,
+  onRestoreMeetingPreset,
   onStartSimultaneous,
   onLaunchDesktopApp,
   onOpenAudioSettings,
@@ -115,455 +145,378 @@ export function MeetingMicSetupModal({
   isElectron: boolean;
   hasVirtualMic: boolean;
   virtualMicOutputId: string;
-  virtualMicOutputLabel: string;
+  pairedMicName?: string;
   sharedSourceLabel?: string;
   runningApps?: CaptureTargetApp[];
-  routingStatus?: AudioRoutingStatus | null;
   onSelectListenOnly: () => void;
-  onApplyDesktopPreset?: (targetApp: 'teams' | 'discord') => Promise<DesktopPresetApplyResult>;
-  onStartSimultaneous: () => void;
+  onApplyDesktopPreset?: (targetApp: MeetingPreset) => Promise<DesktopPresetApplyResult>;
+  onRestoreMeetingPreset?: (mode: MeetingPreset) => Promise<DesktopPresetApplyResult>;
+  onStartSimultaneous: (preset?: MeetingPreset, matchedPid?: number) => void;
   onLaunchDesktopApp?: () => void;
   onOpenAudioSettings: () => void;
-  onClose: () => void;
+  onClose: () => Promise<boolean>;
 }) {
   const { isKo } = useStudioI18n();
-  const [selectedMode, setSelectedMode] = useState<'teams' | 'discord' | null>(null);
+  const [selectedMode, setSelectedMode] = useState<MeetingPreset | null>(null);
   const [applying, setApplying] = useState(false);
   const [presetResult, setPresetResult] = useState<DesktopPresetApplyResult | null>(null);
   const [testingSignal, setTestingSignal] = useState(false);
-  const [testSignalNotice, setTestSignalNotice] = useState<string | null>(null);
+  const [testSignalNotice, setTestSignalNotice] = useState('');
   const [copiedMicName, setCopiedMicName] = useState(false);
   const [dontAutoOpen, setDontAutoOpen] = useState(() => !shouldAutoOpenPostShareModal());
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const applyingRef = useRef(false);
+  const testingRef = useRef(false);
+  const selectionRef = useRef(0);
+  const leavingRef = useRef(false);
+  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
 
-  const meetingMicName = hasVirtualMic
-    ? mapVirtualOutputToMeetingMicLabel(virtualMicOutputLabel || routingStatus?.virtualMicName || '')
-    : 'TalkSync Virtual Microphone (Tx) / CABLE Output';
+  useEffect(() => {
+    const getStatus = window.electronAPI?.getMeetingVoicePresetStatus;
+    if (!isElectron || !getStatus) return;
+    let cancelled = false;
+    void Promise.all(meetingPresets.map(async (mode) => {
+      const status = await getStatus(mode);
+      return status.pending ? mode : null;
+    })).then((modes) => {
+      const mode = modes.find((candidate) => candidate !== null);
+      if (!mode || cancelled || selectionRef.current !== 0) return;
+      setSelectedMode(mode);
+      const name = presetGuidance[mode].name;
+      setPresetResult({ ok: false, pending: true, recoveryMode: mode, message: isKo
+        ? `${name}을 열고 원래 설정 복원을 다시 시도해 주세요.`
+        : `Open ${name} and retry settings restoration.` });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [isElectron, isKo]);
 
-  const handleChooseMeetingApp = async (target: 'teams' | 'discord') => {
+  const preset = selectedMode ? presetGuidance[selectedMode] : null;
+  const localeIndex = isKo ? 0 : 1;
+  const resolvedOutputId = presetResult?.ok ? presetResult.outputDeviceId || virtualMicOutputId : virtualMicOutputId;
+  const ready = Boolean(presetResult?.ok && presetResult.matchedAppName && presetResult.matchedPid && resolvedOutputId);
+  const canStart = !applying && !testingSignal && (!isElectron || ready);
+  const meetingMicName = (ready && presetResult?.virtualMicName) || pairedMicName || '';
+  const recoveryMode = presetResult?.recoveryMode ?? selectedMode;
+  const canTest = Boolean(resolvedOutputId) && (hasVirtualMic || ready) && (!isElectron || ready);
+  const matchingAppVisible = selectedMode && findMeetingPresetApp(selectedMode, runningApps ?? []);
+  const busy = applying || testingSignal || leaving;
+
+  const leaveSetup = async (next?: () => void) => {
+    if (applyingRef.current || testingRef.current || leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
+    const restored = await onClose();
+    if (restored) {
+      next?.();
+    } else {
+      setPresetResult({
+        ok: false,
+        message: isKo
+          ? '원래 마이크를 복원하지 못했습니다. 장치 연결을 확인한 뒤 다시 닫아 주세요.'
+          : 'Could not restore your microphone. Check the device connection, then close setup again.',
+      });
+      leavingRef.current = false;
+      setLeaving(false);
+    }
+  };
+  const requestClose = () => { void leaveSetup(); };
+
+  const handleChooseMeetingApp = async (target: MeetingPreset) => {
+    if (applyingRef.current || testingRef.current || leavingRef.current) return;
+    selectionRef.current += 1;
     setSelectedMode(target);
     setPresetResult(null);
-    setTestSignalNotice(null);
+    setTestSignalNotice('');
+    setCopiedMicName(false);
+    if (!isElectron || !onApplyDesktopPreset) return;
 
-    if (isElectron && onApplyDesktopPreset) {
-      setApplying(true);
-      try {
-        const res = await onApplyDesktopPreset(target);
-        setPresetResult(res);
-      } finally {
-        setApplying(false);
-      }
+    applyingRef.current = true;
+    setApplying(true);
+    try {
+      setPresetResult(await onApplyDesktopPreset(target));
+    } catch {
+      setPresetResult({
+        ok: false,
+        message: isKo ? '회의 오디오를 준비하지 못했습니다. 장치를 확인하고 다시 선택하세요.' : 'Could not prepare meeting audio. Check your devices and select the preset again.',
+      });
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
     }
   };
 
   const handleSendTestTone = async () => {
-    if (!hasVirtualMic || testingSignal) return;
+    if (!canTest || applyingRef.current || testingRef.current || leavingRef.current) return;
+    testingRef.current = true;
     setTestingSignal(true);
-    setTestSignalNotice(null);
-    const res = await playVirtualMicTestSignal(virtualMicOutputId);
-    setTestingSignal(false);
-    if (res.ok) {
-      setTestSignalNotice(
-        isKo
-          ? `✓ '${meetingMicName}'로 테스트 신호를 보냈습니다. ${selectedMode === 'discord' ? 'Discord' : 'Teams'} 마이크 바가 움직이는지 확인하세요.`
-          : `✓ Sent test tone to '${meetingMicName}'. Check if the mic bar moves in ${selectedMode === 'discord' ? 'Discord' : 'Teams'}.`
-      );
-    } else {
-      setTestSignalNotice(res.error || (isKo ? '신호 전송 실패' : 'Test tone failed'));
+    setTestSignalNotice('');
+    try {
+      const sent = await playVirtualMicTestSignal(resolvedOutputId, isElectron ? presetResult?.virtualMicName : undefined);
+      setTestSignalNotice(sent
+        ? (isKo ? '회의 앱의 마이크 입력 표시가 움직이는지 확인하세요.' : 'Check that the microphone meter moves in your meeting app.')
+        : (isKo ? '가상 마이크에 테스트 신호를 보내지 못했습니다.' : 'Could not send a test tone to the virtual microphone.'));
+    } finally {
+      testingRef.current = false;
+      setTestingSignal(false);
     }
   };
 
   const handleCopyMicName = async () => {
+    const selection = selectionRef.current;
     try {
       await navigator.clipboard.writeText(meetingMicName);
-      setCopiedMicName(true);
-      window.setTimeout(() => setCopiedMicName(false), 1800);
+      if (selectionRef.current === selection) setCopiedMicName(true);
     } catch {
-      /* ignore */
+      // The selectable device name remains available for manual copy.
     }
   };
 
-  const matchingAppsCount = (runningApps ?? []).filter((a) =>
-    selectedMode === 'teams'
-      ? /teams|ms-teams/i.test(`${a.name} ${a.title}`)
-      : selectedMode === 'discord'
-        ? /discord/i.test(`${a.name} ${a.title}`)
-        : false
-  ).length;
+  const handleStart = () => {
+    if (!canStart) return;
+    if (isElectron && selectedMode && presetResult?.matchedPid) {
+      const pid = presetResult.matchedPid;
+      void leaveSetup(() => onStartSimultaneous(selectedMode, pid));
+    } else if (!isElectron) {
+      void leaveSetup(() => onStartSimultaneous());
+    }
+  };
+
+  const status = preset && isElectron
+    ? applying
+      ? (isKo ? `${preset.name} 오디오 준비 중…` : `Preparing ${preset.name} audio…`)
+      : ready
+        ? (isKo
+          ? `${preset.name}에 가상 마이크와 ‘${preset.profile[0]}’ 설정을 적용했습니다. TalkSync를 종료하면 원래 설정으로 복원합니다.`
+          : `Applied the virtual microphone and ${preset.profile[1]} in ${preset.name}. TalkSync restores the previous settings on exit.`)
+        : (presetResult?.ok === false && presetResult.message) || (isKo
+          ? '회의 앱과 가상 마이크를 확인한 뒤 프리셋을 다시 선택하세요.'
+          : 'Check your meeting app and virtual microphone, then select the preset again.')
+    : '';
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
       aria-labelledby="meeting-mic-setup-title"
+      className="ts-modal-panel m-auto w-[calc(100%_-_2rem)] max-w-xl max-h-[90vh] rounded-3xl p-0 backdrop:bg-black/45 backdrop:backdrop-blur-xs"
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestClose();
+      }}
     >
-      <div
-        className="ts-modal-panel w-full max-w-xl rounded-3xl overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 헤더 */}
-        <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/80">
-                <MicIcon size={11} />
-                <span>{isKo ? '원클릭 회의 연결 가이드' : 'One-Click Meeting Audio Setup'}</span>
-              </span>
-              {sharedSourceLabel && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 truncate max-w-[200px]">
-                  <CheckCircleIcon size={10} />
-                  <span className="truncate">{sharedSourceLabel}</span>
-                </span>
-              )}
-            </div>
-            <h2 id="meeting-mic-setup-title" className="text-base font-bold text-zinc-900 mt-1">
-              {isKo ? '어떤 방식으로 통역할까요?' : 'How will you use TalkSync right now?'}
+      <div className="flex max-h-[90vh] flex-col">
+        <header className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 id="meeting-mic-setup-title" className="text-base font-bold text-zinc-900">
+              {isKo ? '회의 통역 설정' : 'Meeting Interpretation Setup'}
             </h2>
+            {sharedSourceLabel && (
+              <p className="truncate text-xs text-zinc-600 mt-1">{sharedSourceLabel}</p>
+            )}
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
+            disabled={busy}
             className="ts-btn ts-btn-surface w-8 h-8 rounded-xl text-zinc-500"
             aria-label={isKo ? '닫기' : 'Close'}
           >
             <CloseIcon size={15} />
           </button>
-        </div>
+        </header>
+        <div className="px-6 py-4 overflow-y-auto space-y-4">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void leaveSetup(onSelectListenOnly)}
+            className="ts-btn ts-btn-surface justify-between w-full p-3.5 rounded-2xl border border-emerald-200/90 bg-emerald-50/40 hover:bg-emerald-50/80 text-left"
+          >
+            <span className="flex items-center gap-2 text-xs font-semibold">
+              <HeadphonesWaveIcon size={18} />
+              {isKo ? '듣기만 시작 · 마이크 설정 없이' : 'Start Listening Only · No microphone setup'}
+            </span>
+            <PlayIcon size={12} />
+          </button>
 
-        {/* 본문 */}
-        <div className="p-6 overflow-y-auto space-y-4">
-          {/* 3가지 빠른 선택 */}
-          <div className="grid grid-cols-1 gap-2.5">
-            {/* 옵션 1: 듣기만 */}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onSelectListenOnly();
-              }}
-              className="ts-btn ts-btn-surface justify-between w-full p-3.5 rounded-2xl border border-emerald-200/90 bg-emerald-50/40 hover:bg-emerald-50/80 text-left"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                  <HeadphonesWaveIcon size={18} />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-zinc-900">
-                    {isKo
-                      ? '듣기만 사용할게요 (YouTube · 영상 · 강의 · 회의 청취)'
-                      : 'Listen Only (YouTube · Videos · Lectures)'}
-                  </p>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">
-                    {isKo
-                      ? '마이크 설정 없이 지금 바로 상대방 음성 번역 + 자막 시작'
-                      : 'Zero microphone setup — start listening & translating right now'}
-                  </p>
-                </div>
-              </div>
-              <span className="ts-btn ts-btn-emerald px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0">
-                <PlayIcon size={11} />
-                <span>{isKo ? '바로 시작' : 'Start'}</span>
-              </span>
-            </button>
-
-            {/* 옵션 2 & 3: Teams / Discord 양방향 */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(isElectron ? meetingPresets : webPresets).map((mode) => (
               <button
+                key={mode}
                 type="button"
-                onClick={() => void handleChooseMeetingApp('teams')}
-                className={`ts-btn flex-col items-start text-left p-3.5 rounded-2xl border transition ${
-                  selectedMode === 'teams'
-                    ? 'bg-indigo-50/90 border-indigo-400 ring-1 ring-indigo-500/25'
-                    : 'ts-btn-surface hover:border-indigo-300'
+                disabled={testingSignal}
+                aria-disabled={applying || undefined}
+                aria-pressed={selectedMode === mode}
+                onClick={() => void handleChooseMeetingApp(mode)}
+                className={`ts-btn justify-center px-3 py-2.5 rounded-xl border text-xs font-semibold ${
+                  selectedMode === mode ? 'bg-indigo-50 border-indigo-400 text-indigo-800' : 'ts-btn-surface'
                 }`}
               >
-                <div className="w-full flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-zinc-900">
-                    {isKo ? '💼 Teams 마이크 자동 설정' : '💼 Microsoft Teams Setup'}
-                  </span>
-                  {selectedMode === 'teams' && <CheckCircleIcon size={15} className="text-indigo-600" />}
-                </div>
-                <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed font-normal">
-                  {isElectron
-                    ? isKo
-                      ? 'Windows 기본 마이크를 가상 마이크로 자동 전환 + Teams 캡처 선택'
-                      : 'Switch Windows default mic to virtual mic & pick Teams capture'
-                    : isKo
-                      ? 'Teams 웹에서 내 번역 음성을 상대에게 전달하는 최적 설정'
-                      : 'Best microphone settings to send your translated voice in Teams Web'}
-                </p>
+                {presetGuidance[mode].name}
               </button>
-
-              <button
-                type="button"
-                onClick={() => void handleChooseMeetingApp('discord')}
-                className={`ts-btn flex-col items-start text-left p-3.5 rounded-2xl border transition ${
-                  selectedMode === 'discord'
-                    ? 'bg-violet-50/90 border-violet-400 ring-1 ring-violet-500/25'
-                    : 'ts-btn-surface hover:border-violet-300'
-                }`}
-              >
-                <div className="w-full flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-zinc-900">
-                    {isKo ? '🎮 Discord 마이크 자동 설정' : '🎮 Discord Setup'}
-                  </span>
-                  {selectedMode === 'discord' && <CheckCircleIcon size={15} className="text-violet-600" />}
-                </div>
-                <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed font-normal">
-                  {isElectron
-                    ? isKo
-                      ? 'Windows 기본 마이크 전환 + Discord 음성방 최적 감도 안내'
-                      : 'Switch Windows default mic & configure Discord voice sensitivity'
-                    : isKo
-                      ? 'Discord에서 내 번역 음성을 들려주는 최적 마이크 설정'
-                      : 'Best microphone settings to send your translated voice in Discord'}
-                </p>
-              </button>
-            </div>
+            ))}
           </div>
 
-          {/* Teams / Discord 상세 결과 및 원클릭 테스트 */}
-          {selectedMode && (
-            <div className="rounded-2xl border border-zinc-200/90 bg-zinc-50/80 p-4 space-y-3">
-              {applying && (
-                <div className="flex items-center gap-2 text-xs text-indigo-700 font-medium">
-                  <span className="w-3.5 h-3.5 border-2 border-indigo-300 border-t-indigo-600 rounded-full animate-spin" />
-                  <span>
+          <p role="status" aria-live="polite" aria-atomic="true" className={`text-xs empty:sr-only ${ready ? 'text-emerald-800' : 'text-zinc-700'}`}>
+            {status}
+          </p>
+
+          {preset && (
+            <section className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+              {isElectron && !applying && !ready && !matchingAppVisible && (
+                <p className="text-xs text-zinc-700">
+                  {isKo
+                    ? `${preset.name} 데스크톱 앱을 연 뒤 프리셋을 다시 선택하세요.`
+                    : `Open the ${preset.name} desktop app, then select the preset again.`}
+                </p>
+              )}
+              <div className="space-y-1.5">
+                <p className="text-xs text-zinc-700">
+                  {isElectron
+                      ? (isKo ? `${preset.path[0]}에서 입력 표시를 확인하세요.` : `Check the input meter in ${preset.path[1]}.`)
+                      : (isKo
+                        ? '웹에서는 Windows 기본 마이크를 그대로 사용합니다. 마이크 자동 전환과 복원은 데스크톱 앱에서 이용하세요.'
+                        : 'The web app leaves your Windows default microphone in place. Use the desktop app for automatic switching and restoration.')}
+                </p>
+                {isElectron && !ready && meetingMicName && hasVirtualMic && (
+                  <p className="text-xs text-zinc-700">
                     {isKo
-                      ? `${selectedMode === 'teams' ? 'Teams' : 'Discord'}에 맞게 Windows 오디오 장치를 자동 설정하는 중...`
-                      : `Configuring Windows audio devices for ${selectedMode === 'teams' ? 'Teams' : 'Discord'}...`}
-                  </span>
-                </div>
-              )}
-
-              {!applying && presetResult && (
-                <div
-                  className={`p-3 rounded-xl border text-xs space-y-1 ${
-                    presetResult.ok
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                      : 'bg-amber-50 border-amber-200 text-amber-900'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    {presetResult.ok ? (
-                      <CheckCircleIcon size={14} className="text-emerald-600" />
-                    ) : (
-                      <AlertIcon size={14} className="text-amber-600" />
-                    )}
-                    <span>{presetResult.message}</span>
-                  </div>
-                  {presetResult.matchedAppName && (
-                    <p className="text-[11px] text-emerald-800">
-                      {isKo
-                        ? `• 듣기 앱 자동 선택됨: ${presetResult.matchedAppName}`
-                        : `• Auto-selected RX app: ${presetResult.matchedAppName}`}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* 가상 마이크 장치 안내 + 복사 */}
-              <div className="rounded-xl bg-white border border-zinc-200/90 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11px] font-bold text-zinc-700">
-                    {selectedMode === 'teams'
-                      ? isKo
-                        ? 'Teams에서 선택할 마이크 장치명'
-                        : 'Select this Microphone in Teams'
-                      : isKo
-                        ? 'Discord에서 선택할 입력 장치명'
-                        : 'Select this Input Device in Discord'}
-                  </span>
-                  {hasVirtualMic ? (
+                      ? '입력 장치에서 아래 가상 마이크를 선택하세요. 시스템 기본값이 이미 이 마이크를 사용 중이면 기본값을 유지해도 됩니다.'
+                      : 'Under Input Device, select the virtual microphone below. If System Default already uses this microphone, you can keep it selected.'}
+                  </p>
+                )}
+                {meetingMicName && (hasVirtualMic || ready) ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2">
+                    <span className="select-all break-words min-w-0 text-xs font-semibold text-zinc-900">{meetingMicName}</span>
                     <button
                       type="button"
                       onClick={() => void handleCopyMicName()}
-                      className="ts-btn ts-btn-surface px-2 py-0.5 rounded-lg text-[10px] font-semibold"
+                      className="ts-btn ts-btn-surface shrink-0 px-2 py-1 rounded-lg text-[11px]"
                     >
-                      {copiedMicName ? <CheckIcon size={11} className="text-emerald-600" /> : <CopyIcon size={11} />}
-                      <span>{copiedMicName ? (isKo ? '복사됨' : 'Copied') : isKo ? '이름 복사' : 'Copy'}</span>
+                      {copiedMicName ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                      {copiedMicName ? (isKo ? '복사됨' : 'Copied') : (isKo ? '이름 복사' : 'Copy name')}
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenAudioSettings();
-                      }}
-                      className="ts-btn ts-btn-tinted-amber px-2.5 py-0.5 rounded-lg text-[10px] font-semibold"
-                    >
-                      <SettingsGearIcon size={11} />
-                      <span>{isKo ? '가상 마이크 설치/확인' : 'Setup Virtual Mic'}</span>
-                    </button>
-                  )}
-                </div>
-
-                <code className="block w-full px-2.5 py-1.5 rounded-lg bg-zinc-50 border border-zinc-200 text-[11px] font-mono text-zinc-800 select-all">
-                  {hasVirtualMic
-                    ? meetingMicName
-                    : isKo
-                      ? '가상 오디오 드라이버(VB-Cable 또는 TalkSync 가상 마이크)가 아직 감지되지 않았습니다.'
-                      : 'Virtual microphone driver not detected yet.'}
-                </code>
-
-                {selectedMode === 'teams' ? (
-                  <ol className="text-[11px] text-zinc-600 space-y-1 leading-relaxed list-decimal pl-4">
-                    <li>
-                      {isKo ? (
-                        <>
-                          Teams <strong className="text-zinc-800">설정(···) → 장치 → 마이크</strong>를{' '}
-                          <strong className="text-zinc-800">기본 장치</strong> 또는 위 장치명으로 선택해 주세요.
-                          {isElectron && routingStatus?.supported && ' (Windows 기본 마이크는 방금 자동 전환 완료!)'}
-                        </>
-                      ) : (
-                        <>
-                          In Teams <strong className="text-zinc-800">Settings → Devices → Microphone</strong>, keep{' '}
-                          <strong className="text-zinc-800">Default</strong> or select the device above.
-                        </>
-                      )}
-                    </li>
-                    <li>
-                      {isKo ? (
-                        <>
-                          <strong className="text-zinc-800">노이즈 억제 → 낮음(또는 끄기)</strong>으로 두면 AI 번역 음성이 끊기지 않습니다.
-                        </>
-                      ) : (
-                        <>
-                          Set <strong className="text-zinc-800">Noise Suppression → Low (or Off)</strong> so AI speech is never clipped.
-                        </>
-                      )}
-                    </li>
-                  </ol>
+                  </div>
                 ) : (
-                  <ol className="text-[11px] text-zinc-600 space-y-1 leading-relaxed list-decimal pl-4">
-                    <li>
-                      {isKo ? (
-                        <>
-                          Discord <strong className="text-zinc-800">톱니바퀴(사용자 설정) → 음성 및 비디오 → 녹음 장치</strong>를{' '}
-                          <strong className="text-zinc-800">Default</strong> 또는 위 장치명으로 선택해 주세요.
-                        </>
-                      ) : (
-                        <>
-                          In Discord <strong className="text-zinc-800">User Settings → Voice &amp; Video → Input Device</strong>, choose{' '}
-                          <strong className="text-zinc-800">Default</strong> or the device above.
-                        </>
-                      )}
-                    </li>
-                    <li>
-                      {isKo ? (
-                        <>
-                          <strong className="text-zinc-800">음성 처리 모드 → 스튜디오</strong>(음성 격리 끄기)로 두고,{' '}
-                          <strong className="text-zinc-800">에코 제거 → OFF</strong>로 두어야 AI 음성이 기계음처럼 뭉개지지 않습니다. (자동 입력 감도도 해제 권장)
-                        </>
-                      ) : (
-                        <>
-                          Set <strong className="text-zinc-800">Voice Processing → Studio</strong> (turn off Voice Isolation) and{' '}
-                          <strong className="text-zinc-800">Echo Cancellation → OFF</strong> so AI speech never sounds robotic or gated.
-                        </>
-                      )}
-                    </li>
-                  </ol>
-                )}
-
-                {isElectron && matchingAppsCount === 0 && !presetResult?.matchedAppName && (
-                  <p className="text-[11px] text-zinc-500">
-                    {isKo
-                      ? `※ 현재 실행 중인 ${selectedMode === 'teams' ? 'Teams' : 'Discord'} 오디오 창이 아직 안 보이면 회의방에 먼저 입장해 주세요.`
-                      : `※ Join your ${selectedMode === 'teams' ? 'Teams' : 'Discord'} call first if it is not listed yet.`}
+                  <p className="text-xs text-zinc-600">
+                    {isElectron
+                      ? (isKo ? 'TalkSync 오디오 설정에서 송출 장치를 확인한 뒤 다시 선택하세요.' : 'Check the output device in TalkSync Audio Settings and try again.')
+                      : (isKo ? '감지된 가상 마이크가 없습니다.' : 'No virtual microphone detected.')}
                   </p>
                 )}
               </div>
 
-              {/* 2초 신호 테스트 + 동시 통역 바로 시작 */}
-              <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  {hasVirtualMic && (
-                    <button
-                      type="button"
-                      disabled={testingSignal}
-                      onClick={() => void handleSendTestTone()}
-                      className="ts-btn ts-btn-surface px-3 py-2 rounded-xl text-xs font-semibold text-zinc-700"
-                    >
-                      <VolumeUpIcon size={13} className="text-violet-600" />
-                      <span>
-                        {testingSignal
-                          ? isKo
-                            ? '테스트 신호 송출 중...'
-                            : 'Sending test tone...'
-                          : isKo
-                            ? '2초 테스트 신호 보내기'
-                            : 'Send 2s Test Tone'}
-                      </span>
-                    </button>
-                  )}
-
-                  {!isElectron && onLaunchDesktopApp && (
-                    <button
-                      type="button"
-                      onClick={onLaunchDesktopApp}
-                      className="ts-btn ts-btn-tinted-indigo px-3 py-2 rounded-xl text-xs font-semibold"
-                    >
-                      <ExternalLinkIcon size={12} />
-                      <span>{isKo ? '앱에서 자동 설정 열기' : 'Auto-Setup in Desktop App'}</span>
-                    </button>
-                  )}
-                </div>
-
+              {presetResult?.pending && recoveryMode && onRestoreMeetingPreset && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    onStartSimultaneous();
+                  disabled={busy}
+                  onClick={async () => {
+                    if (applyingRef.current || testingRef.current || leavingRef.current) return;
+                    applyingRef.current = true;
+                    setApplying(true);
+                    try {
+                      const result = await onRestoreMeetingPreset(recoveryMode);
+                      setPresetResult(result.ok
+                        ? { ok: false, message: isKo ? '원래 설정을 복원했습니다. 프리셋을 다시 선택할 수 있습니다.' : 'Settings restored. You can select a preset again.' }
+                        : result);
+                    } finally {
+                      applyingRef.current = false;
+                      setApplying(false);
+                    }
                   }}
+                  className="ts-btn ts-btn-surface px-3 py-1.5 rounded-lg text-xs font-semibold"
+                >
+                  {isKo ? `${presetGuidance[recoveryMode].name} 설정 복원 다시 시도` : `Retry ${presetGuidance[recoveryMode].name} settings restoration`}
+                </button>
+              )}
+
+              <details key={selectedMode} className="rounded-lg border border-zinc-200 bg-white px-3 py-2">
+                <summary className="cursor-pointer text-xs font-semibold text-zinc-700">
+                  {isKo ? '수동·고급 설정' : 'Manual and Advanced Settings'}
+                </summary>
+                <div className="mt-2 space-y-2">
+                  {!isElectron && (
+                    <>
+                      <p className="text-xs text-zinc-600">
+                        {isKo
+                          ? `${preset.name}에서 장치나 음성 처리를 직접 변경하면 그 선택은 종료 후에도 유지됩니다. 변경 전 선택을 확인하고 회의가 끝나면 같은 설정에서 되돌리세요.`
+                          : `Changes you make to devices or voice processing inside ${preset.name} persist after closing TalkSync. Note the current settings so you can select them again after the call.`}
+                      </p>
+                      <p className="text-xs text-zinc-600">{preset.advanced[localeIndex]}</p>
+                    </>
+                  )}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void leaveSetup(onOpenAudioSettings)}
+                      className="ts-btn ts-btn-surface px-2.5 py-1.5 rounded-lg text-xs"
+                    >
+                      <SettingsGearIcon size={12} />
+                      {isKo ? '오디오 설정 열기' : 'Open Audio Settings'}
+                    </button>
+                    {canTest && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSendTestTone()}
+                        className="ts-btn ts-btn-surface px-2.5 py-1.5 rounded-lg text-xs"
+                      >
+                        <VolumeUpIcon size={12} />
+                        {testingSignal ? (isKo ? '신호 전송 중…' : 'Sending tone…') : (isKo ? '테스트 신호 보내기' : 'Send Test Tone')}
+                      </button>
+                    )}
+                  </div>
+                  <p role="status" aria-live="polite" className="text-xs text-zinc-700">{testSignalNotice}</p>
+                </div>
+              </details>
+
+              <div className="flex justify-end gap-2 flex-wrap">
+                {!isElectron && onLaunchDesktopApp && (
+                  <button
+                    type="button"
+                    onClick={onLaunchDesktopApp}
+                    className="ts-btn ts-btn-tinted-indigo px-3 py-2 rounded-xl text-xs font-semibold"
+                  >
+                    <ExternalLinkIcon size={12} />
+                    {isKo ? '데스크톱 앱에서 설정' : 'Set Up in Desktop App'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!canStart || leaving}
+                  onClick={handleStart}
                   className="ts-btn ts-btn-primary px-4 py-2 rounded-xl text-xs font-semibold"
                 >
                   <BoltIcon size={13} />
-                  <span>{isKo ? '듣기 + 말하기 동시 시작' : 'Start Listen + Speak'}</span>
+                  {isKo ? '듣기 + 말하기 시작' : 'Start Listen + Speak'}
                 </button>
               </div>
-
-              {testSignalNotice && (
-                <p className="text-[11px] font-medium text-indigo-700 bg-indigo-50/90 border border-indigo-200/80 rounded-xl px-3 py-2">
-                  {testSignalNotice}
-                </p>
-              )}
-            </div>
+            </section>
           )}
         </div>
-
-        {/* 푸터 */}
-        <div className="px-6 py-3 border-t border-zinc-100 bg-zinc-50/70 flex items-center justify-between gap-3 flex-wrap">
-          <label className="inline-flex items-center gap-2 text-[11px] text-zinc-500 cursor-pointer select-none">
+        <footer className="px-6 py-3 border-t border-zinc-100 bg-zinc-50/70">
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-600 cursor-pointer">
             <input
               type="checkbox"
               checked={dontAutoOpen}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setDontAutoOpen(checked);
-                setAutoOpenPostShareModalHidden(checked);
+              onChange={(event) => {
+                setDontAutoOpen(event.target.checked);
+                setAutoOpenPostShareModalHidden(event.target.checked);
               }}
               className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
             />
-            <span>{isKo ? '다음부터 탭 공유 후 자동으로 열지 않기' : 'Do not auto-open after tab sharing'}</span>
+            {isKo ? '다음부터 탭 공유 후 자동으로 열지 않기' : 'Do not auto-open after tab sharing'}
           </label>
-          <button
-            type="button"
-            onClick={onClose}
-            className="ts-btn ts-btn-surface px-3.5 py-1.5 rounded-xl text-xs font-medium"
-          >
-            {isKo ? '닫기' : 'Close'}
-          </button>
-        </div>
+        </footer>
       </div>
-    </div>
+    </dialog>
   );
 }

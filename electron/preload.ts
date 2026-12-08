@@ -159,10 +159,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   installVirtualDriver: () => ipcRenderer.invoke('driver:install'),
 
   // Windows 기본 스피커 자동 복구 & Tx 가상 마이크 자동 전환/원복
+  applyDiscordVoicePreset: (captureName: string, pid: number) => ipcRenderer.invoke('discord-voice:apply', captureName, pid),
+  restoreDiscordVoicePreset: () => ipcRenderer.invoke('discord-voice:restore'),
+  getDiscordVoicePresetStatus: () => ipcRenderer.invoke('discord-voice:status'),
+  applyMeetingVoicePreset: (mode: 'discord' | 'zoom' | 'teams', captureName: string, pid: number) => ipcRenderer.invoke('meeting-voice:apply', mode, captureName, pid),
+  restoreMeetingVoicePreset: (mode: 'discord' | 'zoom' | 'teams') => ipcRenderer.invoke('meeting-voice:restore', mode),
+  getMeetingVoicePresetStatus: (mode: 'discord' | 'zoom' | 'teams') => ipcRenderer.invoke('meeting-voice:status', mode),
   getAudioRoutingStatus: () => ipcRenderer.invoke('audio-routing:get-status'),
   setAudioRoutingAutoManage: (enabled: boolean) =>
     ipcRenderer.invoke('audio-routing:set-auto-manage', enabled),
-  activateTxAudioRouting: (preferredVirtualLabel?: string) =>
-    ipcRenderer.invoke('audio-routing:activate-tx', preferredVirtualLabel),
+  activateTxAudioRouting: (preferredVirtualLabel?: string, expectedCaptureName?: string) =>
+    ipcRenderer.invoke('audio-routing:activate-tx', preferredVirtualLabel, expectedCaptureName),
   restoreAudioRouting: () => ipcRenderer.invoke('audio-routing:restore'),
 });

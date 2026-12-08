@@ -152,6 +152,47 @@ export function isVbCableMicrophoneTx(device: AudioDeviceLike): boolean {
   );
 }
 
+/**
+ * Finds the real capture endpoint paired with the selected render endpoint.
+ * Pass the native capture FriendlyName after routing to verify Windows selected the same device.
+ */
+export function findMeetingPresetVirtualInput(
+  selectedOutput: AudioDeviceLike | undefined,
+  devices: readonly AudioDeviceLike[],
+  nativeMicName?: string
+): AudioDeviceLike | undefined {
+  const isConcrete = (deviceId: string) =>
+    Boolean(deviceId) && deviceId !== 'default' && deviceId !== 'communications';
+  if (!selectedOutput || selectedOutput.kind !== 'audiooutput' || !isConcrete(selectedOutput.deviceId)) {
+    return undefined;
+  }
+
+  const output = devices.find((device) =>
+    device.kind === 'audiooutput' && device.deviceId === selectedOutput.deviceId
+  );
+  if (!output) return undefined;
+
+  const inputs = devices.filter((device) => device.kind === 'audioinput' && isConcrete(device.deviceId));
+  let pairedInputs: AudioDeviceLike[];
+  if (isTalkSyncSpeakerRx(output)) {
+    pairedInputs = inputs.filter(isTalkSyncMicrophoneTx);
+  } else if (isVbCableSpeakerRx(output)) {
+    const cableTag = extractVbCableTag(output.label);
+    pairedInputs = inputs.filter((input) =>
+      isVbCableMicrophoneTx(input) && extractVbCableTag(input.label) === cableTag
+    );
+  } else {
+    return undefined;
+  }
+
+  if (pairedInputs.length !== 1) return undefined;
+  const [input] = pairedInputs;
+  if (nativeMicName !== undefined && normalizeLabel(nativeMicName) !== normalizeLabel(input.label)) {
+    return undefined;
+  }
+  return input;
+}
+
 export function isLegacyTalkSyncVirtualCable(device: AudioDeviceLike): boolean {
   const label = normalizeLabel(device.label);
   return (
