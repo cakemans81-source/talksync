@@ -18,6 +18,7 @@ export function useAppAudioCapture() {
   const appsRef = useRef<CaptureTargetApp[]>([]);
   const selectedIdentityRef = useRef<string | null>(null);
   const captureGeneration = useRef(0);
+  const scanGeneration = useRef(0);
 
   const setSelectedPid = useCallback((pid: number | null) => {
     selectedPidRef.current = pid;
@@ -25,13 +26,12 @@ export function useAppAudioCapture() {
     setSelectedPidState(pid);
   }, []);
 
-
-  const refreshApps = useCallback(async () => {
+  const scanApps = useCallback(async () => {
     const api = window.electronAPI;
     if (!api?.listAudioApps) return;
-    setIsScanning(true);
-    try {
-      const res = await api.listAudioApps();
+    const generation = ++scanGeneration.current;
+    return api.listAudioApps().then((res) => {
+      if (generation !== scanGeneration.current) return;
       if (!res.ok) {
         setError(res.reason ?? '실행 중인 앱 목록을 가져오지 못했습니다.');
         return;
@@ -47,18 +47,25 @@ export function useAppAudioCapture() {
       } else {
         setSelectedPid(null);
       }
-    } catch (e) {
+    }).catch((e: unknown) => {
+      if (generation !== scanGeneration.current) return;
       setError(e instanceof Error ? e.message : '앱 목록 스캔 실패');
-    } finally {
-      setIsScanning(false);
-    }
+    }).finally(() => {
+      if (generation === scanGeneration.current) setIsScanning(false);
+    });
   }, [setSelectedPid]);
+
+  const refreshApps = useCallback(async () => {
+    if (!window.electronAPI?.listAudioApps) return;
+    setIsScanning(true);
+    await scanApps();
+  }, [scanApps]);
 
   useEffect(() => {
     const api = window.electronAPI;
     if (!api?.isElectron) return;
 
-    void refreshApps();
+    void scanApps();
 
     const unsubChunk = api.onAppAudioChunk((chunk) => {
       setLevel(chunk.level);
@@ -73,11 +80,12 @@ export function useAppAudioCapture() {
     });
 
     return () => {
+      scanGeneration.current++;
       unsubChunk();
       unsubEnded();
       void api.stopAppAudioCapture();
     };
-  }, [refreshApps]);
+  }, [scanApps]);
 
   const startCapture = useCallback(async (pidOverride?: number): Promise<boolean> => {
     const api = window.electronAPI;

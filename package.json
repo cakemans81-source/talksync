@@ -136,11 +136,7 @@
   },
   "overrides": {
     "tar@7": "8.1.5",
-    "app-builder-lib": {
-      "minimatch": "11.0.10"
-    },
-    "@electron/universal": {
-      "minimatch": "11.0.10"
-    }
+    "minimatch@9": "11.0.10",
+    "minimatch@10": "11.0.10"
   }
 }
