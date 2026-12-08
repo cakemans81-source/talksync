@@ -2,7 +2,6 @@ import type { MouseEvent } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import brandIcon from '@/app/icon.png';
-import type { BrowserTabAudioCaptureState } from '@/hooks/useBrowserTabAudioCapture';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import { useStudioI18n } from './StudioI18nProvider';
@@ -26,7 +25,7 @@ import {
   formatRemainingTime,
 } from '@/lib/billing';
 
-// ── 심플 헤더 (상태 · 탭공유/회의앱 연결 · 잔여시간/충전 · 자막창 · 설정) ──
+// ── 심플 헤더 (상태 · 회의앱 연결 · 잔여시간/충전 · 자막창 · 설정) ──
 export function StudioHeader({
   liveActive,
   anySessionActive,
@@ -43,11 +42,6 @@ export function StudioHeader({
   overlayOpen = false,
   overlayClickThrough = false,
   overlayTranscriptOpen = false,
-  tabCaptureState,
-  sharedTabLabel,
-  hasSharedTabAudio = false,
-  onStartTabShare,
-  onStopTabShare,
   desktopApps = [],
   selectedDesktopPid = null,
   isScanningApps = false,
@@ -82,11 +76,6 @@ export function StudioHeader({
   overlayOpen?: boolean;
   overlayClickThrough?: boolean;
   overlayTranscriptOpen?: boolean;
-  tabCaptureState?: BrowserTabAudioCaptureState;
-  sharedTabLabel?: string;
-  hasSharedTabAudio?: boolean;
-  onStartTabShare?: () => void;
-  onStopTabShare?: () => void;
   desktopApps?: CaptureTargetApp[];
   selectedDesktopPid?: number | null;
   isScanningApps?: boolean;
@@ -213,142 +202,67 @@ export function StudioHeader({
         </div>
       </div>
 
-      {/* 중앙: 탭 공유 / 회의 앱 선택 · 마이크 설정 (통역 중에도 상시 고정) */}
-      <div className="flex items-center gap-2 flex-wrap">
-        {isElectron ? (
-          <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-200/90 rounded-xl px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
-            <HeadphonesWaveIcon size={14} className="text-emerald-600 shrink-0" />
-            <span className="text-[11px] font-semibold text-zinc-600 whitespace-nowrap hidden sm:inline">
-              {isKo ? '회의 앱' : 'App'}
-            </span>
-            {onSelectDesktopPid && (
-              <select
-                value={selectedDesktopPid ?? ''}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  onSelectDesktopPid(Number.isInteger(v) && v > 0 ? v : null);
-                }}
-                disabled={isRxBusy}
-                title={isKo ? '통역할 회의 앱 선택' : 'Select meeting app to listen to'}
-                className="ts-select h-7 px-2 text-xs rounded-lg text-zinc-800 font-medium max-w-[230px] min-w-[140px]"
-              >
-                {desktopApps.length === 0 ? (
-                  <option value="">
-                    {isKo ? '실행 중인 회의 앱 없음 (Teams / Discord / WeChat)' : 'No running audio apps'}
+      {isElectron && (
+        <div className="flex items-center gap-1.5 bg-zinc-50 border border-zinc-200/90 rounded-xl px-2.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
+          <HeadphonesWaveIcon size={14} className="text-emerald-600 shrink-0" />
+          <span className="text-[11px] font-semibold text-zinc-600 whitespace-nowrap hidden sm:inline">
+            {isKo ? '회의 앱' : 'App'}
+          </span>
+          {onSelectDesktopPid && (
+            <select
+              value={selectedDesktopPid ?? ''}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                onSelectDesktopPid(Number.isInteger(v) && v > 0 ? v : null);
+              }}
+              disabled={isRxBusy}
+              title={isKo ? '통역할 회의 앱 선택' : 'Select meeting app to listen to'}
+              className="ts-select h-7 px-2 text-xs rounded-lg text-zinc-800 font-medium max-w-[230px] min-w-[140px]"
+            >
+              {desktopApps.length === 0 ? (
+                <option value="">
+                  {isKo ? '실행 중인 회의 앱 없음 (Teams / Discord / WeChat)' : 'No running audio apps'}
+                </option>
+              ) : (
+                desktopApps.map((app) => (
+                  <option key={app.pid} value={app.pid}>
+                    {app.hasActiveAudio ? '● ' : ''}
+                    {app.title} ({app.name})
                   </option>
-                ) : (
-                  desktopApps.map((app) => (
-                    <option key={app.pid} value={app.pid}>
-                      {app.hasActiveAudio ? '● ' : ''}
-                      {app.title} ({app.name})
-                    </option>
-                  ))
-                )}
-              </select>
-            )}
-            {onRefreshDesktopApps && (
-              <button
-                type="button"
-                onClick={onRefreshDesktopApps}
-                disabled={isScanningApps || isRxBusy}
-                title={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps'}
-                aria-label={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps'}
-                className="ts-btn ts-btn-surface h-7 w-7 rounded-lg text-zinc-600 shrink-0"
-              >
-                <RefreshIcon size={13} className={isScanningApps ? 'animate-spin text-emerald-600' : ''} />
-              </button>
-            )}
-            {onOpenMeetingMicModal && (
-              <button
-                type="button"
-                onClick={onOpenMeetingMicModal}
-                title={isKo ? 'Teams · Discord 마이크 자동 설정' : 'Teams & Discord Mic Setup'}
-                className="ts-btn ts-btn-tinted-violet h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0"
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    hasVirtualMic ? 'bg-emerald-500' : 'bg-amber-500'
-                  }`}
-                />
-                <MicIcon size={12} />
-                <span>{isKo ? '마이크 설정' : 'Mic Setup'}</span>
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 flex-wrap">
-            {!hasSharedTabAudio ? (
-              <div className="flex items-center gap-2">
-                {onStartTabShare && (
-                  <button
-                    type="button"
-                    onClick={onStartTabShare}
-                    disabled={tabCaptureState === 'selecting'}
-                    className="ts-btn ts-btn-blue text-xs font-semibold px-3.5 py-1.5 rounded-xl"
-                  >
-                    <GlobeIcon size={13} />
-                    <span>
-                      {tabCaptureState === 'selecting'
-                        ? isKo
-                          ? '탭 선택 중...'
-                          : 'Selecting...'
-                        : isKo
-                          ? '탭 공유 (회의·영상 연결)'
-                          : 'Share Tab (Audio)'}
-                    </span>
-                  </button>
-                )}
-                <span className="text-[11px] text-zinc-500 hidden xl:inline">
-                  {isKo ? 'YouTube · Teams · Meet 탭 소리 연결' : 'Capture YouTube / Meet / Teams audio'}
-                </span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 bg-emerald-50/85 border border-emerald-200/90 rounded-xl px-2.5 py-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span className="text-xs font-semibold text-emerald-800 max-w-[180px] truncate">
-                  {sharedTabLabel || (isKo ? '탭 오디오 연결됨' : 'Tab audio connected')}
-                </span>
-                {onStartTabShare && (
-                  <button
-                    type="button"
-                    onClick={onStartTabShare}
-                    disabled={isRxBusy || tabCaptureState === 'selecting'}
-                    className="ts-btn ts-btn-surface text-[11px] font-semibold px-2 py-0.5 rounded-lg"
-                  >
-                    {isKo ? '탭 변경' : 'Change'}
-                  </button>
-                )}
-                {onStopTabShare && (
-                  <button
-                    type="button"
-                    onClick={onStopTabShare}
-                    disabled={isRxBusy}
-                    className="ts-btn ts-btn-surface text-[11px] font-medium px-2 py-0.5 rounded-lg text-zinc-500"
-                  >
-                    {isKo ? '해제' : 'Stop'}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {onOpenMeetingMicModal && (
-              <button
-                type="button"
-                onClick={onOpenMeetingMicModal}
-                className="ts-btn ts-btn-tinted-violet text-xs font-semibold px-3 py-1.5 rounded-xl"
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    hasVirtualMic ? 'bg-emerald-500' : 'bg-amber-500'
-                  }`}
-                />
-                <MicIcon size={12} />
-                <span>{isKo ? 'Teams·Discord 마이크' : 'Teams·Discord Mic'}</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+                ))
+              )}
+            </select>
+          )}
+          {onRefreshDesktopApps && (
+            <button
+              type="button"
+              onClick={onRefreshDesktopApps}
+              disabled={isScanningApps || isRxBusy}
+              title={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps'}
+              aria-label={isKo ? '실행 중인 앱 목록 새로고침' : 'Refresh running apps'}
+              className="ts-btn ts-btn-surface h-7 w-7 rounded-lg text-zinc-600 shrink-0"
+            >
+              <RefreshIcon size={13} className={isScanningApps ? 'animate-spin text-emerald-600' : ''} />
+            </button>
+          )}
+          {onOpenMeetingMicModal && (
+            <button
+              type="button"
+              onClick={onOpenMeetingMicModal}
+              title={isKo ? 'Teams · Discord 마이크 자동 설정' : 'Teams & Discord Mic Setup'}
+              className="ts-btn ts-btn-tinted-violet h-7 px-2.5 rounded-lg text-[11px] font-semibold shrink-0"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  hasVirtualMic ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              <MicIcon size={12} />
+              <span>{isKo ? '마이크 설정' : 'Mic Setup'}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 우측: 잔여시간/키 + 자막창 + UI언어 + 설정 */}
       <div className="flex items-center gap-2">
