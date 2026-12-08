@@ -23,54 +23,46 @@ function describeMeetingApp(name: CaptureTargetApp['name'], isKo: boolean) {
   };
 }
 
-export function MeetingAppIcon({ icon, compact = false }: { icon?: string; compact?: boolean }) {
-  const size = compact ? 16 : 29;
+export function MeetingAppIcon({ icon }: { icon?: string }) {
   return (
-    <span className={styles.logo} data-brand={icon} data-compact={compact || undefined} aria-hidden="true">
+    <span className={styles.logo} data-brand={icon} aria-hidden="true">
       {icon
-        ? <Image src={`/meeting-apps/${icon}.png`} alt="" width={size} height={size} unoptimized draggable={false} />
-        : <WindowOverlayIcon size={compact ? 14 : 22} />}
+        ? <Image src={`/meeting-apps/${icon}.png`} alt="" width={29} height={29} unoptimized draggable={false} />
+        : <WindowOverlayIcon size={22} />}
     </span>
   );
 }
 
 export function DesktopMeetingAppHint({
-  firstAppName,
+  hasApps,
   isScanning,
 }: {
-  firstAppName: CaptureTargetApp['name'] | undefined;
+  hasApps: boolean;
   isScanning: boolean;
 }) {
   const { isKo } = useStudioI18n();
-  const example = firstAppName === undefined ? undefined : describeMeetingApp(firstAppName, isKo);
 
   return (
     <>
       <p className="text-base font-bold text-zinc-900">
         {isKo ? '어떤 앱의 소리를 통역할까요?' : 'Which app would you like to interpret?'}
       </p>
-      {example ? (
-        <>
-          <div className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-xs text-zinc-700">
-            <span className="shrink-0 whitespace-nowrap text-zinc-600">{isKo ? '↑ 예시' : '↑ Example'}</span>
-            <MeetingAppIcon icon={example.icon} compact />
-            <span className="min-w-0 truncate font-semibold" title={example.name}>{example.name}</span>
-          </div>
-          <p className="max-w-xs text-sm leading-relaxed text-zinc-600">
-            {isKo
-              ? <>위에서 <strong className="text-emerald-700">앱 카드</strong>를 하나 고르면 ‘듣기 시작’을 누를 수 있어요.</>
-              : <>Choose an <strong className="text-emerald-700">app card</strong> above to enable ‘Start Listening’.</>}
-          </p>
-        </>
-      ) : (
-        <p className="max-w-xs text-sm leading-relaxed text-zinc-600">
-          {isScanning
+      <div className="inline-flex max-w-full items-center gap-2">
+        <span className="text-xs text-zinc-600">{isKo ? '예시' : 'Example'}</span>
+        <MeetingAppIcon icon="discord" />
+        <strong className="text-sm text-zinc-900">{isKo ? 'Discord 음성 채널' : 'Discord voice channel'}</strong>
+      </div>
+      <p className="max-w-xs text-sm leading-relaxed text-zinc-600">
+        {hasApps
+          ? isKo
+            ? <>위에서 통역할 <strong className="text-emerald-700">앱 카드</strong>를 고르고 ‘듣기 시작’을 누르세요.</>
+            : <>Choose the <strong className="text-emerald-700">app card</strong> you want to listen to, then select ‘Start Listening’.</>
+          : isScanning
             ? isKo ? '실행 중인 앱을 찾고 있어요.' : 'Looking for running apps.'
             : isKo
               ? '통역할 앱을 연 뒤 위에서 ‘새로고침’을 눌러 주세요.'
               : 'Open the app you want to listen to, then click ‘Refresh’ above.'}
-        </p>
-      )}
+      </p>
     </>
   );
 }

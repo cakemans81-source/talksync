@@ -155,7 +155,7 @@ export type UnifiedStudioWorkspaceProps = {
 
   // RX props
   hasRxSource: boolean;
-  firstDesktopAppName?: string;
+  hasDesktopApps: boolean;
   isScanningDesktopApps: boolean;
   rxLevel: number;
   isRxActive: boolean;
@@ -233,7 +233,7 @@ export function UnifiedStudioWorkspace({
   authMissingLabel,
   glossaryCount,
   hasRxSource,
-  firstDesktopAppName,
+  hasDesktopApps,
   isScanningDesktopApps,
   rxLevel,
   isRxActive,
@@ -813,7 +813,7 @@ export function UnifiedStudioWorkspace({
                         </p>
                       </>
                     ) : isElectron && !hasRxSource ? (
-                      <DesktopMeetingAppHint firstAppName={firstDesktopAppName} isScanning={isScanningDesktopApps} />
+                      <DesktopMeetingAppHint hasApps={hasDesktopApps} isScanning={isScanningDesktopApps} />
                     ) : (
                       <>
                         {!isElectron && (
