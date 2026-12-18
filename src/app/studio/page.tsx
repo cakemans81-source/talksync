@@ -1083,6 +1083,10 @@ function StudioPageContent({ userId }: { userId: string }) {
       }
     } catch {
       setPreparingChannels((prev) => ({ ...prev, rx: false }));
+    } finally {
+      if (!targetAppRx.isRunning() && targetAppCapture.hasCapture(selection)) {
+        void targetAppCapture.stopCapture();
+      }
     }
   }
 
@@ -1218,6 +1222,12 @@ function StudioPageContent({ userId }: { userId: string }) {
     setPreparingChannels({ rx: true, tx: true });
 
     try {
+      // Teams speaker consent must precede any metered session.
+      if (desktopSelection && !(await targetAppRx.ensureCapture(desktopSelection))) {
+        if (desktopSelection !== targetAppCapture.getSelection()) showDesktopSelectionRequired();
+        setPreparingChannels({ rx: false, tx: false });
+        return;
+      }
       let rxCreds: { apiKey?: string; ephemeralToken?: string; model?: string } | null = null;
       let txCreds: { apiKey?: string; ephemeralToken?: string; model?: string } | null = null;
 
@@ -1282,8 +1292,7 @@ function StudioPageContent({ userId }: { userId: string }) {
         txCreds = { apiKey };
       }
 
-      if (desktopSelection && !(await targetAppRx.ensureCapture(desktopSelection))) {
-        if (desktopSelection !== targetAppCapture.getSelection()) showDesktopSelectionRequired();
+      if (desktopSelection && !targetAppCapture.hasCapture(desktopSelection)) {
         setPreparingChannels({ rx: false, tx: false });
         if (!isRxActive) void managed.releaseChannelSession('rx', !isTxActive);
         if (!isTxActive) void managed.releaseChannelSession('tx', !isRxActive);
@@ -1344,6 +1353,10 @@ function StudioPageContent({ userId }: { userId: string }) {
       }
     } catch {
       setPreparingChannels({ rx: false, tx: false });
+    } finally {
+      if (desktopSelection && !isRxActive && !targetAppRx.isRunning() && targetAppCapture.hasCapture(desktopSelection)) {
+        void targetAppCapture.stopCapture();
+      }
     }
   }
 

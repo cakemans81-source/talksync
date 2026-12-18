@@ -8,7 +8,7 @@ import inspector from 'inspector';
 import { spawn } from 'child_process';
 import { verifyInstallerAuthenticode } from './installerAuthenticode';
 import { DiscordVoicePresetManager, type DiscordVoicePresetStatus, type MeetingVoiceMode } from './discordVoicePreset';
-import { AppAudioCaptureManager, listCaptureApps } from './appAudioManager';
+import { AppAudioCaptureManager, isTeamsCaptureTarget, listCaptureApps } from './appAudioManager';
 import { isStudioFrame, isAllowedDisplayRequest } from './capturePolicy';
 import {
   AudioRoutingGuardManager,
@@ -69,7 +69,8 @@ if (!gotLock) { app.quit(); process.exit(0); }
 // ── 딥링크 프로토콜 등록 (OAuth / 결제 콜백용) ────────────────────
 if (process.defaultApp && process.argv.length >= 2) {
   app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
-} else {
+} else if (path.basename(process.execPath).toLowerCase() !== 'talksync-teams-test.exe') {
+  // A side-by-side test build must not take over the installed app's OAuth handler.
   app.setAsDefaultProtocolClient(PROTOCOL);
 }
 
@@ -841,6 +842,22 @@ ipcMain.handle('app-audio:start', async (event, pid: number, creationTime: strin
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('app-audio:ended', info);
       }
+    },
+    async () => {
+      const list = await listCaptureApps(getAudioCaptureExePath(), process.pid);
+      if (!list.ok || !list.apps.some(app => isTeamsCaptureTarget(app, pid, creationTime))) return 'process';
+      if (!mainWindow || !isStudioPresetSender(event) || routingShutdown) return 'cancel';
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: 'question', title: 'TalkSync · Microsoft Teams',
+        message: pickOsLocaleMessage('듣기를 중지할 때까지 Teams 스피커 소리를 통역할까요?', 'Use the Teams speaker until you stop listening?'),
+        detail: pickOsLocaleMessage(
+          'Windows에서 Teams 통화 음성을 받기 위해 스피커 출력을 사용합니다. 같은 스피커의 다른 앱 소리나 더빙도 번역 서비스에 전송될 수 있습니다. 다른 재생을 멈추고 가능하면 더빙은 별도 장치로 들으세요.',
+          'This uses the Teams output device to capture calls on Windows. Other sounds and dubbing on that speaker may also reach the translation service. Pause other audio and use a separate output for dubbing if possible.'
+        ),
+        buttons: [pickOsLocaleMessage('이번에 허용', 'Allow once'), pickOsLocaleMessage('취소', 'Cancel')],
+        defaultId: 1, cancelId: 1, noLink: true,
+      });
+      return response === 0 && isStudioPresetSender(event) && !routingShutdown ? 'teams-output' : 'cancel';
     }
   );
 });

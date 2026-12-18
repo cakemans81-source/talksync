@@ -16,6 +16,10 @@
 #include <audioclient.h>
 #include <audioclientactivationparams.h>
 #include <audiopolicy.h>
+#include <endpointvolume.h>
+#include <ks.h>
+#include <ksmedia.h>
+#pragma comment(lib, "ksuser.lib")
 #include <tlhelp32.h>
 #include <avrt.h>
 #include <fcntl.h>
@@ -703,7 +707,178 @@ int16_t FloatToInt16(float sample) {
     return static_cast<int16_t>(std::lrintf(scaled));
 }
 
-int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation) {
+// Process loopback can return silent packets for Teams communications streams.
+// Only use a render endpoint after one-shot consent in Electron. Never fall back
+// to the system default or silently change speakers in the middle of a call.
+class TeamsOutput {
+    ComPtr<IMMDevice> speaker_;
+    struct Session {
+        ComPtr<IAudioSessionControl> control;
+        ComPtr<IAudioMeterInformation> meter;
+    };
+    using Meters = std::vector<Session>;
+    Meters meters_;
+    ULONGLONG refreshAt_ = 0;
+    UINT32 rate_ = 0;
+    UINT32 channels_ = 0;
+    bool floating_ = false;
+    UINT32 phase_ = 0;
+    float sum_ = 0;
+
+    static Meters FindMeters(IMMDevice* device, DWORD pid, const std::map<DWORD, ProcEntry>& procs) {
+        Meters meters;
+        ComPtr<IAudioSessionManager2> manager;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        int count = 0;
+        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                    reinterpret_cast<void**>(manager.Put()))) ||
+            FAILED(manager->GetSessionEnumerator(sessions.Put())) || FAILED(sessions->GetCount(&count))) return meters;
+        for (int i = 0; i < count; ++i) {
+            ComPtr<IAudioSessionControl> control;
+            ComPtr<IAudioSessionControl2> session;
+            ComPtr<IAudioMeterInformation> meter;
+            DWORD owner = 0;
+            AudioSessionState state;
+            if (FAILED(sessions->GetSession(i, control.Put())) ||
+                FAILED(control->GetState(&state)) || state != AudioSessionStateActive ||
+                FAILED(control->QueryInterface(IID_PPV_ARGS(session.Put()))) ||
+                session->GetProcessId(&owner) != S_OK || !IsDescendantOf(owner, pid, procs) ||
+                FAILED(control->QueryInterface(IID_PPV_ARGS(meter.Put())))) continue;
+            meters.push_back({std::move(control), std::move(meter)});
+        }
+        return meters;
+    }
+
+public:
+    bool Open(DWORD pid, ComPtr<IAudioClient>& client) {
+        const auto procs = SnapshotProcesses();
+        const auto target = procs.find(pid);
+        if (target == procs.end()) return false;
+        const auto name = ToLowerAscii(target->second.exeName);
+        if (name != "ms-teams.exe" && name != "teams.exe" && name != "msteams.exe") return false;
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                    IID_PPV_ARGS(enumerator.Put())))) return false;
+        for (auto& ep : CollectActiveRenderDevices(enumerator.ptr)) {
+            auto found = FindMeters(ep.device.ptr, pid, procs);
+            if (found.empty()) continue;
+            if (speaker_) return false; // Ambiguous active outputs.
+            speaker_ = std::move(ep.device);
+            meters_ = std::move(found);
+        }
+        if (!speaker_ || FAILED(speaker_->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                                   reinterpret_cast<void**>(client.Put())))) return false;
+        WAVEFORMATEX* mix = nullptr;
+        if (FAILED(client->GetMixFormat(&mix)) || !mix) return false;
+        const bool extended = mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+            mix->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+        const auto* ex = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(mix);
+        floating_ = mix->wBitsPerSample == 32 && (mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
+            (extended && IsEqualGUID(ex->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)));
+        const bool pcm = mix->wBitsPerSample == 16 && (mix->wFormatTag == WAVE_FORMAT_PCM ||
+            (extended && IsEqualGUID(ex->SubFormat, KSDATAFORMAT_SUBTYPE_PCM)));
+        channels_ = mix->nChannels;
+        rate_ = mix->nSamplesPerSec;
+        const bool ok = (floating_ || pcm) && channels_ && rate_ >= 8000 &&
+            mix->nBlockAlign == channels_ * (mix->wBitsPerSample / 8) &&
+            SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, mix, nullptr));
+        CoTaskMemFree(mix);
+        refreshAt_ = GetTickCount64() + 500;
+        return ok;
+    }
+
+    bool StillActive(DWORD pid, unsigned long long created) {
+        const auto now = GetTickCount64();
+        if (now < refreshAt_) return true;
+        refreshAt_ = now + 500;
+        if (ProcessCreationTime(pid) != created) return false;
+        // Keep only the original session objects. A new call or another
+        // output on the same process must not inherit the previous approval.
+        for (const auto& session : meters_) {
+            AudioSessionState state;
+            if (SUCCEEDED(session.control.ptr->GetState(&state)) && state == AudioSessionStateActive) return true;
+        }
+        return false;
+    }
+
+    // A session meter is a voice gate, not isolation. Never forward the device
+    // mix during Teams silence (in particular, our own delayed translation).
+    bool Audible() const {
+        for (const auto& session : meters_) {
+            float peak = 0;
+            if (SUCCEEDED(session.meter.ptr->GetPeakValue(&peak)) && peak > 0.00001f) return true;
+        }
+        return false;
+    }
+
+    template<class Convert>
+    void Decode(const BYTE* data, UINT32 frames, std::vector<int16_t>& out, Convert convert) {
+        const bool pass = data && Audible();
+        out.clear();
+        if (!pass) sum_ = 0;
+        for (UINT32 i = 0; i < frames; ++i) {
+            float mono = 0;
+            if (pass) {
+                for (UINT32 c = 0; c < channels_; ++c) {
+                    const size_t j = static_cast<size_t>(i) * channels_ + c;
+                    mono += floating_ ? reinterpret_cast<const float*>(data)[j]
+                                      : reinterpret_cast<const int16_t*>(data)[j] / 32768.0f;
+                }
+                mono /= channels_;
+            }
+            // Integrate over each 16 kHz output sample, including fractional
+            // boundaries for speakers running at 44.1 kHz.
+            UINT32 left = 16000;
+            while (left) {
+                const auto part = std::min(rate_ - phase_, left);
+                sum_ += mono * part;
+                phase_ += part;
+                left -= part;
+                if (phase_ == rate_) {
+                    out.push_back(convert(sum_ / rate_));
+                    phase_ = 0;
+                    sum_ = 0;
+                }
+            }
+        }
+    }
+};
+
+HRESULT OpenProcessLoopback(DWORD targetPid, HANDLE doneEvent, ComPtr<IAudioClient>& audioClient) {
+    AUDIOCLIENT_ACTIVATION_PARAMS activationParams = {};
+    activationParams.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    activationParams.ProcessLoopbackParams.TargetProcessId = targetPid;
+    activationParams.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+
+    PROPVARIANT activateProp = {};
+    activateProp.vt = VT_BLOB;
+    activateProp.blob.cbSize = sizeof(activationParams);
+    activateProp.blob.pBlobData = reinterpret_cast<BYTE*>(&activationParams);
+
+    auto* handler = new ActivateCompletionHandler(doneEvent);
+    ComPtr<IActivateAudioInterfaceAsyncOperation> asyncOp;
+    HRESULT hr = ActivateAudioInterfaceAsync(
+        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+        __uuidof(IAudioClient),
+        &activateProp,
+        handler,
+        asyncOp.Put()
+    );
+
+    if (SUCCEEDED(hr)) {
+        DWORD waitRes = WaitForSingleObject(doneEvent, 5000);
+        if (waitRes == WAIT_OBJECT_0) {
+            hr = handler->GetResult(audioClient.Put());
+        } else {
+            hr = E_ABORT;
+        }
+    }
+    handler->Release();
+    return hr;
+}
+
+int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation, bool teamsOutput) {
     _setmode(_fileno(stdout), _O_BINARY);
 
     if (targetPid == 0 || expectedCreation == 0 || ProcessCreationTime(targetPid) != expectedCreation) {
@@ -739,43 +914,21 @@ int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation) {
     SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
     HANDLE watchThread = CreateThread(nullptr, 0, StdinWatchThread, stopEvent, 0, nullptr);
 
-    AUDIOCLIENT_ACTIVATION_PARAMS activationParams = {};
-    activationParams.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
-    activationParams.ProcessLoopbackParams.TargetProcessId = targetPid;
-    activationParams.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-
-    PROPVARIANT activateProp = {};
-    activateProp.vt = VT_BLOB;
-    activateProp.blob.cbSize = sizeof(activationParams);
-    activateProp.blob.pBlobData = reinterpret_cast<BYTE*>(&activationParams);
-
-    auto* handler = new ActivateCompletionHandler(doneEvent);
-    ComPtr<IActivateAudioInterfaceAsyncOperation> asyncOp;
-    hr = ActivateAudioInterfaceAsync(
-        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-        __uuidof(IAudioClient),
-        &activateProp,
-        handler,
-        asyncOp.Put()
-    );
-
     ComPtr<IAudioClient> audioClient;
-    if (SUCCEEDED(hr)) {
-        DWORD waitRes = WaitForSingleObject(doneEvent, 5000);
-        if (waitRes == WAIT_OBJECT_0) {
-            hr = handler->GetResult(audioClient.Put());
-        } else {
-            hr = E_ABORT;
-        }
+    TeamsOutput teams;
+    if (teamsOutput) {
+        hr = teams.Open(targetPid, audioClient) ? S_OK : E_FAIL;
+    } else {
+        hr = OpenProcessLoopback(targetPid, doneEvent, audioClient);
     }
-    handler->Release();
 
     if (FAILED(hr) || !audioClient) {
-        std::fprintf(
-            stderr,
-            "{\"event\":\"error\",\"message\":\"ActivateAudioInterfaceAsync failed (0x%08lx)\"}\n",
-            static_cast<unsigned long>(hr)
-        );
+        if (teamsOutput) {
+            std::fprintf(stderr, "{\"event\":\"teams-output-unavailable\"}\n");
+        } else {
+            std::fprintf(stderr, "{\"event\":\"error\",\"message\":\"ActivateAudioInterfaceAsync failed (0x%08lx)\"}\n",
+                         static_cast<unsigned long>(hr));
+        }
         std::fflush(stderr);
         SetEvent(stopEvent);
         if (watchThread) { WaitForSingleObject(watchThread, 500); CloseHandle(watchThread); }
@@ -826,7 +979,7 @@ int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation) {
         AUDCLNT_STREAMFLAGS_LOOPBACK |
         AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
 
-    hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, autoConvertFlags, 200000, 0, &float16kFmt, nullptr);
+    if (!teamsOutput) hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, autoConvertFlags, 200000, 0, &float16kFmt, nullptr);
     if (FAILED(hr)) {
         captureFmt = CaptureFmt::Float48k;
         hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, autoConvertFlags, 200000, 0, &float48Fmt, nullptr);
@@ -950,6 +1103,11 @@ int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation) {
             break;
         }
 
+        if (teamsOutput && !teams.StillActive(targetPid, expectedCreation)) {
+            std::fprintf(stderr, "{\"event\":\"teams-output-unavailable\"}\n");
+            std::fflush(stderr);
+            break;
+        }
         const int desiredDuck = g_duckPercent.load();
         if (waitResult == WAIT_OBJECT_0 + 1 || desiredDuck != lastAppliedDuck) {
             duckManager.Apply(targetPid, desiredDuck);
@@ -1000,7 +1158,11 @@ int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation) {
             if (numFrames > 0) {
                 const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || pData == nullptr;
                 const int activeDuck = g_duckPercent.load();
-                if (captureFmt == CaptureFmt::Pcm16k) {
+                if (teamsOutput) {
+                    teams.Decode(silent ? nullptr : pData, numFrames, outBuf,
+                        [&](float sample) { return applyFloatSampleWithMakeup(sample, activeDuck); });
+                    if (!outBuf.empty()) std::fwrite(outBuf.data(), sizeof(int16_t), outBuf.size(), stdout);
+                } else if (captureFmt == CaptureFmt::Pcm16k) {
                     if (silent) {
                         outBuf.assign(numFrames, 0);
                         std::fwrite(outBuf.data(), sizeof(int16_t), outBuf.size(), stdout);
@@ -1063,6 +1225,7 @@ int RunCaptureMode(DWORD targetPid, unsigned long long expectedCreation) {
 
 int main(int argc, char* argv[]) {
     bool listMode = false;
+    bool teamsOutput = false;
     DWORD excludePid = 0;
     DWORD targetPid = 0;
     unsigned long long expectedCreation = 0;
@@ -1076,6 +1239,8 @@ int main(int argc, char* argv[]) {
             targetPid = static_cast<DWORD>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--creation-time") == 0 && i + 1 < argc) {
             expectedCreation = std::strtoull(argv[++i], nullptr, 10);
+        } else if (std::strcmp(argv[i], "--teams-output") == 0) {
+            teamsOutput = true;
         } else if (std::strcmp(argv[i], "--duck") == 0 && i + 1 < argc) {
             int val = std::atoi(argv[++i]);
             if (val < 0) val = 0;
@@ -1088,7 +1253,7 @@ int main(int argc, char* argv[]) {
         return RunListMode(excludePid);
     }
     if (targetPid != 0) {
-        return RunCaptureMode(targetPid, expectedCreation);
+        return RunCaptureMode(targetPid, expectedCreation, teamsOutput);
     }
 
     std::fprintf(stderr, "Usage:\n  talksync-audio-capture.exe --list [--exclude-pid <pid>]\n  talksync-audio-capture.exe --pid <targetPid>\n");

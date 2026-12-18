@@ -146,6 +146,11 @@ export async function listCaptureApps(
   return inFlightListApps;
 }
 
+export function isTeamsCaptureTarget(app: CaptureTargetApp, pid: number, creationTime: string): boolean {
+  return app.pid === pid && app.creationTime === creationTime &&
+    /^(?:ms-teams|teams|msteams)\.exe$/i.test(app.name);
+}
+
 export class AppAudioCaptureManager {
   private child: ChildProcessWithoutNullStreams | null = null;
   private stopping = false;
@@ -208,7 +213,8 @@ export class AppAudioCaptureManager {
     pid: number,
     creationTime: string,
     onChunk: (chunk: AppAudioChunk) => void,
-    onEnded: (info: AppAudioEndedInfo) => void
+    onEnded: (info: AppAudioEndedInfo) => void,
+    authorize?: () => Promise<'process' | 'teams-output' | 'cancel'>
   ): Promise<{ ok: boolean; reason?: string }> {
     this.stop();
     const generation = this.generation;
@@ -242,8 +248,14 @@ export class AppAudioCaptureManager {
       };
     }
 
+    const mode = authorize ? await authorize() : 'process';
+    if (this.generation !== generation || mode === 'cancel') {
+      return { ok: false, reason: pickOsLocaleMessage('듣기를 취소했습니다.', 'Listening cancelled.') };
+    }
+    const args = ['--pid', String(pid), '--creation-time', creationTime, '--duck', String(this.duckPercent)];
+    if (mode === 'teams-output') args.push('--teams-output');
     return new Promise((resolve) => {
-      const proc = this.spawnHelper(exePath, ['--pid', String(pid), '--creation-time', creationTime, '--duck', String(this.duckPercent)], {
+      const proc = this.spawnHelper(exePath, args, {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });
@@ -331,6 +343,12 @@ export class AppAudioCaptureManager {
               const ev = JSON.parse(line) as { event?: string; message?: string };
               if (ev.event === 'ready') {
                 finishStart(this.child === proc && !this.stopping ? { ok: true } : { ok: false, reason: 'Capture was replaced' });
+              } else if (ev.event === 'teams-output-unavailable') {
+                exitReason = pickOsLocaleMessage(
+                  'Teams 통화 스피커를 확인할 수 없습니다. 통화에 입장한 뒤 스피커 하나를 선택하고 듣기를 시작하세요.',
+                  'Cannot identify the Teams speaker. Join the call, select one speaker, then start listening.'
+                );
+                finishStart({ ok: false, reason: exitReason });
               } else if (ev.event === 'error') {
                 const reason =
                   ev.message ||

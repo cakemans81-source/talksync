@@ -112,6 +112,7 @@ export function useTargetAppRx({
       startedRef.current = false;
       wasReadyRef.current = false;
       setChunkHandler(null);
+      void stopCapture();
       disconnectLive();
       queueMicrotask(() => {
         setRxState('error');
@@ -123,6 +124,7 @@ export function useTargetAppRx({
       startedRef.current = false;
       wasReadyRef.current = false;
       setChunkHandler(null);
+      void stopCapture();
       queueMicrotask(() => {
         setRxState('stopped');
         setRxError(
@@ -132,7 +134,7 @@ export function useTargetAppRx({
         );
       });
     }
-  }, [geminiLive.state, geminiLive.error, disconnectLive, sendAudioChunk, sendAudioStreamEnd, setChunkHandler]);
+  }, [geminiLive.state, geminiLive.error, disconnectLive, sendAudioChunk, sendAudioStreamEnd, setChunkHandler, stopCapture]);
 
   // 캡처 상태 동기화 및 외부 요인(대상 앱 종료 등)으로 멈추면 통역도 정리
   useEffect(() => {
@@ -185,6 +187,8 @@ export function useTargetAppRx({
         return true;
       }
 
+      setRxState('idle');
+      setRxError(null);
       const captured = await startCapture(selection);
       if (!captured) {
         setRxState('error');
@@ -249,8 +253,9 @@ export function useTargetAppRx({
       return false;
     }
 
-    const captureReady = await ensureCapture(selection);
-    if (!captureReady || selection !== getSelection()) {
+    // Both desktop entry points have already obtained consent. A stop or
+    // device loss during authentication must never re-open the speaker.
+    if (!hasCapture(selection) || selection !== getSelection()) {
       return false;
     }
 
