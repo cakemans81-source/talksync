@@ -50,6 +50,8 @@ function Read-Journal {
         $value.phase -cnotin @('prepared', 'active', 'restoring') -or
         $value.edition -cnotin @('discord', 'discordptb', 'discordcanary', 'zoom', 'teams', 'ms-teams', 'msteams') -or
         ($script:fixedEdition -and $value.edition -cne $script:fixedEdition) -or
+        ($null -ne $value.restoreSpeaker -and ($value.restoreSpeaker -isnot [bool] -or
+          $value.edition -cnotin @('teams', 'ms-teams', 'msteams'))) -or
         $value.restoreMicrophone -isnot [bool] -or $value.restoreProfile -isnot [bool]) { return }
     return $snapshot
 }
@@ -206,6 +208,7 @@ function Start-VoiceRestore($Snapshot, [int]$DiscordProcessId) {
             restoreMicrophone = $withChild.value.restoreMicrophone
             restoreProfile = $withChild.value.restoreProfile
         }
+        if ($null -ne $withChild.value.restoreSpeaker) { $request.restoreSpeaker = $withChild.value.restoreSpeaker }
         # A UTF-8 StreamWriter without BOM is needed for the helper's one-line JSON protocol.
         $writer = [IO.StreamWriter]::new($child.StandardInput.BaseStream, $script:utf8)
         try { $writer.WriteLine(($request | ConvertTo-Json -Depth 8 -Compress)) } finally { $writer.Dispose() }
@@ -222,7 +225,10 @@ function Start-VoiceRestore($Snapshot, [int]$DiscordProcessId) {
         if ($reply.profileRestored -is [bool] -and $reply.profileRestored) {
             $withChild.value.restoreProfile = $false
         }
-        if (-not $withChild.value.restoreMicrophone -and -not $withChild.value.restoreProfile) {
+        if ($withChild.value.restoreSpeaker -and $reply.speakerRestored -is [bool] -and $reply.speakerRestored) {
+            $withChild.value.restoreSpeaker = $false
+        }
+        if (-not $withChild.value.restoreMicrophone -and -not $withChild.value.restoreProfile -and -not $withChild.value.restoreSpeaker) {
             Remove-ArmedJournal $withChild
         } else {
             $withChild.value.PSObject.Properties.Remove('helperPid')
@@ -266,7 +272,7 @@ function Run-Worker($Owner) {
     if (-not (Wait-ForOldHelper $snapshot.value.helperPid $snapshot.value.helperStartUtcTicks)) { return }
     $snapshot = Read-ArmedJournal
     if (-not $snapshot) { return }
-    if (-not $snapshot.value.restoreMicrophone -and -not $snapshot.value.restoreProfile) {
+    if (-not $snapshot.value.restoreMicrophone -and -not $snapshot.value.restoreProfile -and -not $snapshot.value.restoreSpeaker) {
         Remove-ArmedJournal $snapshot
         return
     }

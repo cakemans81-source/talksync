@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useAudioRouter } from '@/hooks/useAudioRouter';
 import { useGeminiLive, type LiveTranscriptEvent } from '@/hooks/useGeminiLive';
 import { useManagedLiveSession, type ManagedChannelId } from '@/hooks/useManagedLiveSession';
-import { findMeetingPresetVirtualInput } from '@/lib/audioDeviceBinding';
+import { findMeetingPresetVirtualInput, resolveTeamsCables } from '@/lib/audioDeviceBinding';
 import { findMeetingPresetApp, meetingAppNames, meetingPresets, type MeetingPreset } from '@/lib/meetingPreset';
 import { type DomainPresetId } from '@/lib/domainPresets';
 import { sanitizeGlossaryEntries, type GlossaryEntry } from '@/lib/customGlossary';
@@ -322,6 +322,10 @@ function StudioPageContent({ userId }: { userId: string }) {
     onMissingApiKey: openApiKeyModal,
   });
   const targetAppCapture = targetAppRx.capture;
+  const teamsCable = targetAppCapture.cable;
+  const txAttempt = useRef<symbol | null>(null);
+  const teamsRoute = isElectron && targetAppCapture.selectedApp && findMeetingPresetApp('teams', [targetAppCapture.selectedApp])
+    ? resolveTeamsCables([...pipeline.devices.inputs, ...pipeline.devices.outputs]) : null;
 
   // 입(Tx) — 내 말 실시간 통역 송출 전용 세션 (RX 더빙 재생 중 스피커 잔향 재번역 억제 연동)
   const micTx = useMicTxTranslate({
@@ -842,13 +846,17 @@ function StudioPageContent({ userId }: { userId: string }) {
   }
 
   async function startMicTxWithAuth() {
-    if (micTx.isRunning()) return;
+    if (micTx.isRunning() || txAttempt.current) return;
+    const attempt = txAttempt.current = Symbol();
     if (!preparingChannels.rx && !isRxActive) {
       markCountdownStart();
     }
     setPreparingChannels((prev) => ({ ...prev, tx: true }));
 
     try {
+      if (isElectron) await targetAppCapture.prepareTeamsTx(micDeviceId);
+      if (txAttempt.current !== attempt || !studioMountedRef.current) return;
+      if (teamsCable.txId) setVirtualMicDeviceId(teamsCable.txId);
       const creds = await acquireCredentials(
         'tx',
         (nextToken) => micTx.rotateEphemeralToken(nextToken),
@@ -863,6 +871,10 @@ function StudioPageContent({ userId }: { userId: string }) {
         return;
       }
 
+      if (txAttempt.current !== attempt || !studioMountedRef.current) {
+        void managed.releaseChannelSession('tx');
+        return;
+      }
       const ok = await micTx.start({
         apiKey: creds.apiKey,
         ephemeralToken: creds.ephemeralToken,
@@ -871,7 +883,7 @@ function StudioPageContent({ userId }: { userId: string }) {
         txVoice,
         micDeviceId,
         earphoneDeviceId,
-        virtualMicDeviceId,
+        virtualMicDeviceId: teamsCable.txId ?? virtualMicDeviceId,
         domainPreset,
         customGlossary,
       });
@@ -879,8 +891,12 @@ function StudioPageContent({ userId }: { userId: string }) {
         void managed.releaseChannelSession('tx');
         setPreparingChannels((prev) => ({ ...prev, tx: false }));
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && txAttempt.current === attempt) setLiveToast(error.message);
       setPreparingChannels((prev) => ({ ...prev, tx: false }));
+    } finally {
+      if (txAttempt.current === attempt) txAttempt.current = null;
+      if (!micTx.isRunning() && teamsCable.txId) void teamsCable.stop('tx');
     }
   }
 
@@ -1044,7 +1060,7 @@ function StudioPageContent({ userId }: { userId: string }) {
     setPreparingChannels((prev) => ({ ...prev, rx: true }));
 
     try {
-      const captureReady = await targetAppRx.ensureCapture(selection);
+      const captureReady = await targetAppRx.ensureCapture(selection, earphoneDeviceId);
       if (!captureReady) {
         setPreparingChannels((prev) => ({ ...prev, rx: false }));
         return;
@@ -1180,7 +1196,7 @@ function StudioPageContent({ userId }: { userId: string }) {
     preset?: MeetingPreset,
     matchedApp?: AppAudioSelection
   ) {
-    if (presetBusyRef.current || (isRxActive && isTxActive)) return;
+    if (presetBusyRef.current || txAttempt.current || (isRxActive && isTxActive)) return;
 
     if (isElectron === true) {
       if (!desktopSelection || desktopSelection !== targetAppCapture.getSelection()) {
@@ -1218,16 +1234,21 @@ function StudioPageContent({ userId }: { userId: string }) {
       return;
     }
 
+    if (desktopSelection && isRxActive) return startMicTxWithAuth();
+    if (desktopSelection && isTxActive) return startTargetAppWithAuth(desktopSelection);
+    const attempt = txAttempt.current = Symbol();
     markCountdownStart();
     setPreparingChannels({ rx: true, tx: true });
 
     try {
       // Teams speaker consent must precede any metered session.
-      if (desktopSelection && !(await targetAppRx.ensureCapture(desktopSelection))) {
+      if (desktopSelection && !(await targetAppRx.ensureCapture(desktopSelection, earphoneDeviceId, micDeviceId))) {
         if (desktopSelection !== targetAppCapture.getSelection()) showDesktopSelectionRequired();
         setPreparingChannels({ rx: false, tx: false });
         return;
       }
+      if (attempt !== txAttempt.current || !studioMountedRef.current) return;
+      if (teamsCable.txId) setVirtualMicDeviceId(teamsCable.txId);
       let rxCreds: { apiKey?: string; ephemeralToken?: string; model?: string } | null = null;
       let txCreds: { apiKey?: string; ephemeralToken?: string; model?: string } | null = null;
 
@@ -1292,7 +1313,7 @@ function StudioPageContent({ userId }: { userId: string }) {
         txCreds = { apiKey };
       }
 
-      if (desktopSelection && !targetAppCapture.hasCapture(desktopSelection)) {
+      if (attempt !== txAttempt.current || !studioMountedRef.current || (desktopSelection && !targetAppCapture.hasCapture(desktopSelection))) {
         setPreparingChannels({ rx: false, tx: false });
         if (!isRxActive) void managed.releaseChannelSession('rx', !isTxActive);
         if (!isTxActive) void managed.releaseChannelSession('tx', !isRxActive);
@@ -1337,7 +1358,7 @@ function StudioPageContent({ userId }: { userId: string }) {
           txVoice,
           micDeviceId,
           earphoneDeviceId,
-          virtualMicDeviceId,
+          virtualMicDeviceId: teamsCable.txId ?? virtualMicDeviceId,
           domainPreset,
           customGlossary,
         });
@@ -1354,6 +1375,8 @@ function StudioPageContent({ userId }: { userId: string }) {
     } catch {
       setPreparingChannels({ rx: false, tx: false });
     } finally {
+      if (txAttempt.current === attempt) txAttempt.current = null;
+      if (!micTx.isRunning() && teamsCable.txId) void teamsCable.stop('tx');
       if (desktopSelection && !isRxActive && !targetAppRx.isRunning() && targetAppCapture.hasCapture(desktopSelection)) {
         void targetAppCapture.stopCapture();
       }
@@ -1361,6 +1384,8 @@ function StudioPageContent({ userId }: { userId: string }) {
   }
 
   function handleCancelPreparingOrConnecting() {
+    txAttempt.current = null;
+    void teamsCable.stop('tx');
     setPreparingChannels({ rx: false, tx: false });
     if (isElectron === true) {
       void targetAppRx.stopAll();
@@ -1372,6 +1397,8 @@ function StudioPageContent({ userId }: { userId: string }) {
   }
 
   function handleStopAll() {
+    txAttempt.current = null;
+    void teamsCable.stop('tx');
     setPreparingChannels({ rx: false, tx: false });
     if (liveActive) {
       handleLiveStop();
@@ -1395,7 +1422,10 @@ function StudioPageContent({ userId }: { userId: string }) {
   async function restoreMeetingPreset(mode: MeetingPreset): Promise<DesktopPresetApplyResult> {
     try {
       const result = await window.electronAPI?.restoreMeetingVoicePreset?.(mode);
-      if (result?.ok && !result.active && !result.pending) return { ok: true };
+      if (result?.ok && !result.active && !result.pending) {
+        if (mode === 'teams') teamsCable.closeRecoveryMonitor();
+        return { ok: true };
+      }
     } catch {
       // The main process retains the journal until both fields are accounted for.
     }
@@ -1448,7 +1478,9 @@ function StudioPageContent({ userId }: { userId: string }) {
       if (!matched?.creationTime) return failure('선택한 앱을 실행한 후 다시 적용해 주세요.', 'Open the selected desktop app and apply the preset again.');
       const devices = await navigator.mediaDevices.enumerateDevices();
       if (!studioMountedRef.current) return interrupted();
-      let output = devices.find((device) => device.kind === 'audiooutput' && device.deviceId === virtualMicDeviceId);
+      const pair = preset === 'teams' ? resolveTeamsCables(devices) : null;
+      if (pair === 'incomplete') return failure('CABLE-A와 B의 연결을 확인하세요.', 'Check CABLE-A and B.');
+      let output = pair?.tx.render ?? devices.find((device) => device.kind === 'audiooutput' && device.deviceId === virtualMicDeviceId);
       if (!findMeetingPresetVirtualInput(output, devices)) {
         const candidates = devices.filter((device) => device.kind === 'audiooutput' && findMeetingPresetVirtualInput(device, devices));
         if (candidates.length === 1) output = candidates[0];
@@ -1622,9 +1654,19 @@ function StudioPageContent({ userId }: { userId: string }) {
   useEffect(() => {
     if (wasTxActiveRef.current && !isTxActive) {
       void releaseChannelSession('tx');
+      if (teamsCable.txId) void teamsCable.stop('tx');
     }
     wasTxActiveRef.current = isTxActive;
-  }, [isTxActive, releaseChannelSession]);
+  }, [isTxActive, releaseChannelSession, teamsCable]);
+
+  useEffect(() => {
+    if (isTxActive && teamsCable.txId && micTx.txWarning) {
+      txAttempt.current = null;
+      setPreparingChannels(prev => ({ ...prev, tx: false }));
+      setLiveToast(micTx.txWarning);
+      micTx.stop();
+    }
+  }, [isTxActive, teamsCable, micTx.txWarning, micTx.stop]);
 
   const selectedVirtualMicLabel =
     pipeline.devices.outputs.find((d) => d.deviceId === virtualMicDeviceId)?.label ||
@@ -1640,7 +1682,7 @@ function StudioPageContent({ userId }: { userId: string }) {
     const api = window.electronAPI;
     if (!api) return;
 
-    if (isTxActive && pairedMicLabel) {
+    if (isTxActive && pairedMicLabel && !teamsCable.txId) {
       if (!txRoutingActiveRef.current) {
         txRoutingActiveRef.current = true;
         void api.activateTxAudioRouting?.(pairedMicLabel, pairedMicLabel).catch(() => {
@@ -1658,7 +1700,7 @@ function StudioPageContent({ userId }: { userId: string }) {
         if (studioMountedRef.current) setLiveToast(isKo ? 'Windows 마이크 복원이 대기 중입니다.' : 'Windows microphone restoration is pending.');
       });
     }
-  }, [isTxActive, pairedMicLabel, isKo]);
+  }, [isTxActive, pairedMicLabel, isKo, teamsCable]);
 
   useEffect(() => {
     studioMountedRef.current = true;
@@ -2278,12 +2320,29 @@ function StudioPageContent({ userId }: { userId: string }) {
                 apps={targetAppCapture.apps}
                 selectedPid={targetAppCapture.selectedPid}
                 isScanning={targetAppCapture.isScanning}
-                isBusy={isRxActive || isRxPreparingOrConnecting}
+                isBusy={isRxActive || isRxPreparingOrConnecting || isTxPreparingOrConnecting || (isTxActive && !!teamsCable.txId)}
                 onSelect={(pid) =>
                   targetAppCapture.setSelectedApp(targetAppCapture.apps.find((app) => app.pid === pid) ?? null)
                 }
                 onRefresh={() => void targetAppCapture.refreshApps()}
               />
+            )}
+            {targetAppCapture.recoveryMonitor && (
+              <div role="alert" className="text-sm text-center">
+                {isKo ? 'Teams 복원 대기 중 · B 원음만 재생 중입니다. 회의 앱 설정에서 복원을 다시 시도하세요.' : 'Teams restoration pending. Only B monitoring is active. Retry in meeting settings.'}
+                <button type="button" className="ml-2 underline" onClick={() => teamsCable.closeRecoveryMonitor()}>
+                  {isKo ? '원음 재생 종료' : 'Stop monitoring'}
+                </button>
+              </div>
+            )}
+            {teamsRoute && (
+              <p role="status" className="text-xs text-center">
+                {teamsRoute === 'incomplete'
+                  ? (isKo ? 'Teams · CABLE-A와 B의 연결을 확인하세요.' : 'Teams · Check CABLE-A and B.')
+                  : (isKo
+                    ? `Teams · 말하기 ${/cable-a/i.test(teamsRoute.tx.render.label) ? 'A' : '기본 CABLE'} / 듣기 B · B에는 Teams 소리만 보내세요. 중지하면 장치 설정이 복원됩니다.`
+                    : `Teams · Speak via ${/cable-a/i.test(teamsRoute.tx.render.label) ? 'A' : 'CABLE'} / Listen via B · Reserve B for Teams. Stopping restores devices.`)}
+              </p>
             )}
             {isElectron === false && (
               <section aria-labelledby="studio-tab-source-heading" className={sourcePickerStyles.picker}>
@@ -2440,6 +2499,8 @@ function StudioPageContent({ userId }: { userId: string }) {
               onTogglePreview={micTx.setPreviewInEarphone}
               onStartTx={handleStartMicTx}
               onStopTx={() => {
+                txAttempt.current = null;
+                void teamsCable.stop('tx');
                 setPreparingChannels((prev) => ({ ...prev, tx: false }));
                 micTx.stop();
               }}

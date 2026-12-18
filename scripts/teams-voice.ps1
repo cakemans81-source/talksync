@@ -12,12 +12,17 @@ function Get-MeetingWindow([int]$ProcessId) {
     $script:deviceTabTypes = @([Windows.Automation.ControlType]::TabItem, [Windows.Automation.ControlType]::ListItem,
         [Windows.Automation.ControlType]::Button, [Windows.Automation.ControlType]::Hyperlink)
     Initialize-MeetingFamily $ProcessId @('ms-teams', 'Teams', 'MSTeams')
-    $windows = @(Get-MeetingFamilyWindows)
-    $settings = Find-TeamsSettingsWindow $windows
-    if ($settings) { return Show-MeetingWindow $settings }
-    $homes = @($windows | Where-Object { Find-TeamsMenu $_ -IncludeOffscreen })
-    if ($homes.Count -ne 1) { Fail 'settings' }
-    return Show-MeetingWindow $homes[0]
+    # A newly activated TeamsWebView exposes its window before WebView2
+    # publishes the header. Wait for a unique, actionable settings surface.
+    $ready = Wait-ForUi {
+        $windows = @(Get-MeetingFamilyWindows)
+        $settings = Find-TeamsSettingsWindow $windows
+        if ($settings) { return $settings }
+        $homes = @($windows | Where-Object { Find-TeamsMenu $_ -IncludeOffscreen })
+        if ($homes.Count -gt 1) { Fail 'settings' }
+        if ($homes.Count -eq 1) { return $homes[0] }
+    } 'settings' 5500
+    return Show-MeetingWindow $ready
 }
 
 function Find-TeamsMenu($Window, [switch]$IncludeOffscreen) {
@@ -116,14 +121,17 @@ function Open-VoiceSettings {
                 }
             } catch {}
         }
-        $settingsWindow = Wait-ForUi { Find-TeamsSettingsWindow @(Get-MeetingFamilyWindows -Refresh) } 'settings'
+        $script:step = 'wait-settings-window'
+        $settingsWindow = Wait-ForUi { Find-TeamsSettingsWindow @(Get-MeetingFamilyWindows -Refresh) } 'settings' 6500
         $script:window = Show-MeetingWindow $settingsWindow
         $script:openedTeamsSettingsId = Get-ElementId $script:window
         $deviceTab = Find-TeamsAction $script:deviceLabels $script:deviceTabTypes
     }
+    $script:step = 'select-devices'
     if (-not $deviceTab) { Fail 'settings' }
     Invoke-Control $deviceTab 'settings'
-    $null = Wait-ForUi { if (Test-DevicePage) { $true } } 'settings'
+    $script:step = 'wait-device-controls'
+    $null = Wait-ForUi { if (Test-DevicePage) { $true } } 'settings' 5500
 }
 
 function Close-VoiceSettings {
@@ -192,20 +200,21 @@ $script:restoreFocus = {
         $script:previousFocus.Current.IsEnabled) { $script:previousFocus.SetFocus() }
 }
 
-function Find-TeamsMicrophoneList {
+function Find-TeamsMicrophoneList([string]$Field = 'microphone') {
     # Teams renders the microphone list alongside its combo box in the accessibility tree.
     $lists = @(Get-Descendants $script:window | Where-Object {
         $_.Current.ControlType -eq [Windows.Automation.ControlType]::List -and
-        $_.Current.AutomationId -ceq 'microphone-settings-dropdown-listbox'
+        ($_.Current.AutomationId -ceq "$Field-settings-dropdown-listbox" -or
+         ($Field -eq 'speaker' -and $_.Current.AutomationId -ceq 'speakers-settings-dropdown-listbox'))
     })
     if ($lists.Count -eq 1) { return $lists[0] }
 }
 
-$script:hasMicrophonePopup = { return $null -ne (Find-TeamsMicrophoneList) }
+$script:hasMicrophonePopup = { param($Field) return $null -ne (Find-TeamsMicrophoneList $Field) }
 
-function Get-MicrophoneOptions($Combo) {
-    $script:step = 'teams-microphone-listbox'
-    $list = Find-TeamsMicrophoneList
+function Get-MicrophoneOptions($Combo, [string]$Field = 'microphone') {
+    $script:step = "teams-$Field-listbox"
+    $list = Find-TeamsMicrophoneList $Field
     if (-not $list) { return }
     $options = @(Get-Descendants $list -IncludeOffscreen | Where-Object {
         $_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem -and
@@ -214,16 +223,16 @@ function Get-MicrophoneOptions($Combo) {
     $selected = @($options | Where-Object {
         (Get-Pattern $_ ([Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected
     })
-    $script:step = 'teams-microphone-selected'
+    $script:step = "teams-$Field-selected"
     if ($selected.Count -ne 1) { return }
-    $script:step = 'teams-microphone-listbox-value'
-    if ((Read-Text $selected[0].Current.Name) -ceq (Get-Microphone -AllowMissing).option) {
+    $script:step = "teams-$Field-listbox-value"
+    if ((Read-Text $selected[0].Current.Name) -ceq (Get-Microphone -Field $Field -AllowMissing).option) {
         $options
     }
 }
 
-function Get-Microphone([switch]$AllowMissing) {
-    $combo = Find-Microphone
+function Get-Microphone([switch]$AllowMissing, [string]$Field = 'microphone') {
+    $combo = Find-Microphone $Field
     if ($combo) {
         $value = Get-Pattern $combo ([Windows.Automation.ValuePattern]::Pattern)
         if ($value -and $value.Current.Value) {
@@ -231,7 +240,7 @@ function Get-Microphone([switch]$AllowMissing) {
             if ($name) { return @{ display = $name; option = $name } }
         }
     }
-    if (-not $AllowMissing) { Fail 'microphone' }
+    if (-not $AllowMissing) { Fail $Field }
 }
 
 function Initialize-TeamsPointer {
@@ -320,32 +329,32 @@ function Invoke-TeamsPointer($Element, [string]$Field, [string]$Code) {
     Fail $Code
 }
 
-function Set-Microphone($Current, $Target) {
-    $stage = 'teams-microphone-preflight'
+function Set-Microphone($Current, $Target, [string]$Field = 'microphone') {
+    $stage = "teams-$Field-preflight"
     try {
-        $actual = Get-Microphone
+        $actual = Get-Microphone -Field $Field
         if (-not (Test-MicIdentity $actual $Current)) { Fail 'changed' }
         if (Test-MicIdentity $actual $Target) { return }
         try {
-            $menu = Open-MicrophoneMenu
+            $menu = Open-MicrophoneMenu $Field
             if (-not (Test-MicIdentity $menu.current $Current)) { Fail 'changed' }
             if (Test-MicIdentity $menu.current $Target) { return }
             $matches = @($menu.options | Where-Object { $_.Current.Name -ceq $Target.option })
-            if ($matches.Count -ne 1) { Fail 'microphone' }
+            if ($matches.Count -ne 1) { Fail $Field }
             $option = $matches[0]
-            $stage = 'teams-microphone-click'
-            Invoke-TeamsPointer $option 'microphone' 'microphone'
+            $stage = "teams-$Field-click"
+            Invoke-TeamsPointer $option $Field $Field
             # Fluent can rerender the combo and list after selection. Verify the fresh combo value without reopening its popup.
-            $stage = 'teams-microphone-value'
+            $stage = "teams-$Field-value"
             $null = Wait-ForUi {
-                if (Test-MicIdentity (Get-Microphone -AllowMissing) $Target) { $true }
-            } 'microphone'
-            $stage = 'teams-microphone-collapse'
+                if (Test-MicIdentity (Get-Microphone -Field $Field -AllowMissing) $Target) { $true }
+            } $Field
+            $stage = "teams-$Field-collapse"
         } finally {
-            try { Close-MicrophoneMenu } catch { }
+            try { Close-MicrophoneMenu $Field } catch { }
         }
-        $stage = 'teams-microphone-readback'
-        if (-not (Test-MicIdentity (Get-Microphone) $Target)) { Fail 'microphone' }
+        $stage = "teams-$Field-readback"
+        if (-not (Test-MicIdentity (Get-Microphone -Field $Field) $Target)) { Fail $Field }
     } catch {
         if (-not $script:bridgeFailureStage) { $script:bridgeFailureStage = $stage }
         throw

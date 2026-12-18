@@ -87,7 +87,7 @@ const presetGuidance = {
     name: 'Microsoft Teams',
     profile: ['소음 억제 끔', 'Noise suppression off'],
     path: ['설정 → 장치 → 마이크', 'Settings → Devices → Microphone'],
-    advanced: ['번역 음성이 끊기면 노이즈 억제 수준을 낮춰 보세요.', 'If translated audio cuts out, try lowering noise suppression.'],
+    advanced: ['말하기는 CABLE-A 또는 기본 CABLE을 사용합니다. B가 설치되어 있으면 듣기 시작 시 Teams 스피커가 CABLE-B로 바뀝니다.', 'Speaking uses CABLE-A or CABLE. Listening switches the Teams speaker to CABLE-B if installed.'],
   },
 } satisfies Record<MeetingPreset, { name: string; profile: [string, string]; path: [string, string]; advanced: [string, string] }>;
 

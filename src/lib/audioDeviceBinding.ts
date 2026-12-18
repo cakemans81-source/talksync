@@ -298,6 +298,32 @@ export function selectPreferredPhysicalDevice<T extends AudioDeviceLike>(
   return candidates[0];
 }
 
+export type TeamsCablePair = { render: AudioDeviceLike; capture: AudioDeviceLike };
+export type TeamsCables = { tx: TeamsCablePair; rx: TeamsCablePair };
+
+// Windows may list the communications/default aliases and "In 16ch" before
+// the stereo endpoint. Never pair channels by array order or a partial match.
+export function resolveTeamsCables(devices: readonly AudioDeviceLike[]): TeamsCables | 'incomplete' | null {
+  const concrete = devices.filter(d => d.deviceId && !['default', 'communications'].includes(d.deviceId) &&
+    (isVbCableSpeakerRx(d) || isVbCableMicrophoneTx(d)));
+  const hasTag = (tag: string) => concrete.some(d => extractVbCableTag(d.label) === tag);
+  if (!hasTag('b')) return null;
+  function pair(tag: string): TeamsCablePair | undefined {
+    const outputs = concrete.filter(d => isVbCableSpeakerRx(d) && !isVbCable16ChOutput(d) &&
+      extractVbCableTag(d.label) === tag);
+    if (outputs.length !== 1) return;
+    const capture = findMeetingPresetVirtualInput(outputs[0], concrete);
+    if (capture) return { render: outputs[0], capture };
+  }
+  // The single-cable edition labels the user's existing TX pair simply CABLE.
+  const tx = pair(hasTag('a') ? 'a' : 'default');
+  const rx = pair('b');
+  if (!tx || !rx || tx.render.deviceId === rx.render.deviceId || tx.capture.deviceId === rx.capture.deviceId) {
+    return 'incomplete';
+  }
+  return { tx, rx };
+}
+
 export function selectAutoAudioDevices(
   inputs: AudioDeviceLike[],
   outputs: AudioDeviceLike[]
@@ -314,6 +340,10 @@ export function selectAutoAudioDevices(
     };
   }
 
+  const teams = resolveTeamsCables([...inputs, ...outputs]);
+  if (teams && teams !== 'incomplete') {
+    return { mode: 'verified-vbcable', virtualInput: teams.tx.capture, virtualOutput: teams.tx.render, warnings: [] };
+  }
   const vbOutputs = outputs
     .filter(isVbCableSpeakerRx)
     .sort((a, b) => Number(isVbCable16ChOutput(a)) - Number(isVbCable16ChOutput(b)));

@@ -192,7 +192,7 @@ export function useTargetAppRx({
   }, [rxState, dubbingEnabled, sourceVolumePercent, setDuckVolume]);
 
   const ensureCapture = useCallback(
-    async (selection: AppAudioSelection): Promise<boolean> => {
+    async (selection: AppAudioSelection, outputId: string, micId?: string): Promise<boolean> => {
       if (selection !== getSelection()) {
         setRxState('error');
         setRxError(
@@ -215,7 +215,7 @@ export function useTargetAppRx({
       }
       setLoopWarning(false);
       setRxError(null);
-      const captured = await startCapture(selection);
+      const captured = await startCapture(selection, outputId, micId);
       if (!captured) {
         setRxState('error');
         return false;
@@ -309,7 +309,8 @@ export function useTargetAppRx({
         ephemeralToken,
         model,
         voiceName: liveVoice,
-        outputDeviceId: earphoneDeviceId,
+        outputDeviceId: appAudio.cable.sinkId ?? earphoneDeviceId,
+        pinPhysicalOutput: appAudio.cable.listening,
         muteLocalOutput: !dubbingEnabledRef.current,
         inputSampleRate: 16000,
         translationTargetLanguageCode: targetLanguageCode,

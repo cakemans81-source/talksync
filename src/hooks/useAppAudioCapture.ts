@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { TeamsCableSession } from '@/lib/teamsCableSession';
+import { findMeetingPresetApp } from '@/lib/meetingPreset';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
 
 export type AppAudioCaptureState = 'idle' | 'starting' | 'capturing' | 'ended' | 'error';
@@ -17,6 +19,9 @@ export function useAppAudioCapture() {
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [recoveryMonitor, setRecoveryMonitor] = useState(false);
+  const [cable] = useState(() => new TeamsCableSession(setError, setRecoveryMonitor));
+  const [usingCable, setUsingCable] = useState(false);
 
   const chunkHandlerRef = useRef<((chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) | null>(null);
   const selectionRef = useRef<AppAudioSelection | null>(null);
@@ -39,15 +44,32 @@ export function useAppAudioCapture() {
   const getSelection = useCallback(() => selectionRef.current, []);
   const hasCapture = useCallback((selection: AppAudioSelection) => capturedSelectionRef.current === selection, []);
 
+  const isTeams = useCallback((selection: AppAudioSelection) => {
+    const app = appsRef.current.find(a => a.pid === selection.pid && a.creationTime === selection.creationTime);
+    return !!app && !!findMeetingPresetApp('teams', [app]);
+  }, []);
+
+  const prepareTeamsTx = useCallback(async (micId: string) => {
+    const selection = selectionRef.current;
+    if (!selection || !isTeams(selection)) return;
+    await cable.prepare(selection, { micId, current: () => selection === selectionRef.current });
+  }, [isTeams, cable]);
+
   const stopCapture = useCallback(async () => {
     latestCaptureRequest.current = null;
     capturedSelectionRef.current = null;
     const api = window.electronAPI;
-    await api?.setAppAudioDuckVolume?.(100);
-    await api?.stopAppAudioCapture();
+    const dedicated = cable.listening;
+    const restoring = cable.stop('rx');
+    setUsingCable(false);
     setLevel(0);
     setState('ended');
-  }, []);
+    if (!dedicated) {
+      await api?.setAppAudioDuckVolume?.(100);
+      await api?.stopAppAudioCapture();
+    }
+    await restoring;
+  }, [cable]);
 
   const refreshApps = useCallback(async () => {
     const api = window.electronAPI;
@@ -89,14 +111,17 @@ export function useAppAudioCapture() {
     const api = window.electronAPI;
     if (!api?.isElectron) return;
 
+    cable.mount();
     const initialScan = window.setTimeout(() => { void refreshApps(); }, 0);
 
     const unsubChunk = api.onAppAudioChunk((chunk) => {
+      if (cable.listening) return;
       setLevel(chunk.level);
       chunkHandlerRef.current?.(chunk);
     });
 
     const unsubEnded = api.onAppAudioEnded((info) => {
+      if (cable.listening) return;
       latestCaptureRequest.current = null;
       capturedSelectionRef.current = null;
       setLevel(0);
@@ -112,10 +137,33 @@ export function useAppAudioCapture() {
       unsubChunk();
       unsubEnded();
       void api.stopAppAudioCapture();
+      cable.dispose();
     };
-  }, [refreshApps]);
+  }, [refreshApps, cable]);
 
-  const startCapture = useCallback(async (selection: AppAudioSelection): Promise<boolean> => {
+  useEffect(() => {
+    if (!usingCable) return;
+    const selection = capturedSelectionRef.current;
+    if (!selection) return;
+    let disposed = false;
+    let checking = false;
+    const timer = window.setInterval(async () => {
+      if (checking || disposed) return;
+      checking = true;
+      try {
+        const result = await window.electronAPI?.listAudioApps?.();
+        if (disposed || !hasCapture(selection)) return;
+        if (!result?.ok || !result.apps.some(a => a.pid === selection.pid && a.creationTime === selection.creationTime)) {
+          void stopCapture();
+        }
+      } catch {
+        if (!disposed && hasCapture(selection)) void stopCapture();
+      } finally { checking = false; }
+    }, 5000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [usingCable, hasCapture, stopCapture]);
+
+  const startCapture = useCallback(async (selection: AppAudioSelection, outputId: string, micId?: string): Promise<boolean> => {
     const api = window.electronAPI;
     if (!api?.startAppAudioCapture) {
       setState('error');
@@ -137,6 +185,32 @@ export function useAppAudioCapture() {
     setLevel(0);
 
     try {
+      const current = () => request === latestCaptureRequest.current && selection === selectionRef.current;
+      if (isTeams(selection)) {
+        const routed = await cable.prepare(selection, {
+          micId, current,
+          listen: {
+            outputId,
+            onChunk: chunk => {
+              if (!current()) return;
+              setLevel(chunk.level);
+              chunkHandlerRef.current?.(chunk);
+            },
+            onEnded: reason => {
+              if (!current()) return;
+              setError(reason);
+              void stopCapture();
+            },
+          },
+        });
+        if (!current()) return false;
+        if (routed) {
+          setUsingCable(true);
+          capturedSelectionRef.current = selection;
+          setState('capturing');
+          return true;
+        }
+      }
       const res = await api.startAppAudioCapture(selection.pid, selection.creationTime);
       if (request !== latestCaptureRequest.current) return false;
       if (selection !== selectionRef.current) {
@@ -158,12 +232,12 @@ export function useAppAudioCapture() {
       setError(e instanceof Error ? e.message : '앱 오디오 캡처 시작 실패');
       return false;
     }
-  }, []);
+  }, [cable, isTeams, stopCapture]);
 
   const setDuckVolume = useCallback((percent: number) => {
-    const api = window.electronAPI;
-    void api?.setAppAudioDuckVolume?.(percent);
-  }, []);
+    if (cable.listening) cable.setVolume(percent);
+    else void window.electronAPI?.setAppAudioDuckVolume?.(percent);
+  }, [cable]);
 
   const setChunkHandler = useCallback(
     (handler: ((chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) | null) => {
@@ -186,6 +260,10 @@ export function useAppAudioCapture() {
     error,
     isScanning,
     refreshApps,
+    prepareTeamsTx,
+    cable,
+    usingCable,
+    recoveryMonitor,
     startCapture,
     stopCapture,
     setDuckVolume,

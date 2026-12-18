@@ -375,6 +375,7 @@ export type GeminiLiveConfig = {
    * useAudioRouter의 earphoneDeviceId 값을 전달
    */
   outputDeviceId?: string;
+  pinPhysicalOutput?: boolean;
   /**
    * TalkSync 가상 마이크 출력 장치 ID — Discord/Teams 전달용
    * earphone 과 동시에 PCM 재생 (setSinkId 라우팅)
@@ -559,6 +560,8 @@ export function useGeminiLive() {
         if (currentDevice && isVirtualAudioDevice(currentDevice)) {
           console.error('[GeminiLive] [누수 방쇄] 가상 장치로의 이어폰 출력이 감지되어 차단합니다:', currentDevice.label);
           earphoneSinkReadyRef.current = false;
+        } else if (configRef.current?.pinPhysicalOutput) {
+          if (!currentDevice || !ctxRef.current.setSinkId) earphoneSinkReadyRef.current = false;
         } else if (isDeviceMatchingDefaultAlias(currentDevice, defaultOut)) {
           targetSinkId = undefined;
         }

@@ -66,7 +66,7 @@ function Get-ElementId($Element) {
     return ($Element.GetRuntimeId() -join '.')
 }
 
-function Wait-ForUi([scriptblock]$Find, [string]$Code) {
+function Wait-ForUi([scriptblock]$Find, [string]$Code, [int]$TimeoutMs = 2200) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         Assert-Parent
@@ -75,12 +75,22 @@ function Wait-ForUi([scriptblock]$Find, [string]$Code) {
             if ($null -ne $value) { return $value }
         } catch [Windows.Automation.ElementNotAvailableException] {}
         Start-Sleep -Milliseconds 100
-    } while ($timer.ElapsedMilliseconds -lt 2200)
+    } while ($timer.ElapsedMilliseconds -lt $TimeoutMs)
     Fail $Code
 }
 
 function Update-MeetingFamily {
     Assert-Parent
+    # The desktop Teams shell owns both the header and the Devices page.
+    # A pinned, live main window does not require a machine-wide CIM query.
+    if ($script:meetingApp -ceq 'Microsoft Teams' -and $script:familyAnchor.MainWindowHandle -ne [IntPtr]::Zero) {
+        if ($script:familyAnchor.HasExited) { Fail 'settings' }
+        $script:familyMembers = @{ ([int]$script:familyAnchor.Id) = @{
+            ProcessId = $script:familyAnchor.Id
+            CreationDate = $script:familyAnchor.StartTime
+        } }
+        return
+    }
     # Select metadata only. Requesting CommandLine would expose unrelated private arguments.
     $rows = @(Get-CimInstance -ClassName Win32_Process -Filter (
         "SessionId = {0} AND Name = '{1}.exe'" -f $script:familySession, $script:familyEdition
@@ -190,11 +200,15 @@ function Invoke-Control($Element, [string]$Code, [string]$Field) {
 }
 
 
-function Find-Microphone {
+function Find-Microphone([string]$Field = 'microphone') {
     $labels = @('Microphone', 'Select a microphone', 'Microphone device', '마이크', '마이크 선택', '마이크 장치')
+    if ($Field -eq 'speaker') {
+        $labels = @('Speaker', 'Speakers', 'Select a speaker', 'Speaker device', '스피커', '스피커 선택', '스피커 장치')
+    }
     $items = @(Get-Descendants $script:window -IncludeOffscreen | Where-Object {
         $_.Current.ControlType -eq [Windows.Automation.ControlType]::ComboBox -and
-        ($_.Current.Name -in $labels -or ($_.Current.LabeledBy -and $_.Current.LabeledBy.Current.Name -in $labels)) -and
+        ($_.Current.Name -in $labels -or ($_.Current.LabeledBy -and $_.Current.LabeledBy.Current.Name -in $labels) -or
+            ($Field -eq 'speaker' -and $_.Current.AutomationId -cin @('speaker-settings-dropdown','speakers-settings-dropdown'))) -and
         (Get-Pattern $_ ([Windows.Automation.ExpandCollapsePattern]::Pattern))
     })
     if ($items.Count -eq 1) { return $items[0] }
@@ -207,32 +221,32 @@ function Get-MicrophoneOptions($Combo) {
     }
 }
 
-function Open-MicrophoneMenu {
-    $script:step = 'microphone-find-combo'
-    $combo = Find-Microphone
+function Open-MicrophoneMenu([string]$Field = 'microphone') {
+    $script:step = "$Field-find-combo"
+    $combo = Find-Microphone $Field
     if (-not $combo) { Fail 'microphone' }
     Show-Control $combo 'microphone'
     $toggle = Get-Pattern $combo ([Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($toggle.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) {
         if ($script:focusMicrophone) {
             & $script:focusMicrophone $combo
-            $combo = Find-Microphone
+            $combo = Find-Microphone $Field
             if (-not $combo) { Fail 'microphone' }
             $toggle = Get-Pattern $combo ([Windows.Automation.ExpandCollapsePattern]::Pattern)
             if (-not $toggle) { Fail 'microphone' }
         }
         Assert-Parent
         $script:openedCombo = $toggle
-        $script:step = 'microphone-expand'
+        $script:step = "$Field-expand"
         if ($toggle.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) {
             try { $toggle.Expand() } catch [InvalidOperationException] {
-                if (-not $script:hasMicrophonePopup -or -not (& $script:hasMicrophonePopup)) { throw }
+                if (-not $script:hasMicrophonePopup -or -not (& $script:hasMicrophonePopup $Field)) { throw }
             }
         }
     }
-    $script:step = 'microphone-read-options'
+    $script:step = "$Field-read-options"
     return Wait-ForUi {
-        $options = @(Get-MicrophoneOptions $combo)
+        $options = @(Get-MicrophoneOptions $combo $Field)
         $selected = @($options | Where-Object {
             (Get-Pattern $_ ([Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected
         })
@@ -244,12 +258,12 @@ function Open-MicrophoneMenu {
     } 'microphone'
 }
 
-function Close-MicrophoneMenu {
+function Close-MicrophoneMenu([string]$Field = 'microphone') {
     if ($script:openedCombo) {
         try {
             if ($script:openedCombo.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
                 try { $script:openedCombo.Collapse() } catch [InvalidOperationException] {
-                    if (-not $script:hasMicrophonePopup -or (& $script:hasMicrophonePopup)) { throw }
+                    if (-not $script:hasMicrophonePopup -or (& $script:hasMicrophonePopup $Field)) { throw }
                 }
             }
         } finally { $script:openedCombo = $null }
@@ -282,11 +296,16 @@ function Set-Microphone($Current, $Target) {
 function Test-ProfileIdentity([string]$First, [string]$Second) {
     return ($First -and $Second -and $First -ceq $Second)
 }
-function Read-State($Value) {
+function Read-State($Value, [bool]$Paired) {
     $mic = @{ display = (Read-Text $Value.microphone.display); option = (Read-Text $Value.microphone.option) }
     $profile = Read-Text $Value.profile
     if (-not $mic.display -or -not $mic.option -or -not $profile) { Fail 'request' }
-    return @{ microphone = $mic; profile = $profile }
+    $state = @{ microphone = $mic; profile = $profile }
+    if ($Paired) {
+        $state.speaker = @{ display = (Read-Text $Value.speaker.display); option = (Read-Text $Value.speaker.option) }
+        if (-not $state.speaker.display -or -not $state.speaker.option) { Fail 'request' }
+    }
+    return $state
 }
 
 function Get-Plan([string]$NativeName) {
@@ -310,9 +329,11 @@ function Get-State {
     return @{ microphone = (Get-Microphone); profile = (Get-ProfileState).current }
 }
 
-function Restore-Meeting($Original, $Applied, [bool]$RestoreMic, [bool]$RestoreProfile) {
+function Restore-Meeting($Original, $Applied, [bool]$RestoreMic, [bool]$RestoreProfile, [bool]$RestoreSpeaker) {
     $mic = -not $RestoreMic
     $profile = -not $RestoreProfile
+    $speaker = -not $RestoreSpeaker
+    $speakerExpected = $null
     $micExpected = $null
     $profileExpected = $null
     if ($RestoreMic) {
@@ -322,6 +343,16 @@ function Restore-Meeting($Original, $Applied, [bool]$RestoreMic, [bool]$RestoreP
             if (Test-MicIdentity $current $Applied.microphone) {
                 $micExpected = $Original.microphone
                 Set-Microphone $current $micExpected
+            }
+        } catch {}
+    }
+    if ($RestoreSpeaker) {
+        try {
+            $current = Get-Microphone -Field speaker
+            $speakerExpected = $current
+            if (Test-MicIdentity $current $Applied.speaker) {
+                $speakerExpected = $Original.speaker
+                Set-Microphone $current $speakerExpected speaker
             }
         } catch {}
     }
@@ -341,8 +372,12 @@ function Restore-Meeting($Original, $Applied, [bool]$RestoreMic, [bool]$RestoreP
     if ($RestoreProfile -and $profileExpected) {
         try { $profile = Test-ProfileIdentity (Get-ProfileState).current $profileExpected } catch {}
     }
-    return @{ ok = ($mic -and $profile); message = $(if (-not ($mic -and $profile)) { $messages.restore });
-        microphoneRestored = $mic; profileRestored = $profile }
+    if ($RestoreSpeaker -and $speakerExpected) {
+        try { $speaker = Test-MicIdentity (Get-Microphone -Field speaker) $speakerExpected } catch {}
+    }
+    $ok = $mic -and $profile -and $speaker
+    return @{ ok = $ok; message = $(if (-not $ok) { $messages.restore });
+        microphoneRestored = $mic; profileRestored = $profile; speakerRestored = $speaker }
 }
 
 function Read-Request {
@@ -356,12 +391,25 @@ function Read-Request {
     try { return ($line.ToString() | ConvertFrom-Json) } catch { Fail 'request' }
 }
 
-$script:attempted = @{ microphone = $false; profile = $false }
+$script:attempted = @{ microphone = $false; profile = $false; speaker = $false }
 $script:operation = $null
 
 function Handle-Request($Request) {
     $script:operation = $Request.op
     if ($Request.op -cnotin @('snapshot', 'plan', 'apply', 'restore')) { Fail 'request' }
+    $paired = $null -ne $Request.targetSpeakerName -or $null -ne $Request.restoreSpeaker
+    if ($paired -and $script:meetingApp -cne 'Microsoft Teams') { Fail 'request' }
+    if ($Request.op -ceq 'restore') {
+        if ($paired -and $Request.restoreSpeaker -isnot [bool]) { Fail 'request' }
+    } elseif ($paired) {
+        $speakerName = Read-Text $Request.targetSpeakerName
+        if ($speakerName -notmatch '^(?:\d+\s*-\s*)?CABLE-B\s+Input\s*\((?:\d+\s*-\s*)?VB-Audio\s+Virtual\s+Cable\s+B\)$') { Fail 'target' }
+        if ($Request.op -cne 'snapshot') {
+            $micName = Read-Text $Request.targetMicName
+            if ($Request.speakerOnly -isnot [bool] -or
+                $micName -notmatch '^(?:\d+\s*-\s*)?(?:CABLE-A\s+Output\s*\((?:\d+\s*-\s*)?VB-Audio\s+Virtual\s+Cable\s+A\)|CABLE\s+Output\s*\((?:\d+\s*-\s*)?VB-Audio\s+Virtual\s+Cable\))$') { Fail 'target' }
+        }
+    } elseif ($Request.speakerOnly) { Fail 'request' }
     $script:parentProcess = Get-ParentProcess $Request.parentPid
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     if ($Request.pid -isnot [int] -and $Request.pid -isnot [long]) { Fail 'request' }
@@ -370,17 +418,40 @@ function Handle-Request($Request) {
     $script:window = Get-MeetingWindow $Request.pid
     $script:step = 'open-settings'
     Open-VoiceSettings
-    if ($Request.op -ceq 'snapshot') { return @{ ok = $true; state = (Get-State) } }
+    if ($Request.op -ceq 'snapshot') {
+        $snapshot = Get-State
+        if ($paired) { $snapshot.speaker = Get-Microphone -Field speaker }
+        return @{ ok = $true; state = $snapshot }
+    }
+    if ($paired -and $Request.op -cin @('plan', 'apply')) {
+        # Re-resolve the exact output before any write, even when already selected.
+        try {
+            $speakerMenu = Open-MicrophoneMenu speaker
+            $speakerOriginal = $speakerMenu.current
+            $speakerTarget = Find-TargetMicrophone $speakerMenu $speakerName
+            if (-not $speakerTarget.Current.IsEnabled) { Fail 'speaker' }
+            $speakerApplied = @{ display = $speakerName; option = (Read-Text $speakerTarget.Current.Name) }
+        } finally { Close-MicrophoneMenu speaker }
+    }
     if ($Request.op -ceq 'plan') {
         $script:step = 'plan-settings'
-        $plan = Get-Plan (Read-Text $Request.targetMicName)
+        if ($Request.speakerOnly) {
+            $snapshot = Get-State
+            $plan = @{ original = $snapshot; applied = $snapshot.Clone() }
+        } else {
+            $plan = Get-Plan (Read-Text $Request.targetMicName)
+        }
+        if ($paired) {
+            $plan.original.speaker = $speakerOriginal
+            $plan.applied.speaker = $speakerApplied
+        }
         return @{ ok = $true; original = $plan.original; applied = $plan.applied }
     }
-    $original = Read-State $Request.original
-    $applied = Read-State $Request.applied
+    $original = Read-State $Request.original $paired
+    $applied = Read-State $Request.applied $paired
     if ($Request.op -ceq 'restore') {
         if ($Request.restoreMicrophone -isnot [bool] -or $Request.restoreProfile -isnot [bool]) { Fail 'request' }
-        return Restore-Meeting $original $applied $Request.restoreMicrophone $Request.restoreProfile
+        return Restore-Meeting $original $applied $Request.restoreMicrophone $Request.restoreProfile ([bool]$Request.restoreSpeaker)
     }
 
     # Verify the snapshot without opening and immediately reopening a native popup.
@@ -389,29 +460,49 @@ function Handle-Request($Request) {
     $profileState = Get-ProfileState
     $keys = @(Get-DeviceKeys (Read-Text $Request.targetMicName))
     $script:step = 'verify-plan'
+    if ($paired -and (-not (Test-MicIdentity $speakerOriginal $original.speaker) -or
+        -not (Test-MicIdentity $speakerApplied $applied.speaker))) { Fail 'changed' }
     if (-not (Test-MicIdentity (Get-Microphone) $original.microphone) -or
-        -not (Test-ProfileIdentity $profileState.current $original.profile) -or
-        (Normalize-Device $applied.microphone.option) -notin $keys -or
+        -not (Test-ProfileIdentity $profileState.current $original.profile)) { Fail 'changed' }
+    if ($Request.speakerOnly) {
+        if (-not (Test-MicIdentity $original.microphone $applied.microphone) -or
+            -not (Test-ProfileIdentity $original.profile $applied.profile)) { Fail 'changed' }
+    } elseif ((Normalize-Device $applied.microphone.option) -notin $keys -or
         -not (Test-ProfileIdentity $profileState.target $applied.profile)) { Fail 'changed' }
     $writesCompleted = $false
     try {
-        $script:step = 'apply-microphone'
-        Set-Microphone $original.microphone $applied.microphone
-        $script:step = 'apply-profile'
-        Set-Profile $original.profile $applied.profile
+        if (-not $Request.speakerOnly) {
+            $script:step = 'apply-microphone'
+            Set-Microphone $original.microphone $applied.microphone
+            $script:step = 'apply-profile'
+            Set-Profile $original.profile $applied.profile
+        }
+        if ($paired) {
+            $script:step = 'apply-speaker'
+            Set-Microphone $original.speaker $applied.speaker speaker
+        }
         $writesCompleted = $true
     } catch {
         if (-not $script:bridgeFailureStage) { $script:bridgeFailureStage = $script:step }
     }
     $actualMic = $null
     $actualProfile = $null
+    $actualSpeaker = $null
     try { $actualMic = Get-Microphone } catch {}
     try { $actualProfile = (Get-ProfileState).current } catch {}
     $ok = $writesCompleted -and (Test-MicIdentity $actualMic $applied.microphone) -and (Test-ProfileIdentity $actualProfile $applied.profile)
+    if ($paired) {
+        try { $actualSpeaker = Get-Microphone -Field speaker } catch {}
+        if (-not (Test-MicIdentity $actualSpeaker $applied.speaker)) {
+            $ok = $false
+            if (-not $script:bridgeFailureStage) { $script:bridgeFailureStage = 'verify-speaker' }
+        }
+    }
     if (-not $ok -and -not $script:bridgeFailureStage) {
         $script:bridgeFailureStage = if (-not (Test-MicIdentity $actualMic $applied.microphone)) { 'verify-microphone' } else { 'verify-profile' }
     }
     $state = if ($actualMic -and $actualProfile) { @{ microphone = $actualMic; profile = $actualProfile } }
+    if ($paired -and $state) { $state.speaker = $actualSpeaker }
     return @{ ok = $ok; state = $state; applied = $applied; message = $(if (-not $ok) { $messages.apply }) }
 }
 
@@ -423,6 +514,7 @@ function Invoke-MeetingRequest {
         parent = 'TalkSync closed before the settings operation finished.'
         settings = "Open $script:meetingApp audio settings and try again."
         microphone = "Could not verify the microphone in $script:meetingApp audio settings."
+        speaker = "Could not verify the speaker in $script:meetingApp audio settings."
         target = "Could not uniquely match the selected virtual microphone in $script:meetingApp."
         profile = "Could not verify the audio processing setting in $script:meetingApp."
         changed = "$script:meetingApp audio settings changed. Prepare the preset again."
@@ -461,6 +553,7 @@ function Invoke-MeetingRequest {
     }
     if ($script:operation -ceq 'apply') {
         $result.attemptedMicrophone = $script:attempted.microphone
+        $result.attemptedSpeaker = $script:attempted.speaker
         $result.attemptedProfile = $script:attempted.profile
     }
     if (-not $result.ok -and $script:bridgeFailureStage) {

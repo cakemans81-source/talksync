@@ -49,6 +49,7 @@ export function useMicTxTranslate({
 
   const stopStreamRef = useRef<(() => void) | null>(null);
   const startedRef = useRef(false);
+  const generation = useRef(0);
   const wasReadyRef = useRef(false);
   const onTranscriptRef = useRef(onTranscript);
 
@@ -78,6 +79,7 @@ export function useMicTxTranslate({
 
   const stop = useCallback(
     (message?: string, nextState: MicTxState = 'idle') => {
+      generation.current++;
       startedRef.current = false;
       wasReadyRef.current = false;
       stopStreamRef.current?.();
@@ -197,6 +199,7 @@ export function useMicTxTranslate({
 
   useEffect(() => {
     return () => {
+      generation.current++;
       stopStreamRef.current?.();
       stopStreamRef.current = null;
       disconnect();
@@ -236,9 +239,12 @@ export function useMicTxTranslate({
       return false;
     }
 
+    const attempt = ++generation.current;
     try {
       await ensureMicCapture(micDeviceId);
+      if (attempt !== generation.current) return false;
     } catch (err) {
+      if (attempt !== generation.current) return false;
       const msg = err instanceof Error ? err.message : isKoreanUi() ? '마이크 캡처 실패' : 'Mic capture failed';
       setTxState('error');
       setTxError(
@@ -285,8 +291,9 @@ export function useMicTxTranslate({
         translationTargetLanguageCode: targetLanguageCode,
         ...(systemInstruction ? { systemInstruction } : {}),
       });
-      return true;
+      return attempt === generation.current;
     } catch (err) {
+      if (attempt !== generation.current) return false;
       startedRef.current = false;
       wasReadyRef.current = false;
       setTxState('error');

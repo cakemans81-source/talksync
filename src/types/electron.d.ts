@@ -111,6 +111,8 @@ interface ElectronAPI {
   restoreDiscordVoicePreset?: () => Promise<DiscordVoicePresetStatus>;
   getDiscordVoicePresetStatus?: () => Promise<DiscordVoicePresetStatus>;
   applyMeetingVoicePreset?: (mode: 'discord' | 'zoom' | 'teams', captureName: string, pid: number) => Promise<DiscordVoicePresetStatus>;
+  applyTeamsCable?: (pid: number, creationTime: string, microphone: string, speaker: string, side: 'rx' | 'tx' | 'both') => Promise<DiscordVoicePresetStatus>;
+  restoreTeamsCable?: (side: 'rx' | 'tx') => Promise<DiscordVoicePresetStatus>;
   restoreMeetingVoicePreset?: (mode: 'discord' | 'zoom' | 'teams') => Promise<DiscordVoicePresetStatus>;
   getMeetingVoicePresetStatus?: (mode: 'discord' | 'zoom' | 'teams') => Promise<DiscordVoicePresetStatus>;
   getAudioRoutingStatus?: () => Promise<AudioRoutingStatus>;

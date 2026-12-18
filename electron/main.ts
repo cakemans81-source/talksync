@@ -7,7 +7,7 @@ import fs from 'fs';
 import inspector from 'inspector';
 import { spawn } from 'child_process';
 import { verifyInstallerAuthenticode } from './installerAuthenticode';
-import { DiscordVoicePresetManager, type DiscordVoicePresetStatus, type MeetingVoiceMode } from './discordVoicePreset';
+import { DiscordVoicePresetManager, validPair, type DiscordVoicePresetStatus, type MeetingVoiceMode } from './discordVoicePreset';
 import { AppAudioCaptureManager, isTeamsCaptureTarget, listCaptureApps } from './appAudioManager';
 import { isStudioFrame, isAllowedDisplayRequest } from './capturePolicy';
 import {
@@ -223,7 +223,8 @@ function releaseMeetingVoicePreset(mode: MeetingVoiceMode) {
 // Serialize application across apps so two renderers cannot both pass the cross-app fence.
 let voiceApplyQueue: Promise<unknown> = Promise.resolve();
 let voiceReleaseEpoch = 0;
-function applyVoicePreset(mode: 'discord' | MeetingVoiceMode, captureName: string, pid: number) {
+function applyVoicePreset(mode: 'discord' | MeetingVoiceMode, captureName: string, pid: number,
+  speakerName?: string, speakerOnly = false) {
   const epoch = voiceReleaseEpoch;
   const operation = voiceApplyQueue.then(async () => {
     const others = (['discord', 'zoom', 'teams'] as const).filter(candidate => candidate !== mode);
@@ -235,7 +236,7 @@ function applyVoicePreset(mode: 'discord' | MeetingVoiceMode, captureName: strin
       };
     }
     if (epoch !== voiceReleaseEpoch || routingShutdown || (mode === 'discord' ? Boolean(discordRecovery) : Boolean(meetingRecovery[mode]))) return unavailableDiscordPreset;
-    return (mode === 'discord' ? discordVoicePreset : meetingVoicePresets[mode]).apply(captureName, pid);
+    return (mode === 'discord' ? discordVoicePreset : meetingVoicePresets[mode]).apply(captureName, pid, speakerName, speakerOnly);
   });
   voiceApplyQueue = operation.catch(() => {});
   return operation;
@@ -1045,6 +1046,29 @@ ipcMain.handle('discord-voice:status', (event) => {
 ipcMain.handle('meeting-voice:apply', (event, mode: unknown, captureName: string, pid: number) => {
   if (!isMeetingVoiceMode(mode) || process.platform !== 'win32' || routingShutdown || !isStudioPresetSender(event)) return unavailableDiscordPreset;
   return applyVoicePreset(mode, captureName, pid);
+});
+ipcMain.handle('teams-cable:apply', async (event, pid: number, creationTime: string,
+  microphone: string, speaker: string, side: 'rx' | 'tx' | 'both') => {
+  const epoch = voiceReleaseEpoch;
+  if (process.platform !== 'win32' || routingShutdown || !isStudioPresetSender(event) ||
+      !['rx', 'tx', 'both'].includes(side) ||
+      typeof microphone !== 'string' || typeof speaker !== 'string' ||
+      !validPair(microphone, speaker)) {
+    return unavailableDiscordPreset;
+  }
+  const list = await listCaptureApps(getAudioCaptureExePath(), process.pid);
+  if (epoch !== voiceReleaseEpoch || !list.ok || !isStudioPresetSender(event) ||
+      !list.apps.some(app => isTeamsCaptureTarget(app, pid, creationTime))) return unavailableDiscordPreset;
+  return applyVoicePreset('teams', microphone, pid, side === 'tx' ? undefined : speaker, side === 'rx');
+});
+ipcMain.handle('teams-cable:restore', (event, side: 'rx' | 'tx') => {
+  if (process.platform !== 'win32' || routingShutdown || !isStudioPresetSender(event) ||
+      (side !== 'rx' && side !== 'tx')) return unavailableDiscordPreset;
+  voiceReleaseEpoch++;
+  const restore = voiceApplyQueue.then(() => side === 'rx'
+    ? meetingVoicePresets.teams.restoreSpeaker() : meetingVoicePresets.teams.restoreMicrophone());
+  voiceApplyQueue = restore.catch(() => {});
+  return restore;
 });
 ipcMain.handle('meeting-voice:restore', (event, mode: unknown) => {
   if (!isMeetingVoiceMode(mode) || process.platform !== 'win32' || routingShutdown || !isStudioPresetSender(event)) return unavailableDiscordPreset;
