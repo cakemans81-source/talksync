@@ -20,8 +20,11 @@ export function useAppAudioCapture() {
   const [error, setError] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [recoveryMonitor, setRecoveryMonitor] = useState(false);
-  const [cable] = useState(() => new TeamsCableSession(setError, setRecoveryMonitor));
+  const [recoveryRevision, setRecoveryRevision] = useState(0);
+  const [cable] = useState(() => new TeamsCableSession(setError, setRecoveryMonitor, () => setRecoveryRevision(n => n + 1)));
   const [usingCable, setUsingCable] = useState(false);
+  const [goToMode, setGoToMode] = useState(false);
+  const [manualCable, setManualCable] = useState(false);
 
   const chunkHandlerRef = useRef<((chunk: { pcmBase64: string; level: number; streamEnded?: boolean }) => void) | null>(null);
   const selectionRef = useRef<AppAudioSelection | null>(null);
@@ -39,21 +42,27 @@ export function useAppAudioCapture() {
     if (app && current?.pid === app.pid && current.creationTime === app.creationTime) return;
     selectionRef.current = app?.creationTime ? { pid: app.pid, creationTime: app.creationTime } : null;
     setSelectedPidState(selectionRef.current?.pid ?? null);
+    setGoToMode(!!app && /^chrome\.exe$/i.test(app.name) &&
+      /^GoTo(?:\s*Meeting)?(?:$|\s+[|–-])/i.test(app.title.trim()));
+    setManualCable(false);
   }, []);
 
   const getSelection = useCallback(() => selectionRef.current, []);
   const hasCapture = useCallback((selection: AppAudioSelection) => capturedSelectionRef.current === selection, []);
 
-  const isTeams = useCallback((selection: AppAudioSelection) => {
+  const routingMode = useCallback((selection: AppAudioSelection) => {
     const app = appsRef.current.find(a => a.pid === selection.pid && a.creationTime === selection.creationTime);
-    return !!app && !!findMeetingPresetApp('teams', [app]);
-  }, []);
+    if (!app) return;
+    if (findMeetingPresetApp('teams', [app])) return 'teams' as const;
+    if (goToMode && /^chrome\.exe$/i.test(app.name)) return 'goto' as const;
+  }, [goToMode]);
 
   const prepareTeamsTx = useCallback(async (micId: string) => {
     const selection = selectionRef.current;
-    if (!selection || !isTeams(selection)) return;
-    await cable.prepare(selection, { micId, current: () => selection === selectionRef.current });
-  }, [isTeams, cable]);
+    const mode = selection && routingMode(selection);
+    if (!selection || !mode) return;
+    await cable.prepare(selection, { mode, manual: manualCable, micId, current: () => selection === selectionRef.current });
+  }, [routingMode, manualCable, cable]);
 
   const stopCapture = useCallback(async () => {
     latestCaptureRequest.current = null;
@@ -186,9 +195,10 @@ export function useAppAudioCapture() {
 
     try {
       const current = () => request === latestCaptureRequest.current && selection === selectionRef.current;
-      if (isTeams(selection)) {
+      const mode = routingMode(selection);
+      if (mode) {
         const routed = await cable.prepare(selection, {
-          micId, current,
+          mode, manual: manualCable, micId, current,
           listen: {
             outputId,
             onChunk: chunk => {
@@ -232,7 +242,7 @@ export function useAppAudioCapture() {
       setError(e instanceof Error ? e.message : '앱 오디오 캡처 시작 실패');
       return false;
     }
-  }, [cable, isTeams, stopCapture]);
+  }, [cable, routingMode, manualCable, stopCapture]);
 
   const setDuckVolume = useCallback((percent: number) => {
     if (cable.listening) cable.setVolume(percent);
@@ -263,7 +273,9 @@ export function useAppAudioCapture() {
     prepareTeamsTx,
     cable,
     usingCable,
-    recoveryMonitor,
+    recoveryMonitor, recoveryRevision,
+    goToMode, setGoToMode,
+    manualCable, setManualCable,
     startCapture,
     stopCapture,
     setDuckVolume,

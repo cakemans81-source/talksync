@@ -64,7 +64,7 @@ export function useTargetAppRx({
 
   const [loopWarning, setLoopWarning] = useState(false);
   const loopGuard = useRef<ReturnType<typeof createTeamsDubbingGuard> | null>(null);
-  const teamsSelected = !!appAudio.selectedApp && !!findMeetingPresetApp('teams', [appAudio.selectedApp]);
+  const teamsSelected = appAudio.goToMode || (!!appAudio.selectedApp && !!findMeetingPresetApp('teams', [appAudio.selectedApp]));
   const setDubbingEnabled = useCallback((enabled: boolean) => {
     dubbingEnabledRef.current = enabled;
     setDubbingState(enabled);
@@ -118,7 +118,7 @@ export function useTargetAppRx({
         kneeRms: 0.0018,
         floorGain: 0.45,
       });
-      // setupComplete 수신 이후에만 WASAPI 앱 오디오(100ms 16kHz PCM16)를 전송한다.
+      // setupComplete 이후 앱 오디오(100ms) 또는 B 입력(50ms)을 16kHz PCM16으로 전송한다.
       setChunkHandler((chunk) => {
         const conditionedBase64 = conditioner.processBase64(chunk.pcmBase64);
         sendAudioChunk(conditionedBase64, 16000);
@@ -345,7 +345,7 @@ export function useTargetAppRx({
     panelLiveState,
     error: rxError ?? appAudio.error ?? (loopWarning && teamsSelected && rxState === 'translating'
       ? isKoreanUi()
-        ? '음성 반복이 감지되어 자막만 표시합니다. 더빙을 다시 켜려면 Teams와 다른 출력 장치를 권장합니다.'
+        ? '음성 반복이 감지되어 자막만 표시합니다. B 채널에는 회의 소리만 보내고 더빙은 실제 스피커로 재생하세요.'
         : 'Repeated speech detected. Switched to captions. Use a separate output for dubbing if possible.'
       : null),
     dubbingEnabled,

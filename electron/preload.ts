@@ -164,11 +164,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   restoreDiscordVoicePreset: () => ipcRenderer.invoke('discord-voice:restore'),
   getDiscordVoicePresetStatus: () => ipcRenderer.invoke('discord-voice:status'),
   applyMeetingVoicePreset: (mode: 'discord' | 'zoom' | 'teams', captureName: string, pid: number) => ipcRenderer.invoke('meeting-voice:apply', mode, captureName, pid),
-  applyTeamsCable: (pid: number, creationTime: string, microphone: string, speaker: string, side: 'rx' | 'tx' | 'both') =>
-    ipcRenderer.invoke('teams-cable:apply', pid, creationTime, microphone, speaker, side),
-  restoreTeamsCable: (side: 'rx' | 'tx') => ipcRenderer.invoke('teams-cable:restore', side),
-  restoreMeetingVoicePreset: (mode: 'discord' | 'zoom' | 'teams') => ipcRenderer.invoke('meeting-voice:restore', mode),
-  getMeetingVoicePresetStatus: (mode: 'discord' | 'zoom' | 'teams') => ipcRenderer.invoke('meeting-voice:status', mode),
+  applyTeamsCable: (pid: number, creationTime: string, microphone: string, speaker: string, side: 'rx' | 'tx' | 'both', mode: 'teams' | 'goto' = 'teams') =>
+    ipcRenderer.invoke('teams-cable:apply', pid, creationTime, microphone, speaker, side, mode),
+  restoreTeamsCable: (side: 'rx' | 'tx', mode: 'teams' | 'goto' = 'teams') => ipcRenderer.invoke('teams-cable:restore', side, mode),
+  restoreMeetingVoicePreset: (mode: 'discord' | 'zoom' | 'teams' | 'goto') => ipcRenderer.invoke('meeting-voice:restore', mode),
+  getMeetingVoicePresetStatus: (mode: 'discord' | 'zoom' | 'teams' | 'goto') => ipcRenderer.invoke('meeting-voice:status', mode),
   getAudioRoutingStatus: () => ipcRenderer.invoke('audio-routing:get-status'),
   setAudioRoutingAutoManage: (enabled: boolean) =>
     ipcRenderer.invoke('audio-routing:set-auto-manage', enabled),

@@ -57,7 +57,7 @@ try {
     constructor({ sampleRate }) { super(); this.sampleRate = sampleRate; context = this; }
     async setSinkId(id) { this.sinkId = wrongSink ? 'A' : id; }
     state = 'running';
-    audioWorklet = { addModule: async path => assert.equal(path, '/pcm-capture-worklet.js') };
+    audioWorklet = { addModule: async path => assert.equal(path, '/cable-rx-worklet.js') };
     createGain() { return Object.assign(new Node(), { gain: { value: 1 } }); }
     createMediaStreamSource() { return this.source = new Node(); }
     async close() { this.state = 'closed'; }
@@ -90,11 +90,11 @@ try {
 
   const audio = await openTeamsCableAudio(options);
   assert.equal(context.sinkId, 'usb');
-  assert.equal(context.sampleRate, 16000);
+  assert.equal(context.sampleRate, 48000);
   const [monitor, capture] = context.source.links;
   assert.equal(capture, tap);
   assert.equal(monitor.gain.value, 0);
-  const emit = value => tap.port.onmessage({ data: new Float32Array(1600).fill(value) });
+  const emit = value => tap.port.onmessage({ data: new Float32Array(800).fill(value) });
   emit(0);
   assert.equal(chunks.length, 0);
   emit(-0.25);
@@ -104,11 +104,11 @@ try {
   assert.deepEqual(chunks[0], chunks[1]);
   assert.equal(Buffer.from(chunks[0].pcmBase64, 'base64').readInt16LE(), -8192);
   assert.equal(chunks[0].level, 1);
-  for (let i = 0; i < 30; i++) emit(0);
-  assert.equal(chunks.length, 27);
+  for (let i = 0; i < 60; i++) emit(0);
+  assert.equal(chunks.length, 52);
   assert.equal(chunks.at(-1).streamEnded, true);
   emit(-0.25);
-  assert.equal(chunks.length, 28);
+  assert.equal(chunks.length, 53);
   audio.stop();
   audio.stop();
   assert.equal(tap.port.onmessage, null);
@@ -175,10 +175,56 @@ try {
   emit(0.4);
   assert.equal(chunks.length, count);
   assert.equal(warnings.length, 1);
-  session.closeRecoveryMonitor();
+  session.closeRecoveryMonitor('goto');
+  assert.equal(monitorVisible, true);
+  session.closeRecoveryMonitor('teams');
   assert.equal(context.state, 'closed');
   assert.deepEqual(actions, ['rx','rx','both','restore-tx','restore-rx']);
   console.log('PASS consent, preset conflict, RX to dual, partial TX stop and pending restore without forwarding');
+  pending = false;
+  actions.length = 0;
+  window.electronAPI.applyTeamsCable = async (_pid,_created,_mic,_speaker,side,mode) => {
+    actions.push([mode,side]);
+    return { ok: true, active: true, pending: false };
+  };
+  window.electronAPI.restoreTeamsCable = async (side,mode) => {
+    actions.push([mode,'restore-' + side]);
+    return { ok: true, active: false, pending: false };
+  };
+  await session.prepare(selection, { micId: 'mic', current });
+  window.electronAPI.listAudioApps = async () => ({ ok:true, apps:[{ ...selection, name:'ms-teams.exe' }] });
+  window.electronAPI.getMeetingVoicePresetStatus = async mode => ({ ok:true, pending:false, active:mode === 'discord' });
+  await assert.rejects(session.prepare(selection, { listen, manual:true, current }));
+  window.electronAPI.getMeetingVoicePresetStatus = async mode => ({ ok:true, pending:mode === 'teams', active:false });
+  await assert.rejects(session.prepare(selection, { listen, manual:true, current }));
+  window.electronAPI.getMeetingVoicePresetStatus = async mode => ({ ok:true, pending:false, active:mode === 'teams' });
+  await session.prepare(selection, { listen, manual: true, current });
+  assert.equal(session.listening, true);
+  await session.stop('rx');
+  assert.equal(session.txId, a[0].deviceId);
+  await session.stop('tx');
+  assert.deepEqual(actions, [['teams','tx'],['teams','restore-tx']]);
+  actions.length = 0;
+  await session.prepare(selection, { mode:'goto', listen, micId:'mic', current });
+  assert.equal(session.sinkId,'usb');
+  assert.equal(session.txId, a[0].deviceId);
+  await assert.rejects(session.prepare({ ...selection, pid:8 }, { mode:'goto', micId:'mic', current }));
+  await session.stop('tx');
+  assert.ok(session.listening);
+  await session.stop('rx');
+  assert.deepEqual(actions, [['goto','both'],['goto','restore-tx'],['goto','restore-rx']]);
+  let refreshes = 0;
+  const firstTx = new sessionLib.TeamsCableSession(() => {}, () => {}, () => refreshes++);
+  window.electronAPI.applyTeamsCable = async () => ({ok:false, active:true, pending:true});
+  await assert.rejects(firstTx.prepare(selection, {mode:'goto', micId:'mic', current}));
+  assert.equal(refreshes, 1);
+  assert.equal(firstTx.txId, undefined);
+  console.log('PASS initial GoTo TX failure refreshes pending recovery');
+  devices.splice(devices.indexOf(input),1);
+  devices.splice(devices.indexOf(b[0]),1);
+  assert.equal(await session.prepare(selection, { listen, current }),false);
+  await assert.rejects(session.prepare(selection, { mode:'goto', listen, current }));
+  console.log('PASS Teams manual B with active TX, GoTo dual, target binding and missing B handling');
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

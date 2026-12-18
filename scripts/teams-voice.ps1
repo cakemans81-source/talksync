@@ -7,15 +7,157 @@ $script:noiseLabels = @('Noise suppression', '소음 감소', '소음 억제', '
 $script:moreLabels = @('Settings and more', '설정 등', '설정 및 기타', '설정 및 기타 옵션')
 $script:navigationLabels = @('Activity', 'Chat', 'Communities', 'Calendar', 'Calls',
     '활동', '채팅', '커뮤니티', '일정', '통화')
+$script:openedCallGroups = @{}
+
+# Call settings are two accordion sections, not the desktop Devices combos.
+# Only a named audio-settings pane/heading and both device headers qualify.
+# The toolbar's mute, device menu and volume controls are never candidates.
+function Get-TeamsCallSections($Nodes) {
+    $sections = @{}
+    for ($index = 0; $index -lt $Nodes.Count; $index++) {
+        $node = $Nodes[$index]
+        $type = $node.Current.ControlType
+        if ($type -notin @([Windows.Automation.ControlType]::Button, [Windows.Automation.ControlType]::Group,
+            [Windows.Automation.ControlType]::Text, [Windows.Automation.ControlType]::Pane,
+            [Windows.Automation.ControlType]::Custom)) { continue }
+        $name = Normalize-Text $node.Current.Name
+        if ($name -match '^(스피커|speakers?)(?:$|[,: ]\s*.+)') { $field = 'speaker' }
+        elseif ($name -match '^(마이크|microphone)(?:$|[,: ]\s*.+)') { $field = 'microphone' }
+        else { continue }
+        if (Get-Pattern $node ([Windows.Automation.TogglePattern]::Pattern)) { continue }
+        $expand = Get-Pattern $node ([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if (-not $expand -and $name -notmatch '^(스피커|speakers?|마이크|microphone)$') { continue }
+        # A Fluent header can also contain a child text label of the same name.
+        $rank = if ($expand) { 4 } elseif ($type -eq [Windows.Automation.ControlType]::Group) { 3 }
+            elseif ($type -eq [Windows.Automation.ControlType]::Button) { 2 } else { 1 }
+        $previous = $sections[$field]
+        if ($previous -and $previous.rank -eq $rank) { $previous.ambiguous = $true }
+        if (-not $previous -or $previous.rank -lt $rank) {
+            $sections[$field] = @{ index = $index; header = $node; expand = $expand; rank = $rank; ambiguous = $false }
+        }
+    }
+    if ($sections.Count -ne 2 -or $sections.speaker.ambiguous -or $sections.microphone.ambiguous) { return }
+    return $sections
+}
+
+function Find-TeamsCallPanel($Window) {
+    if ($Window.Current.IsOffscreen) { return }
+    $conditions = foreach ($name in @('오디오 설정', 'Audio settings')) {
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,
+            $name, [Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+    }
+    $titles = $Window.FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.OrCondition]::new([Windows.Automation.Condition[]]$conditions))
+    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $panels = @{}
+    foreach ($title in $titles) {
+        if ($title.Current.IsOffscreen -or $title.Current.ControlType -notin @(
+            [Windows.Automation.ControlType]::Text, [Windows.Automation.ControlType]::Group,
+            [Windows.Automation.ControlType]::Pane, [Windows.Automation.ControlType]::Custom,
+            [Windows.Automation.ControlType]::Window)) { continue }
+        $scope = $title
+        for ($depth = 0; $scope -and $depth -lt 8; $depth++) {
+            $id = Get-ElementId $scope
+            if ($id -eq (Get-ElementId $Window) -or $scope.Current.ControlType -eq [Windows.Automation.ControlType]::Document) { break }
+            $nodes = @(Get-Descendants $scope -IncludeOffscreen)
+            $sections = Get-TeamsCallSections $nodes
+            if ($sections) {
+                # A pane and its nested heading may both expose "Audio settings".
+                $pair = (Get-ElementId $sections.speaker.header) + '/' + (Get-ElementId $sections.microphone.header)
+                if (-not $panels.ContainsKey($pair) -or $panels[$pair].size -gt $nodes.Count) {
+                    $panels[$pair] = @{ root = $scope; title = $title; window = $Window; size = $nodes.Count }
+                }
+                break
+            }
+            $scope = $walker.GetParent($scope)
+        }
+    }
+    if ($panels.Count -gt 1) { Fail 'settings' }
+    if ($panels.Count -eq 1) { return @($panels.Values)[0] }
+}
+
+function Get-TeamsCallMenu([string]$Field) {
+    $script:step = "teams-call-$Field"
+    $panel = $script:teamsCallPanel
+    if (-not $panel -or $Field -notin @('speaker', 'microphone')) { Fail 'settings' }
+    return Wait-ForUi {
+        if ($panel.root.Current.IsOffscreen -or $panel.title.Current.IsOffscreen -or
+            $panel.title.Current.Name -notin @('오디오 설정', 'Audio settings')) { Fail 'settings' }
+        $nodes = @(Get-Descendants $panel.root -IncludeOffscreen)
+        $sections = Get-TeamsCallSections $nodes
+        if (-not $sections) { return }
+        $section = $sections[$Field]
+        $other = if ($Field -eq 'speaker') { $sections.microphone } else { $sections.speaker }
+        if ($section.expand -and $section.expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) {
+            $id = Get-ElementId $section.header
+            if ($script:openedCallGroups.ContainsKey($id)) { return }
+            Show-Control $section.header $Field
+            Assert-Parent
+            if (-not $section.header.Current.IsEnabled) { Fail $Field }
+            $script:openedCallGroups[$id] = $section.expand
+            $section.expand.Expand()
+            return
+        }
+        $end = if ($other.index -gt $section.index) { $other.index } else { $nodes.Count }
+        $options = @()
+        $selected = @()
+        $containerId = $null
+        for ($i = $section.index + 1; $i -lt $end; $i++) {
+            $item = $nodes[$i]
+            if ($item.Current.ControlType -ne [Windows.Automation.ControlType]::RadioButton) {
+                if ($item.Current.Name -in $script:noiseLabels -or
+                    (Get-Pattern $item ([Windows.Automation.ExpandCollapsePattern]::Pattern))) { break }
+                continue
+            }
+            $selection = Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)
+            if (-not $selection -or -not $item.Current.Name) { Fail $Field }
+            $group = $selection.Current.SelectionContainer
+            if ($group) {
+                $id = Get-ElementId $group
+                if ($containerId -and $containerId -cne $id) { Fail $Field }
+                $containerId = $id
+            }
+            $options += $item
+            if ($selection.Current.IsSelected) { $selected += $item }
+        }
+        if ($selected.Count -gt 1) { Fail $Field }
+        if ($selected.Count -ne 1) { return }
+        $name = Read-Text $selected[0].Current.Name
+        if (-not $name -or @($options | Where-Object { (Normalize-Device $_.Current.Name) -eq (Normalize-Device $name) }).Count -ne 1) { Fail $Field }
+        return @{ current = @{ display = $name; option = $name }; options = $options }
+    } $Field
+}
 
 function Get-MeetingWindow([int]$ProcessId) {
     $script:deviceTabTypes = @([Windows.Automation.ControlType]::TabItem, [Windows.Automation.ControlType]::ListItem,
         [Windows.Automation.ControlType]::Button, [Windows.Automation.ControlType]::Hyperlink)
     Initialize-MeetingFamily $ProcessId @('ms-teams', 'Teams', 'MSTeams')
+    # A call can be hosted in another process of the same pinned Teams family.
+    # Keep the original single-process path when no related process exists.
+    if ($script:familyMembers.Count -eq 1) {
+        $peers = [Diagnostics.Process]::GetProcessesByName($script:familyEdition)
+        try {
+            if ($peers.Count -gt 1) {
+                try { Update-MeetingFamily -IncludeRelated }
+                catch [Microsoft.Management.Infrastructure.CimException] {
+                    # An unavailable CIM service must not prevent use of the pinned window.
+                    if ($script:familyAnchor.HasExited) { Fail 'settings' }
+                }
+            }
+        } finally { foreach ($peer in $peers) { $peer.Dispose() } }
+    }
     # A newly activated TeamsWebView exposes its window before WebView2
     # publishes the header. Wait for a unique, actionable settings surface.
     $ready = Wait-ForUi {
         $windows = @(Get-MeetingFamilyWindows)
+        $calls = @(foreach ($candidate in $windows) {
+            try { Find-TeamsCallPanel $candidate } catch [Windows.Automation.ElementNotAvailableException] { continue }
+        })
+        if ($calls.Count -gt 1) { Fail 'settings' }
+        if ($calls.Count -eq 1) {
+            $script:teamsCallPanel = $calls[0]
+            return $calls[0].window
+        }
         $settings = Find-TeamsSettingsWindow $windows
         if ($settings) { return $settings }
         $homes = @($windows | Where-Object { Find-TeamsMenu $_ -IncludeOffscreen })
@@ -92,6 +234,7 @@ function Get-TeamsSettingsMenuItems($Header) {
 }
 
 function Open-VoiceSettings {
+    if ($script:teamsCallPanel) { return }
     if (Test-DevicePage) { return }
     $deviceTab = Find-TeamsAction $script:deviceLabels $script:deviceTabTypes
     if (-not $deviceTab) {
@@ -189,6 +332,13 @@ $script:focusMicrophone = {
 }
 
 $script:restoreFocus = {
+    foreach ($group in $script:openedCallGroups.Values) {
+        try {
+            if ($group.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
+                $group.Collapse()
+            }
+        } catch {}
+    }
     if (-not $script:teamsFocusId) { return }
     $focused = [Windows.Automation.AutomationElement]::FocusedElement
     if (-not $focused -or (Get-ElementId $focused) -cne $script:teamsFocusId) { return }
@@ -232,6 +382,7 @@ function Get-MicrophoneOptions($Combo, [string]$Field = 'microphone') {
 }
 
 function Get-Microphone([switch]$AllowMissing, [string]$Field = 'microphone') {
+    if ($script:teamsCallPanel) { return (Get-TeamsCallMenu $Field).current }
     $combo = Find-Microphone $Field
     if ($combo) {
         $value = Get-Pattern $combo ([Windows.Automation.ValuePattern]::Pattern)
@@ -342,8 +493,20 @@ function Set-Microphone($Current, $Target, [string]$Field = 'microphone') {
             $matches = @($menu.options | Where-Object { $_.Current.Name -ceq $Target.option })
             if ($matches.Count -ne 1) { Fail $Field }
             $option = $matches[0]
-            $stage = "teams-$Field-click"
-            Invoke-TeamsPointer $option $Field $Field
+            if ($script:teamsCallPanel) {
+                $stage = "teams-call-$Field-select"
+                Show-Control $option $Field
+                $selection = Get-Pattern $option ([Windows.Automation.SelectionItemPattern]::Pattern)
+                if (-not $selection -or -not $option.Current.IsEnabled -or
+                    $option.Current.ControlType -ne [Windows.Automation.ControlType]::RadioButton -or
+                    $option.Current.Name -cne $Target.option) { Fail $Field }
+                Assert-Parent
+                $script:attempted[$Field] = $true
+                $selection.Select()
+            } else {
+                $stage = "teams-$Field-click"
+                Invoke-TeamsPointer $option $Field $Field
+            }
             # Fluent can rerender the combo and list after selection. Verify the fresh combo value without reopening its popup.
             $stage = "teams-$Field-value"
             $null = Wait-ForUi {
@@ -362,8 +525,9 @@ function Set-Microphone($Current, $Target, [string]$Field = 'microphone') {
 }
 
 function Find-NoiseToggle {
-    if (-not (Test-DevicePage)) { Fail 'settings' }
-    $matches = @(Get-Descendants $script:window -IncludeOffscreen | Where-Object {
+    if (-not $script:teamsCallPanel -and -not (Test-DevicePage)) { Fail 'settings' }
+    $scope = if ($script:teamsCallPanel) { $script:teamsCallPanel.root } else { $script:window }
+    $matches = @(Get-Descendants $scope -IncludeOffscreen | Where-Object {
         ($_.Current.AutomationId -ceq 'background-suppression-switch' -or $_.Current.Name -in $script:noiseLabels -or
          ($_.Current.LabeledBy -and $_.Current.LabeledBy.Current.Name -in $script:noiseLabels)) -and
         (Get-Pattern $_ ([Windows.Automation.TogglePattern]::Pattern))
@@ -382,6 +546,16 @@ function Read-NoiseToggle($Control) {
 }
 
 function Get-ProfileState {
+    if ($script:teamsCallPanel) {
+        $current = 'TeamsCallUnmanaged'
+        $control = Find-NoiseToggle
+        if ($control) {
+            try { $current = Read-NoiseToggle $control } catch { $current = 'TeamsCallUnmanaged' }
+        }
+        # An unreadable control cannot prove a pending desktop restoration.
+        if ($script:restoringProfile -and $current -eq 'TeamsCallUnmanaged') { Fail 'profile' }
+        return @{ current = $current; target = $current }
+    }
     $control = Find-NoiseToggle
     if (-not $control) { Fail 'profile' }
     $current = Read-NoiseToggle $control
@@ -390,6 +564,10 @@ function Get-ProfileState {
 }
 
 function Set-Profile([string]$Current, [string]$Target) {
+    if ($script:teamsCallPanel) {
+        if ($Current -cne $Target -or (Get-ProfileState).current -cne $Current) { Fail 'profile' }
+        return
+    }
     try { Set-TeamsNoiseSuppression $Current $Target } catch {
         if (-not $script:bridgeFailureStage) { $script:bridgeFailureStage = 'teams-noise-suppression' }
         throw
@@ -416,4 +594,4 @@ function Set-TeamsNoiseSuppression([string]$Current, [string]$Target) {
     } 'profile'
 }
 
-Invoke-MeetingRequest
+if ($MyInvocation.InvocationName -ne '.') { Invoke-MeetingRequest }

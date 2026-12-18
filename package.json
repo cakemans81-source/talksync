@@ -1,6 +1,6 @@
 {
   "name": "talksync",
-  "version": "0.2.26",
+  "version": "0.2.27",
   "description": "Real-time AI bidirectional voice translation & instant voice replication for WeChat, Teams, Zoom & Web",
   "author": "TalkSync",
   "private": true,
@@ -100,6 +100,10 @@
       {
         "from": "scripts/teams-voice.ps1",
         "to": "bin/teams-voice.ps1"
+      },
+      {
+        "from": "scripts/goto-voice.ps1",
+        "to": "bin/goto-voice.ps1"
       },
       {
         "from": "scripts/zoom-voice.ps1",

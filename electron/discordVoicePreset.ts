@@ -6,8 +6,8 @@ import { pickOsLocaleMessage as msg } from './localeUtil';
 
 type Device = { display: string; option: string };
 type VoiceSettings = { microphone: Device; profile: string; speaker?: Device };
-type Edition = 'discord' | 'discordptb' | 'discordcanary' | 'zoom' | 'teams' | 'ms-teams' | 'msteams';
-export type MeetingVoiceMode = 'zoom' | 'teams';
+type Edition = 'discord' | 'discordptb' | 'discordcanary' | 'zoom' | 'teams' | 'ms-teams' | 'msteams' | 'chrome';
+export type MeetingVoiceMode = 'zoom' | 'teams' | 'goto';
 type Journal = {
   version: 1;
   phase: 'prepared' | 'active' | 'restoring';
@@ -49,10 +49,20 @@ function label(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 512 && !Array.from(value).some(char => char.charCodeAt(0) < 32);
 }
 
-export function validPair(mic: string, speaker: string) {
-  return label(mic) && label(speaker) &&
-    /^(?:\d+\s*-\s*)?CABLE-B\s+Input\s*\((?:\d+\s*-\s*)?VB-Audio\s+Virtual\s+Cable\s+B\)$/i.test(speaker.trim()) &&
+function validMicrophone(mic: string) {
+  return label(mic) &&
     /^(?:\d+\s*-\s*)?(?:CABLE-A\s+Output\s*\((?:\d+\s*-\s*)?VB-Audio\s+Virtual\s+Cable\s+A\)|CABLE\s+Output\s*\((?:\d+\s*-\s*)?VB-Audio\s+Virtual\s+Cable\))$/i.test(mic.trim());
+}
+
+export function validPair(mic: string, speaker: string) {
+  return validMicrophone(mic) && label(speaker) &&
+    /^(?:\d+\s*-\s*)?CABLE-B\s+Input\s*\((?:\d+\s*-\s*)?VB-Audio\s+Virtual\s+Cable\s+B\)$/i.test(speaker.trim());
+}
+
+// A Chrome PID may host several meetings. Keep only the process start time,
+// window handle and a digest of the verified meeting path, never its URL.
+function gotoCreation(profile: string): string | undefined {
+  return /^goto:([1-9]\d{0,19}):[1-9]\d{0,19}:[a-fA-F0-9]{64}$/.exec(profile)?.[1];
 }
 
 function settings(value: unknown, speaker = false): value is VoiceSettings {
@@ -74,7 +84,7 @@ function sameSettings(a: VoiceSettings, b: VoiceSettings) {
 function edition(name: string, mode: 'discord' | MeetingVoiceMode): Edition | undefined {
   const base = name.trim().toLowerCase().replace(/\.exe$/, '');
   const allowed: Record<'discord' | MeetingVoiceMode, readonly string[]> = {
-    discord: ['discord', 'discordptb', 'discordcanary'], zoom: ['zoom'], teams: ['teams', 'ms-teams', 'msteams'],
+    discord: ['discord', 'discordptb', 'discordcanary'], zoom: ['zoom'], teams: ['teams', 'ms-teams', 'msteams'], goto: ['chrome'],
   };
   return allowed[mode].includes(base) ? base as Edition : undefined;
 }
@@ -127,7 +137,7 @@ export class DiscordVoicePresetManager {
     mode?: 'discord' | MeetingVoiceMode;
     journalPath: () => string;
     scriptPath: () => string;
-    listApps: () => Promise<{ ok: boolean; apps: { pid: number; name: string }[] }>;
+    listApps: () => Promise<{ ok: boolean; apps: { pid: number; name: string; creationTime?: string }[] }>;
   }) {}
 
   private serial(task: () => Promise<DiscordVoicePresetStatus>): Promise<DiscordVoicePresetStatus> {
@@ -149,8 +159,10 @@ export class DiscordVoicePresetManager {
         !validPid(entry.pid) || !label(entry.edition) || edition(entry.edition, this.options.mode ?? 'discord') !== entry.edition ||
         !label(entry.captureName) || !settings(entry.original, entry.speakerName !== undefined) ||
         !settings(entry.applied, entry.speakerName !== undefined) ||
+        (entry.edition === 'chrome' && (!gotoCreation(entry.original.profile) || entry.original.profile !== entry.applied.profile ||
+          entry.restoreProfile || !validMicrophone(entry.captureName))) ||
         (entry.speakerName !== undefined
-          ? this.options.mode !== 'teams' || !validPair(entry.captureName, entry.speakerName) ||
+          ? (this.options.mode !== 'teams' && this.options.mode !== 'goto') || !validPair(entry.captureName, entry.speakerName) ||
             typeof entry.restoreSpeaker !== 'boolean' || typeof entry.speakerOnly !== 'boolean' ||
             (entry.speakerOnly && (entry.restoreMicrophone || entry.restoreProfile))
           : entry.restoreSpeaker !== undefined || entry.speakerOnly !== undefined) ||
@@ -230,7 +242,10 @@ export class DiscordVoicePresetManager {
   }
 
   private failure(message = msg('Discord 설정을 확인하지 못했습니다. Discord 창을 열고 다시 시도하세요.', 'Could not confirm Discord settings. Open the Discord window and try again.')): DiscordVoicePresetStatus {
-    if (this.options.mode && this.options.mode !== 'discord') message = msg(
+    if (this.options.mode === 'goto') message = msg(
+      'Chrome에서 원래 GoTo 회의 탭을 열고 오디오 설정을 확인하세요.',
+      'Open the original GoTo meeting tab in Chrome and check its audio settings.');
+    else if (this.options.mode && this.options.mode !== 'discord') message = msg(
       `${this.options.mode === 'zoom' ? 'Zoom' : 'Teams'} 설정을 확인하지 못했습니다. 앱 창과 복구 상태를 확인하세요.`,
       `Could not confirm ${this.options.mode === 'zoom' ? 'Zoom' : 'Teams'} settings. Check the app window and recovery status.`);
     try {
@@ -281,9 +296,13 @@ export class DiscordVoicePresetManager {
     });
   }
 
-  private async target(pid: number, variant?: Edition) {
+  private async target(pid: number, variant?: Edition, creationTime?: string) {
     const result = await this.options.listApps();
     if (!result.ok) return undefined;
+    if (this.options.mode === 'goto') {
+      return creationTime ? result.apps.find(app => app.pid === pid && app.creationTime === creationTime &&
+        /^chrome\.exe$/i.test(app.name)) : undefined;
+    }
     const candidates = result.apps.filter(app => {
       const name = edition(app.name, this.options.mode ?? 'discord');
       return name && (!variant || name === variant);
@@ -305,7 +324,7 @@ export class DiscordVoicePresetManager {
     // on Stop All. Keep the failed fields pending for explicit recovery.
     const finishingBoth = Boolean(part && entry.partialRestore && entry.partialRestore !== part);
     if (part) {
-      if (this.options.mode !== 'teams' || !entry.sessionId || this.ownedSession !== entry.sessionId ||
+      if ((this.options.mode !== 'teams' && this.options.mode !== 'goto') || !entry.sessionId || this.ownedSession !== entry.sessionId ||
           (entry.phase !== 'active' && !entry.partialRestore)) return this.failure();
       if ((part === 'speaker' && !entry.speakerName) || (part === 'microphone' && entry.speakerOnly)) {
         return { ok: true, active: true, pending: false };
@@ -331,10 +350,11 @@ export class DiscordVoicePresetManager {
     const restoreProfile = part !== 'speaker' && entry.restoreProfile;
     const restoreSpeaker = part !== 'microphone' && entry.restoreSpeaker;
     if (restoreMicrophone || restoreProfile || restoreSpeaker) {
-      const app = await this.target(entry.pid, entry.edition);
+      const creationTime = entry.edition === 'chrome' ? gotoCreation(entry.original.profile) : undefined;
+      const app = await this.target(entry.pid, entry.edition, creationTime);
       if (!app) return this.failure(msg('원래 Discord 앱 창을 연 뒤 설정 복구를 다시 시도하세요.', 'Open the original Discord app window and retry recovery.'));
       const result = await this.run({
-        op: 'restore', pid: app.pid, original: entry.original, applied: entry.applied,
+        op: 'restore', pid: app.pid, creationTime, original: entry.original, applied: entry.applied,
         restoreMicrophone, restoreProfile, restoreSpeaker,
       }, helperPid => this.recordHelper(entry, helperPid));
       entry = { ...entry,
@@ -376,6 +396,27 @@ export class DiscordVoicePresetManager {
     });
   }
 
+  // The original Chrome tab may no longer exist. Only retire a failed full
+  // restore after the user explicitly confirms they recovered it by hand.
+  confirmGoToRecovery(confirm: () => Promise<boolean>) {
+    return this.serial(async () => {
+      const initial = this.read();
+      if (this.options.mode !== 'goto' || !initial?.sessionId || initial.phase !== 'restoring' ||
+          initial.partialRestore) return this.failure();
+      const entry = await this.previousRecovery(initial);
+      if (!entry) return { ok: true, active: false, pending: false };
+      if (entry.helperPid && (!entry.helperStartUtcTicks ||
+          await processStart(entry.helperPid) === entry.helperStartUtcTicks)) return this.failure();
+      if (!(await confirm())) return this.failure();
+      const current = this.read();
+      if (current?.sessionId !== initial.sessionId || current.phase !== 'restoring' ||
+          current.partialRestore || current.helperPid !== entry.helperPid) return this.failure();
+      fs.unlinkSync(this.options.journalPath());
+      this.ownedSession = undefined;
+      return { ok: true, active: false, pending: false };
+    });
+  }
+
   restore() { return this.release(); }
   restoreSpeaker() { return this.release('speaker'); }
   restoreMicrophone() { return this.release('microphone'); }
@@ -387,13 +428,18 @@ export class DiscordVoicePresetManager {
     });
   }
 
-  apply(captureName: string, pid: number, speakerName?: string, speakerOnly = false) {
+  apply(captureName: string, pid: number, speakerName?: string, speakerOnly = false, creationTime?: string) {
     return this.serial(async () => {
       if (process.platform !== 'win32' || !label(captureName) || !validPid(pid)) return this.failure();
       const paired = speakerName !== undefined;
+      const goto = this.options.mode === 'goto';
+      if (goto && (!validMicrophone(captureName) || typeof creationTime !== 'string' ||
+          !/^[1-9]\d{0,19}$/.test(creationTime))) return this.failure();
       if (typeof speakerOnly !== 'boolean' || (speakerOnly && !paired) ||
-          (paired && (this.options.mode !== 'teams' || !validPair(captureName, speakerName)))) return this.failure();
+          (paired && ((this.options.mode !== 'teams' && !goto) || !validPair(captureName, speakerName)))) return this.failure();
       let existing = this.read();
+      if (goto && existing && (gotoCreation(existing.original.profile) !== creationTime ||
+          existing.captureName !== captureName)) return this.failure();
       let upgrade: 'speaker' | 'microphone' | undefined;
       if (existing) {
         if (!existing.sessionId || this.ownedSession !== existing.sessionId || existing.phase !== 'active' ||
@@ -414,8 +460,11 @@ export class DiscordVoicePresetManager {
         } else if (existing.speakerOnly && !speakerOnly) {
           upgrade = 'microphone';
         } else {
-          const current = await this.run({ op: 'snapshot', pid, targetSpeakerName: existing.speakerName });
-          if (current.ok && settings(current.state, Boolean(existing.speakerName)) && (existing.speakerOnly
+          if (goto && !await this.target(pid, existing.edition, creationTime)) return this.failure();
+          const current = await this.run({ op: 'snapshot', pid, targetSpeakerName: existing.speakerName,
+            ...(goto && { creationTime, expectedProfile: existing.original.profile }) });
+          if (current.ok && settings(current.state, Boolean(existing.speakerName)) &&
+              (!goto || current.state.profile === existing.original.profile) && (existing.speakerOnly
             ? current.state.speaker?.option === existing.applied.speaker?.option
             : sameSettings(current.state, existing.applied))) {
             return { ok: true, active: true, pending: false };
@@ -424,19 +473,24 @@ export class DiscordVoicePresetManager {
         }
       }
 
-      const app = await this.target(pid, existing?.edition);
+      const app = await this.target(pid, existing?.edition, creationTime);
       const variant = app && edition(app.name, this.options.mode ?? 'discord');
       if (!variant || app?.pid !== pid) return this.failure();
-      const targets = { targetMicName: captureName, targetSpeakerName: speakerName, speakerOnly: paired ? speakerOnly : undefined };
+      const addTeamsSpeaker = this.options.mode === 'teams' && upgrade === 'speaker';
+      const targets = { targetMicName: captureName, targetSpeakerName: speakerName, speakerOnly: paired ? (speakerOnly || addTeamsSpeaker) : undefined,
+        ...(goto && { creationTime, expectedProfile: existing?.original.profile }) };
       const plan = await this.run({ op: 'plan', pid, ...targets });
       if (!plan.ok || !settings(plan.original, paired) || !settings(plan.applied, paired)) return this.failure();
+      if (goto && (gotoCreation(plan.original.profile) !== creationTime || plan.applied.profile !== plan.original.profile ||
+          (existing && plan.original.profile !== existing.original.profile))) return this.failure();
       const unchangedMic = sameMic(plan.original, plan.applied) && plan.original.profile === plan.applied.profile;
       if (speakerOnly && !unchangedMic) return this.failure();
       // Add the second direction in place. Do not release a running call or lose
       // its pre-call snapshot. Refuse to claim an intervening manual change.
       const original = { ...plan.original };
       if (existing && upgrade === 'speaker') {
-        if (!unchangedMic || !sameMic(plan.original, existing.applied) || plan.original.profile !== existing.applied.profile) return this.failure();
+        if (!unchangedMic || !sameMic(plan.original, existing.applied) ||
+            (!addTeamsSpeaker && plan.original.profile !== existing.applied.profile)) return this.failure();
         original.microphone = existing.original.microphone;
         original.profile = existing.original.profile;
       } else if (existing && upgrade === 'microphone') {
@@ -450,7 +504,10 @@ export class DiscordVoicePresetManager {
       let entry: Journal = {
         ...existing,
         version: 1, phase: 'prepared', edition: variant, pid, captureName,
-        original, applied: plan.applied, sessionId, ownerPid: process.pid, ownerStartUtcTicks,
+        // A call panel can report a different noise profile than the main
+        // settings page. Preserve the original TX recovery record unchanged.
+        original, applied: addTeamsSpeaker && existing ? { ...plan.applied, profile: existing.applied.profile } : plan.applied,
+        sessionId, ownerPid: process.pid, ownerStartUtcTicks,
         restoreMicrophone: existing?.restoreMicrophone ?? false, restoreProfile: existing?.restoreProfile ?? false,
         ...(paired && { speakerName, speakerOnly, restoreSpeaker: existing?.restoreSpeaker ?? false }),
       };
@@ -461,7 +518,7 @@ export class DiscordVoicePresetManager {
       try {
         if (!existing) entry = await this.arm(entry);
         const result = await this.run({
-          op: 'apply', pid, ...targets, original: plan.original, applied: entry.applied,
+          op: 'apply', pid, ...targets, original: plan.original, applied: plan.applied,
         }, async helperPid => {
           if (!await this.guardAlive(entry)) {
             throw new Error('Discord recovery watchdog exited before apply.');
@@ -478,7 +535,7 @@ export class DiscordVoicePresetManager {
           entry.restoreProfile &&= result.attemptedProfile !== false;
         }
         if (entry.restoreSpeaker && upgrade !== 'microphone') entry.restoreSpeaker = result.attemptedSpeaker !== false;
-        if (!result.ok || !settings(result.state, paired) || !sameSettings(result.state, entry.applied)) {
+        if (!result.ok || !settings(result.state, paired) || !sameSettings(result.state, plan.applied)) {
           this.save(entry);
           throw new Error('Discord settings did not match the requested values.');
         }
@@ -487,7 +544,7 @@ export class DiscordVoicePresetManager {
           entry.restoreProfile &&= result.attemptedProfile === true;
         }
         if (entry.restoreSpeaker && upgrade !== 'microphone') entry.restoreSpeaker = result.attemptedSpeaker === true;
-        entry = { ...entry, applied: result.state };
+        entry = { ...entry, applied: { ...result.state, profile: entry.applied.profile } };
         this.save(entry);
         if (!await this.guardAlive(entry)) throw new Error('Discord recovery watchdog exited during apply.');
         this.save({ ...entry, phase: 'active' });

@@ -324,8 +324,19 @@ function StudioPageContent({ userId }: { userId: string }) {
   const targetAppCapture = targetAppRx.capture;
   const teamsCable = targetAppCapture.cable;
   const txAttempt = useRef<symbol | null>(null);
-  const teamsRoute = isElectron && targetAppCapture.selectedApp && findMeetingPresetApp('teams', [targetAppCapture.selectedApp])
-    ? resolveTeamsCables([...pipeline.devices.inputs, ...pipeline.devices.outputs]) : null;
+  const chromeSelected = !!isElectron && /^chrome\.exe$/i.test(targetAppCapture.selectedApp?.name ?? '');
+  const cableApp = chromeSelected && targetAppCapture.goToMode ? 'GoTo'
+    : isElectron && targetAppCapture.selectedApp && findMeetingPresetApp('teams', [targetAppCapture.selectedApp]) ? 'Teams' : null;
+  const teamsRoute = cableApp ? resolveTeamsCables([...pipeline.devices.inputs, ...pipeline.devices.outputs]) : null;
+  const [gotoRecovery, setGotoRecovery] = useState(false);
+  useEffect(() => {
+    if (!isElectron) return;
+    let stale = false;
+    void window.electronAPI?.getMeetingVoicePresetStatus?.('goto').then(status => {
+      if (!stale) setGotoRecovery(status.pending);
+    }).catch(() => {});
+    return () => { stale = true; };
+  }, [isElectron, targetAppCapture.state, targetAppCapture.recoveryMonitor, targetAppCapture.recoveryRevision]);
 
   // 입(Tx) — 내 말 실시간 통역 송출 전용 세션 (RX 더빙 재생 중 스피커 잔향 재번역 억제 연동)
   const micTx = useMicTxTranslate({
@@ -1423,7 +1434,7 @@ function StudioPageContent({ userId }: { userId: string }) {
     try {
       const result = await window.electronAPI?.restoreMeetingVoicePreset?.(mode);
       if (result?.ok && !result.active && !result.pending) {
-        if (mode === 'teams') teamsCable.closeRecoveryMonitor();
+        if (mode === 'teams') teamsCable.closeRecoveryMonitor('teams');
         return { ok: true };
       }
     } catch {
@@ -2327,22 +2338,63 @@ function StudioPageContent({ userId }: { userId: string }) {
                 onRefresh={() => void targetAppCapture.refreshApps()}
               />
             )}
+            {chromeSelected && (
+              <div className="flex flex-wrap justify-center items-center gap-2 text-xs">
+                <label className="inline-flex items-center gap-1 font-semibold">
+                  <input type="checkbox" checked={targetAppCapture.goToMode}
+                    disabled={isPreparingOrConnecting || anySessionActive}
+                    onChange={e => {
+                      targetAppCapture.setGoToMode(e.target.checked);
+                      targetAppCapture.setManualCable(false);
+                    }} />
+                  GoTo Meeting · {isKo ? 'A/B 자동 설정' : 'Auto-route A/B'}
+                </label>
+                {targetAppCapture.goToMode
+                  ? (isKo ? 'Chrome에서 GoTo 회의 탭의 오디오 설정을 열어 두세요.' : 'Keep GoTo audio settings open in the active Chrome tab.')
+                  : (isKo ? '일반 캡처에는 다른 탭 소리도 포함될 수 있습니다.' : 'Other Chrome tabs may also be captured.')}
+              </div>
+            )}
+            {(gotoRecovery || (chromeSelected && targetAppCapture.goToMode && !anySessionActive)) && (
+              <div className="text-xs text-center">
+                <button type="button" className="underline" disabled={isPreparingOrConnecting || anySessionActive}
+                  onClick={async () => {
+                    const res = await window.electronAPI?.restoreMeetingVoicePreset?.('goto').catch(() => undefined);
+                    const ok = res?.ok && !res.active && !res.pending;
+                    setGotoRecovery(!ok);
+                    if (ok) teamsCable.closeRecoveryMonitor('goto');
+                    setLiveToast(ok ? (isKo ? 'GoTo 복원 완료' : 'GoTo restored')
+                      : (isKo ? '기존 GoTo 창에서 오디오 설정을 열고 다시 시도하세요.' : 'Reopen audio settings in the original GoTo window.'));
+                  }}>{isKo ? 'GoTo 설정 복원' : 'Restore GoTo settings'}</button>
+              </div>
+            )}
             {targetAppCapture.recoveryMonitor && (
               <div role="alert" className="text-sm text-center">
-                {isKo ? 'Teams 복원 대기 중 · B 원음만 재생 중입니다. 회의 앱 설정에서 복원을 다시 시도하세요.' : 'Teams restoration pending. Only B monitoring is active. Retry in meeting settings.'}
+                {isKo ? 'B 원음만 재생 중입니다. Teams는 통화 설정을 닫고 기본 창에서, GoTo는 기존 탭에서 복원을 다시 시도하세요.' : 'Device restoration pending. Only B monitoring is active. Retry in meeting settings.'}
                 <button type="button" className="ml-2 underline" onClick={() => teamsCable.closeRecoveryMonitor()}>
                   {isKo ? '원음 재생 종료' : 'Stop monitoring'}
                 </button>
               </div>
             )}
-            {teamsRoute && (
-              <p role="status" className="text-xs text-center">
-                {teamsRoute === 'incomplete'
-                  ? (isKo ? 'Teams · CABLE-A와 B의 연결을 확인하세요.' : 'Teams · Check CABLE-A and B.')
-                  : (isKo
-                    ? `Teams · 말하기 ${/cable-a/i.test(teamsRoute.tx.render.label) ? 'A' : '기본 CABLE'} / 듣기 B · B에는 Teams 소리만 보내세요. 중지하면 장치 설정이 복원됩니다.`
-                    : `Teams · Speak via ${/cable-a/i.test(teamsRoute.tx.render.label) ? 'A' : 'CABLE'} / Listen via B · Reserve B for Teams. Stopping restores devices.`)}
-              </p>
+            {cableApp && (teamsRoute || chromeSelected) && (
+              <div className="flex flex-wrap justify-center items-center gap-3 text-xs">
+                {!teamsRoute || teamsRoute === 'incomplete'
+                  ? (isKo ? 'CABLE-A와 B의 연결을 확인하세요.' : 'Check CABLE-A and B.')
+                  : <>
+                    <span role="status">
+                      {cableApp} · {isKo ? '마이크' : 'Mic'} {/cable-a/i.test(teamsRoute.tx.render.label) ? 'CABLE-A' : 'CABLE'} Output
+                      {' / '}{isKo ? '스피커' : 'Speaker'} CABLE-B Input
+                    </span>
+                    <label className="inline-flex items-center gap-1 font-semibold">
+                      <input type="checkbox" checked={targetAppCapture.manualCable}
+                        disabled={isPreparingOrConnecting || (isRxActive && isTxActive)}
+                        onChange={e => targetAppCapture.setManualCable(e.target.checked)} />
+                      {isKo ? '직접 설정함' : 'Already configured'}
+                    </label>
+                    {targetAppCapture.manualCable
+                      ? (isKo ? '다음 시작 시 장치를 바꾸지 않고 연결합니다.' : 'Connect without changing devices on the next start.')
+                      : (isKo ? '자동 변경한 장치는 중지하면 복원됩니다.' : 'Auto-selected devices are restored on stop.')}
+                  </>}
+              </div>
             )}
             {isElectron === false && (
               <section aria-labelledby="studio-tab-source-heading" className={sourcePickerStyles.picker}>

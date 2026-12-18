@@ -40,20 +40,21 @@ function monitorId(devices: MediaDeviceInfo[], outputId: string): string | undef
   if (matches.length === 1) return matches[0].deviceId;
 }
 
-// Match appAudioManager's 100 ms framing and one end marker per 2.5 s pause.
+// Retain the original 2.5 s pause threshold with 50 ms audio packets.
+const SILENT_PACKETS = 50;
 function makeReceiver(onChunk: Options['onChunk']) {
-  let quiet = 25;
+  let quiet = SILENT_PACKETS;
   return (samples: Float32Array) => {
     let sum = 0;
     for (const sample of samples) sum += sample * sample;
     const rms = Math.sqrt(sum / samples.length);
     if (rms >= 0.0006) quiet = 0;
-    else if (quiet === 25) return;
+    else if (quiet === SILENT_PACKETS) return;
     else quiet++;
     onChunk({
       pcmBase64: float32ToPcm16LeBase64(samples),
       level: Math.round(Math.min(1, rms * 6) * 100) / 100,
-      ...(quiet === 25 && { streamEnded: true }),
+      ...(quiet === SILENT_PACKETS && { streamEnded: true }),
     });
   };
 }
@@ -63,9 +64,9 @@ export async function openTeamsCableAudio({
 }: Options): Promise<TeamsCableAudio> {
   const media = navigator.mediaDevices;
   const ko = isKoreanUi();
-  const inputError = ko ? 'Teams 듣기용 CABLE-B Output을 확인해 주세요.' : 'Check CABLE-B Output for Teams listening.';
+  const inputError = ko ? '듣기용 CABLE-B Output을 확인해 주세요.' : 'Check CABLE-B Output for listening.';
   const outputError = ko ? '원음을 들을 실제 스피커나 헤드폰을 선택해 주세요.' : 'Select a physical speaker or headphones for monitoring.';
-  const lost = ko ? 'Teams 듣기 장치 연결이 끊어졌습니다.' : 'The Teams listening device disconnected.';
+  const lost = ko ? '듣기 장치 연결이 끊어졌습니다.' : 'The listening device disconnected.';
   const hasInput = (devices: MediaDeviceInfo[]) => devices.some(d =>
     d.kind === 'audioinput' && d.deviceId === inputId && cableB.test(d.label.trim()));
   const devices = await media.enumerateDevices();
@@ -127,13 +128,13 @@ export async function openTeamsCableAudio({
 
   try {
     if (!validTrack()) throw new Error(inputError);
-    ctx = new AudioContext({ sampleRate: 16000, latencyHint: 'interactive' }) as RoutedContext;
+    ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }) as RoutedContext;
     if (!ctx.setSinkId) throw new Error(outputError);
     await ctx.setSinkId(sinkId);
     if (ctx.sinkId !== sinkId) throw new Error(outputError);
-    await ctx.audioWorklet.addModule('/pcm-capture-worklet.js');
+    await ctx.audioWorklet.addModule('/cable-rx-worklet.js');
     if (ctx.state === 'suspended') await ctx.resume();
-    if (ctx.state !== 'running' || ctx.sampleRate !== 16000) throw new Error(lost);
+    if (ctx.state !== 'running' || ctx.sampleRate !== 48000) throw new Error(lost);
     await checkRoute();
 
     const source = ctx.createMediaStreamSource(stream);
@@ -144,7 +145,7 @@ export async function openTeamsCableAudio({
 
     // A separate branch upstream of monitor gain keeps 0% original and
     // simultaneous dubbing from attenuating the PCM sent to the translator.
-    tap = new AudioWorkletNode(ctx, 'talksync-pcm-capture');
+    tap = new AudioWorkletNode(ctx, 'talksync-cable-rx');
     const mute = ctx.createGain();
     mute.gain.value = 0;
     source.connect(tap);
@@ -153,7 +154,7 @@ export async function openTeamsCableAudio({
     const receive = makeReceiver(onChunk);
     tap.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
       if (stopped) return;
-      if (ctx?.sinkId !== sinkId || !validTrack() || !(data instanceof Float32Array) || data.length !== 1600) {
+      if (ctx?.sinkId !== sinkId || !validTrack() || !(data instanceof Float32Array) || data.length !== 800) {
         return end();
       }
       receive(data);

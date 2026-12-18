@@ -48,11 +48,18 @@ function Read-Journal {
     if ($value.version -ne 1 -or $value.sessionId -cne $SessionId -or
         $value.ownerPid -ne $OwnerPid -or $value.ownerStartUtcTicks -cne $script:ownerTicks -or
         $value.phase -cnotin @('prepared', 'active', 'restoring') -or
-        $value.edition -cnotin @('discord', 'discordptb', 'discordcanary', 'zoom', 'teams', 'ms-teams', 'msteams') -or
+        $value.edition -cnotin @('discord', 'discordptb', 'discordcanary', 'zoom', 'teams', 'ms-teams', 'msteams', 'chrome') -or
         ($script:fixedEdition -and $value.edition -cne $script:fixedEdition) -or
         ($null -ne $value.restoreSpeaker -and ($value.restoreSpeaker -isnot [bool] -or
-          $value.edition -cnotin @('teams', 'ms-teams', 'msteams'))) -or
+          $value.edition -cnotin @('teams', 'ms-teams', 'msteams', 'chrome'))) -or
         $value.restoreMicrophone -isnot [bool] -or $value.restoreProfile -isnot [bool]) { return }
+    if ($value.edition -ceq 'chrome') {
+        if ($value.original.profile -isnot [string] -or $value.applied.profile -isnot [string] -or
+            $value.original.profile -cnotmatch '^goto:[1-9][0-9]{0,19}:[1-9][0-9]{0,19}:[a-fA-F0-9]{64}\z' -or
+            $value.applied.profile -cne $value.original.profile -or $value.restoreProfile -or
+            ($script:fixedProfile -and ($script:fixedProfile -cne $value.original.profile -or
+                                       $script:fixedPid -ne $value.pid))) { return }
+    }
     return $snapshot
 }
 
@@ -146,6 +153,21 @@ function Wait-ForOldHelper($HelperPid, $StartUtcTicks) {
 }
 
 function Find-DiscordProcess($Record) {
+    # GoTo is bound to one browser instance, HWND and meeting digest. Never
+    # recover onto the only other Chrome window or a reused process ID.
+    if ($Record.edition -ceq 'chrome') {
+        if (($Record.pid -isnot [int] -and $Record.pid -isnot [long]) -or
+            $Record.pid -le 0 -or $Record.pid -gt [int]::MaxValue) { return }
+        $browser = $null
+        try {
+            $browser = [Diagnostics.Process]::GetProcessById([int]$Record.pid)
+            $null = $browser.Handle
+            if ($browser.SessionId -eq $script:workerSession -and $browser.ProcessName -ieq 'chrome' -and
+                $browser.StartTime.ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture) -ceq $Record.original.profile.Split(':')[1] -and
+                -not $browser.HasExited) { return $browser.Id }
+        } catch {} finally { if ($browser) { $browser.Dispose() } }
+        return
+    }
     # Discord keeps its existing exact-edition, window-bearing behavior.
     $isDiscord = $Record.edition -cin @('discord', 'discordptb', 'discordcanary')
     # Replacement processes must match the recorded edition, as in the host.
@@ -209,6 +231,7 @@ function Start-VoiceRestore($Snapshot, [int]$DiscordProcessId) {
             restoreProfile = $withChild.value.restoreProfile
         }
         if ($null -ne $withChild.value.restoreSpeaker) { $request.restoreSpeaker = $withChild.value.restoreSpeaker }
+        if ($script:fixedEdition -ceq 'chrome') { $request.creationTime = $script:fixedProfile.Split(':')[1] }
         # A UTF-8 StreamWriter without BOM is needed for the helper's one-line JSON protocol.
         $writer = [IO.StreamWriter]::new($child.StandardInput.BaseStream, $script:utf8)
         try { $writer.WriteLine(($request | ConvertTo-Json -Depth 8 -Compress)) } finally { $writer.Dispose() }
@@ -304,10 +327,15 @@ try {
     $helperName = switch -CaseSensitive ($initial.value.edition) {
         { $_ -cin @('discord', 'discordptb', 'discordcanary') } { 'discord-voice.ps1'; break }
         'zoom' { 'zoom-voice.ps1'; break }
+        'chrome' { 'goto-voice.ps1'; break }
         { $_ -cin @('teams', 'ms-teams', 'msteams') } { 'teams-voice.ps1'; break }
         default { throw 'Unsupported recovery edition.' }
     }
     $fixedEdition = $initial.value.edition
+    if ($fixedEdition -ceq 'chrome') {
+        $fixedProfile = $initial.value.original.profile
+        $fixedPid = $initial.value.pid
+    }
     $voiceHelper = Join-Path $PSScriptRoot $helperName
     if (-not [IO.File]::Exists($voiceHelper)) { throw 'Recovery helper missing.' }
     if ($Launch) {

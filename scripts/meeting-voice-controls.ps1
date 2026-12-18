@@ -79,11 +79,11 @@ function Wait-ForUi([scriptblock]$Find, [string]$Code, [int]$TimeoutMs = 2200) {
     Fail $Code
 }
 
-function Update-MeetingFamily {
+function Update-MeetingFamily([switch]$IncludeRelated) {
     Assert-Parent
     # The desktop Teams shell owns both the header and the Devices page.
     # A pinned, live main window does not require a machine-wide CIM query.
-    if ($script:meetingApp -ceq 'Microsoft Teams' -and $script:familyAnchor.MainWindowHandle -ne [IntPtr]::Zero) {
+    if (-not $IncludeRelated -and $script:meetingApp -ceq 'Microsoft Teams' -and $script:familyAnchor.MainWindowHandle -ne [IntPtr]::Zero) {
         if ($script:familyAnchor.HasExited) { Fail 'settings' }
         $script:familyMembers = @{ ([int]$script:familyAnchor.Id) = @{
             ProcessId = $script:familyAnchor.Id
@@ -142,10 +142,12 @@ function Get-MeetingFamilyWindows([switch]$Refresh) {
                 [Math]::Abs(($process.StartTime.ToUniversalTime() - $member.CreationDate.ToUniversalTime()).TotalMilliseconds) -gt 1) { continue }
             $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $memberId)
             foreach ($window in $root.FindAll([Windows.Automation.TreeScope]::Children, $condition)) {
-                $handle = [IntPtr]::new($window.Current.NativeWindowHandle)
-                if ($handle -eq [IntPtr]::Zero) { continue }
-                $owner = [Windows.Automation.AutomationElement]::FromHandle($handle)
-                if ($owner -and $owner.Current.ProcessId -eq $memberId -and (Get-ElementId $owner) -ceq (Get-ElementId $window)) { $window }
+                try {
+                    $handle = [IntPtr]::new($window.Current.NativeWindowHandle)
+                    if ($handle -eq [IntPtr]::Zero) { continue }
+                    $owner = [Windows.Automation.AutomationElement]::FromHandle($handle)
+                    if ($owner -and $owner.Current.ProcessId -eq $memberId -and (Get-ElementId $owner) -ceq (Get-ElementId $window)) { $window }
+                } catch [Windows.Automation.ElementNotAvailableException] { continue }
             }
         } finally { $process.Dispose() }
     }
@@ -222,6 +224,7 @@ function Get-MicrophoneOptions($Combo) {
 }
 
 function Open-MicrophoneMenu([string]$Field = 'microphone') {
+    if ($script:teamsCallPanel) { return Get-TeamsCallMenu $Field }
     $script:step = "$Field-find-combo"
     $combo = Find-Microphone $Field
     if (-not $combo) { Fail 'microphone' }
@@ -396,6 +399,7 @@ $script:operation = $null
 
 function Handle-Request($Request) {
     $script:operation = $Request.op
+    $script:restoringProfile = $Request.op -ceq 'restore' -and $Request.restoreProfile -eq $true
     if ($Request.op -cnotin @('snapshot', 'plan', 'apply', 'restore')) { Fail 'request' }
     $paired = $null -ne $Request.targetSpeakerName -or $null -ne $Request.restoreSpeaker
     if ($paired -and $script:meetingApp -cne 'Microsoft Teams') { Fail 'request' }
@@ -429,8 +433,9 @@ function Handle-Request($Request) {
             $speakerMenu = Open-MicrophoneMenu speaker
             $speakerOriginal = $speakerMenu.current
             $speakerTarget = Find-TargetMicrophone $speakerMenu $speakerName
-            if (-not $speakerTarget.Current.IsEnabled) { Fail 'speaker' }
             $speakerApplied = @{ display = $speakerName; option = (Read-Text $speakerTarget.Current.Name) }
+            if (-not $speakerTarget.Current.IsEnabled -and
+                (-not $script:teamsCallPanel -or -not (Test-MicIdentity $speakerOriginal $speakerApplied))) { Fail 'speaker' }
         } finally { Close-MicrophoneMenu speaker }
     }
     if ($Request.op -ceq 'plan') {

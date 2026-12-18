@@ -111,6 +111,19 @@ try {
   assert.ok((await manager.restore()).ok);
   assert.equal(ui.microphone.option, 'Physical mic');
   assert.equal(ui.profile, 'On');
+  // Enter a call after preparing TX on the main window. The call panel
+  // need not expose the main window's noise control to add listening.
+  assert.ok((await manager.apply(A, 11)).ok);
+  ui.profile = 'TeamsCallUnmanaged';
+  assert.ok((await manager.apply(A, 11, B)).ok);
+  assert.equal(ui.profile, 'TeamsCallUnmanaged');
+  assert.equal(read().applied.profile, 'Off');
+  assert.equal(read().original.profile, 'On');
+  assert.equal(read().speakerOnly, false);
+  assert.ok((await manager.restoreSpeaker()).active);
+  ui.profile = 'Off';
+  assert.ok((await manager.restoreMicrophone()).ok);
+  assert.equal(ui.profile, 'On');
   assert.ok((await manager.apply('CABLE Output (VB-Audio Virtual Cable)', 11, B)).ok);
   assert.ok((await manager.restore()).ok);
   assert.equal(fs.existsSync(journal), false);

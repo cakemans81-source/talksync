@@ -111,10 +111,10 @@ interface ElectronAPI {
   restoreDiscordVoicePreset?: () => Promise<DiscordVoicePresetStatus>;
   getDiscordVoicePresetStatus?: () => Promise<DiscordVoicePresetStatus>;
   applyMeetingVoicePreset?: (mode: 'discord' | 'zoom' | 'teams', captureName: string, pid: number) => Promise<DiscordVoicePresetStatus>;
-  applyTeamsCable?: (pid: number, creationTime: string, microphone: string, speaker: string, side: 'rx' | 'tx' | 'both') => Promise<DiscordVoicePresetStatus>;
-  restoreTeamsCable?: (side: 'rx' | 'tx') => Promise<DiscordVoicePresetStatus>;
-  restoreMeetingVoicePreset?: (mode: 'discord' | 'zoom' | 'teams') => Promise<DiscordVoicePresetStatus>;
-  getMeetingVoicePresetStatus?: (mode: 'discord' | 'zoom' | 'teams') => Promise<DiscordVoicePresetStatus>;
+  applyTeamsCable?: (pid: number, creationTime: string, microphone: string, speaker: string, side: 'rx' | 'tx' | 'both', mode?: 'teams' | 'goto') => Promise<DiscordVoicePresetStatus>;
+  restoreTeamsCable?: (side: 'rx' | 'tx', mode?: 'teams' | 'goto') => Promise<DiscordVoicePresetStatus>;
+  restoreMeetingVoicePreset?: (mode: 'discord' | 'zoom' | 'teams' | 'goto') => Promise<DiscordVoicePresetStatus>;
+  getMeetingVoicePresetStatus?: (mode: 'discord' | 'zoom' | 'teams' | 'goto') => Promise<DiscordVoicePresetStatus>;
   getAudioRoutingStatus?: () => Promise<AudioRoutingStatus>;
   setAudioRoutingAutoManage?: (enabled: boolean) => Promise<AudioRoutingStatus>;
   activateTxAudioRouting?: (preferredVirtualLabel?: string, expectedCaptureName?: string) => Promise<AudioRoutingStatus>;
