@@ -1,12 +1,9 @@
 'use client';
 
 import { GEMINI_LIVE_TRANSLATE_DISPLAY_NAME } from '@/lib/geminiModels';
-import { getLiveVoiceOptions } from '@/lib/studioI18n';
 import { useStudioI18n } from './StudioI18nProvider';
 import {
   AlertIcon,
-  BoltIcon,
-  HeadphonesIcon,
   MicIcon,
   StopIcon,
 } from './StudioIcons';
@@ -14,15 +11,6 @@ import {
 // ─────────────────────────────────────────────
 // Gemini Live Translate 상태 시각화 — 파동 애니메이션
 // ─────────────────────────────────────────────
-export const LIVE_VOICES = [
-  { name: 'auto',   label: '화자 목소리 그대로 복제 (Gemini 4)' },
-  { name: 'Aoede',  label: 'Aoede — 밝은 여성' },
-  { name: 'Puck',   label: 'Puck — 경쾌한 남성' },
-  { name: 'Charon', label: 'Charon — 차분한 남성' },
-  { name: 'Fenrir', label: 'Fenrir — 낮고 강한 남성' },
-  { name: 'Kore',   label: 'Kore — 차분한 여성' },
-  { name: 'Zephyr', label: 'Zephyr — 부드러운 중성' },
-] as const;
 export type LivePhase = 'listening' | 'processing' | 'speaking';
 
 export function LiveStatusIndicator({ phase }: { phase: LivePhase }) {
@@ -57,38 +45,29 @@ export function GeminiLivePanel({
   wsState,
   liveActive,
   livePhase,
-  liveVoice,
   liveError,
   txWarning = null,
-  liveCustomTTS,
   vadSpeed,
   disabled = false,
   disabledReason,
   onStart,
   onStop,
-  onVoiceChange,
-  onCustomTTSChange,
   onVadSpeedChange,
 }: {
   wsState: 'disconnected' | 'connecting' | 'ready' | 'error';
   liveActive: boolean;
   livePhase: LivePhase;
-  liveVoice: string;
   liveError: string | null;
   /** useGeminiLive().txError — TalkSync Tx 송출 장치 연결 실패 시 인라인 경고 */
   txWarning?: string | null;
-  liveCustomTTS: boolean;
   vadSpeed: 'fast' | 'balanced' | 'accurate';
   disabled?: boolean;
   disabledReason?: string;
   onStart: () => void;
   onStop: () => void;
-  onVoiceChange: (v: string) => void;
-  onCustomTTSChange: (enabled: boolean) => void;
   onVadSpeedChange: (speed: 'fast' | 'balanced' | 'accurate') => void;
 }) {
-  const { uiLang, isKo } = useStudioI18n();
-  const voiceOptions = getLiveVoiceOptions(uiLang);
+  const { isKo } = useStudioI18n();
   const isConnecting = wsState === 'connecting';
   const startDisabled = isConnecting || disabled;
 
@@ -100,13 +79,7 @@ export function GeminiLivePanel({
 
   const phaseLabel =
     livePhase === 'speaking'
-      ? liveCustomTTS
-        ? isKo
-          ? '커스텀 TTS 재생 중'
-          : 'Playing Custom TTS'
-        : isKo
-          ? '통역 재생 중'
-          : 'Playing Translation'
+      ? (isKo ? '통역 재생 중' : 'Playing Translation')
       : livePhase === 'processing'
         ? isKo
           ? 'Gemini에 전달 중...'
@@ -137,45 +110,6 @@ export function GeminiLivePanel({
         )}
 
         <div className="flex-1" />
-
-        {/* TTS 출력 모드 세그먼트 컨트롤 */}
-        <div className="ts-segmented shrink-0 rounded-xl p-0.5 gap-0.5">
-          <button
-            type="button"
-            onClick={() => onCustomTTSChange(false)}
-            className={`ts-segmented-item px-2.5 py-1.5 rounded-[10px] text-[11px] font-semibold ${
-              !liveCustomTTS ? 'ts-segmented-item-active' : ''
-            }`}
-          >
-            <BoltIcon size={12} />
-            <span>{isKo ? '초저지연' : 'Low Latency'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onCustomTTSChange(true)}
-            className={`ts-segmented-item px-2.5 py-1.5 rounded-[10px] text-[11px] font-semibold ${
-              liveCustomTTS ? 'ts-segmented-item-active' : ''
-            }`}
-          >
-            <HeadphonesIcon size={12} />
-            <span>{isKo ? '프리미엄' : 'Premium'}</span>
-          </button>
-        </div>
-
-        {/* 음성 선택 (초저지연 모드에서만 표시) */}
-        {!liveCustomTTS && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <label className="text-xs text-zinc-500 font-medium">{isKo ? '음성' : 'Voice'}</label>
-            <select
-              value={liveVoice}
-              onChange={(e) => onVoiceChange(e.target.value)}
-              disabled={liveActive}
-              className="ts-select h-8 px-2 text-xs rounded-lg text-zinc-700 font-medium"
-            >
-              {voiceOptions.map((v) => <option key={v.name} value={v.name}>{v.label}</option>)}
-            </select>
-          </div>
-        )}
 
         {/* 반응 속도 */}
         <div className="flex flex-col gap-1 shrink-0">
@@ -222,13 +156,6 @@ export function GeminiLivePanel({
                 : 'Keeps long sentences intact — slightly slower, higher accuracy')}
           </p>
         </div>
-
-        {/* 프리미엄 모드 안내 레이블 */}
-        {liveCustomTTS && (
-          <span className="text-[11px] font-medium text-violet-700 bg-violet-50 border border-violet-200 px-2.5 py-1.5 rounded-xl shrink-0">
-            {isKo ? '커스텀 TTS 모드' : 'Custom TTS Mode'}
-          </span>
-        )}
 
         {disabled && disabledReason && !liveActive && (
           <span className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-xl shrink-0">

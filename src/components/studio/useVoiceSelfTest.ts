@@ -352,7 +352,6 @@ export function useVoiceSelfTest() {
       ephemeralToken,
       model,
       sysLang,
-      txVoice,
       micDeviceId,
       earphoneDeviceId,
       domainPreset,
@@ -363,7 +362,6 @@ export function useVoiceSelfTest() {
       ephemeralToken?: string;
       model?: string;
       sysLang: string;
-      txVoice: string;
       micDeviceId: string;
       earphoneDeviceId: string;
       domainPreset?: DomainPresetId;
@@ -600,7 +598,6 @@ export function useVoiceSelfTest() {
         if (runSeqRef.current !== seq) return;
         const setupMsg = buildLiveSetupMessage({
           model,
-          voiceName: txVoice,
           translationTargetLanguageCode: targetLanguageCode,
           ...(systemInstruction ? { systemInstruction } : {}),
         });

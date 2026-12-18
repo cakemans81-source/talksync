@@ -2,7 +2,6 @@
 
 import { MicLevelMeter } from '@/components/studio/LevelBar';
 import { useStudioI18n } from '@/components/studio/StudioI18nProvider';
-import { getLiveVoiceOptions } from '@/lib/studioI18n';
 import {
   HeadphonesIcon,
   MicIcon,
@@ -26,7 +25,6 @@ export function MicTxTranslatePanel({
   sysLangLabel,
   hasVirtualMic,
   virtualMicLabel,
-  txVoice,
   previewInEarphone,
   apiKeyReady,
   authMissingLabel,
@@ -36,7 +34,6 @@ export function MicTxTranslatePanel({
   selfTestSourceText = '',
   selfTestTranslatedText = '',
   selfTestError = null,
-  onVoiceChange,
   onTogglePreview,
   onOpenAudioSettings,
   onStart,
@@ -55,7 +52,6 @@ export function MicTxTranslatePanel({
   sysLangLabel: string;
   hasVirtualMic: boolean;
   virtualMicLabel: string;
-  txVoice: string;
   previewInEarphone: boolean;
   apiKeyReady: boolean;
   authMissingLabel?: string;
@@ -65,7 +61,6 @@ export function MicTxTranslatePanel({
   selfTestSourceText?: string;
   selfTestTranslatedText?: string;
   selfTestError?: string | null;
-  onVoiceChange: (voice: string) => void;
   onTogglePreview: (enabled: boolean) => void;
   onOpenAudioSettings?: () => void;
   onStart: () => void;
@@ -76,8 +71,7 @@ export function MicTxTranslatePanel({
   onStopSelfTestPlayback?: () => void;
   onDismissSelfTest?: () => void;
 }) {
-  const { uiLang, isKo } = useStudioI18n();
-  const voiceOptions = getLiveVoiceOptions(uiLang);
+  const { isKo } = useStudioI18n();
   const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
   const isConnecting = txState === 'connecting' || isPreparing;
   const isTransmitting = txState === 'transmitting';
@@ -159,22 +153,8 @@ export function MicTxTranslatePanel({
           </div>
         </div>
 
-      {/* Row 2: 목소리 선택 + 미리듣기 + 시작 버튼 */}
-      <div className="flex items-center gap-2">
-        <select
-          value={txVoice}
-          onChange={(e) => onVoiceChange(e.target.value)}
-          disabled={isActive || isSelfTestBusy}
-          title={isKo ? '송출 목소리' : 'Outbound Voice'}
-          className="ts-select flex-1 min-w-0 h-9 px-3 text-xs rounded-xl text-zinc-800 font-medium"
-        >
-          {voiceOptions.map((v) => (
-            <option key={v.name} value={v.name}>
-              {v.label}
-            </option>
-          ))}
-        </select>
-
+      {/* 미리듣기 및 시작 */}
+      <div className="flex items-center justify-end gap-2">
         {hasVirtualMic && (
           <TactileSwitch
             checked={previewInEarphone}

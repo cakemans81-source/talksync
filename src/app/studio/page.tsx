@@ -65,8 +65,6 @@ import { openExternal } from '@/components/studio/openExternal';
 import { StudioHeader } from '@/components/studio/StudioHeader';
 import { StudioI18nProvider, useStudioI18n } from '@/components/studio/StudioI18nProvider';
 import {
-  DEFAULT_LIVE_RX_VOICE,
-  DEFAULT_LIVE_TX_VOICE,
   getDomainPresetText,
   getLanguageDisplayLabel,
   isKoreanUi,
@@ -82,7 +80,6 @@ import {
 import { StudioLoginModal } from '@/components/studio/StudioLoginModal';
 import { StudioSettingsModal, type StudioSettingsTab } from '@/components/studio/StudioSettingsModal';
 import { useBrowserTabRx } from '@/components/studio/useBrowserTabRx';
-import { useLiveCustomTTS } from '@/components/studio/useLiveCustomTTS';
 import { useMicTxTranslate } from '@/components/studio/useMicTxTranslate';
 import { useTargetAppRx } from '@/components/studio/useTargetAppRx';
 import { useVoiceSelfTest } from '@/components/studio/useVoiceSelfTest';
@@ -113,9 +110,9 @@ function StudioPageContent({ userId }: { userId: string }) {
   const pipeline = useAudioRouter();
   // useAudioRouter / useGeminiLive는 매 렌더 새 객체를 반환하므로 deps에는 안정적인 useCallback 멤버만 사용
   // (pipeline.isMicActive / isSysActive는 getter — 호출 시점에 직접 읽음)
-  const { getMicLevel, getMicStream, getSysStream, playBlobToEarphone, setMicDevice, setVirtualMicDevice, setEarphoneDevice, captureMic, refreshDevices } = pipeline;
+  const { getMicLevel, getMicStream, getSysStream, setMicDevice, setVirtualMicDevice, setEarphoneDevice, captureMic, refreshDevices } = pipeline;
   const geminiLive = useGeminiLive();
-  const { setMuteUntil, setTranscriptCallback: setLiveTranscriptCallback } = geminiLive;
+  const { setTranscriptCallback: setLiveTranscriptCallback } = geminiLive;
   const autoAudio = useAutoAudioSetup();
 
   const [credential, setCredential] = useState<{ owner: string; value: string } | null>(null);
@@ -168,8 +165,6 @@ function StudioPageContent({ userId }: { userId: string }) {
 
   // ── Gemini Live Translate V2 파이프라인 상태 ────────────
   const [liveActive, setLiveActive] = useState(false);
-  const [liveVoice, setLiveVoice] = useState(DEFAULT_LIVE_RX_VOICE);
-  const [txVoice, setTxVoice] = useState(DEFAULT_LIVE_TX_VOICE);
   const [sourceVolumePercent, setSourceVolumePercent] = useState(20);
   const [sourceMuted, setSourceMuted] = useState(false);
   const effectiveSourceVolume = sourceMuted ? 0 : sourceVolumePercent;
@@ -222,10 +217,6 @@ function StudioPageContent({ userId }: { userId: string }) {
   // 자막 콜백(마운트 시 1회 등록)에서 최신 언어를 읽기 위한 Refs
   const micLangRef = useRef(micLang);
   const sysLangRef = useRef(sysLang);
-
-  // 커스텀 TTS 모드 (Gemini TTS 전용)
-  const customTTS = useLiveCustomTTS({ micLang, apiKey, setMuteUntil, playBlobToEarphone });
-  const { liveCustomTTS, liveCustomTTSCallbackRef } = customTTS;
 
   const openApiKeyModal = useCallback(() => {
     if (userId) {
@@ -420,14 +411,6 @@ function StudioPageContent({ userId }: { userId: string }) {
       const initial = loadInitialStudioLanguagePair();
       setMicLang(initial.micLang);
       setSysLang(initial.sysLang);
-      try {
-        const savedRx = localStorage.getItem('talksync_rx_voice');
-        if (savedRx) setLiveVoice(savedRx);
-        const savedTx = localStorage.getItem('talksync_tx_voice');
-        if (savedTx) setTxVoice(savedTx);
-      } catch {
-        /* ignore storage errors */
-      }
     });
   }, []);
 
@@ -477,23 +460,6 @@ function StudioPageContent({ userId }: { userId: string }) {
     if (savedSettings.customGlossary) {
       setCustomGlossary(sanitizeGlossaryEntries(savedSettings.customGlossary));
     }
-    if (savedSettings.rxVoice) {
-      setLiveVoice(savedSettings.rxVoice);
-      try {
-        localStorage.setItem('talksync_rx_voice', savedSettings.rxVoice);
-      } catch {
-        /* ignore */
-      }
-    }
-    if (savedSettings.txVoice) {
-      setTxVoice(savedSettings.txVoice);
-      try {
-        localStorage.setItem('talksync_tx_voice', savedSettings.txVoice);
-      } catch {
-        /* ignore */
-      }
-    }
-
     const [walletSnapshot, currentUser] = await Promise.all([refreshWallet(), getCurrentUser().catch(() => null)]);
     if (activeOwner.current !== uid || currentUser?.id !== uid) return;
     const managedAvailable = Boolean(walletSnapshot?.managedEnabled);
@@ -607,16 +573,6 @@ function StudioPageContent({ userId }: { userId: string }) {
     const supabase = getSupabaseClient();
     await supabase.auth.signOut();
     setShowLoginModal(true);
-  }
-
-  // ── Gemini Live Translate: TTS 출력 모드 전환 ─────────────────────────
-  function handleCustomTTSToggle(enabled: boolean) {
-    customTTS.setLiveCustomTTS(enabled);
-    if (enabled) {
-      geminiLive.enableCustomTTS(liveCustomTTSCallbackRef.current);
-    } else {
-      geminiLive.disableCustomTTS();
-    }
   }
 
   // ── Gemini Live Translate: speaking 상태 폴링 (RAF) ───────────────
@@ -845,7 +801,6 @@ function StudioPageContent({ userId }: { userId: string }) {
       ephemeralToken: creds.ephemeralToken,
       model: creds.model,
       sysLang,
-      txVoice,
       micDeviceId,
       earphoneDeviceId,
       domainPreset,
@@ -891,7 +846,6 @@ function StudioPageContent({ userId }: { userId: string }) {
         ephemeralToken: creds.ephemeralToken,
         model: creds.model,
         sysLang,
-        txVoice,
         micDeviceId,
         earphoneDeviceId,
         virtualMicDeviceId: teamsCable.txId ?? virtualMicDeviceId,
@@ -972,12 +926,6 @@ function StudioPageContent({ userId }: { userId: string }) {
     setLiveActive(true);
     setIsVADProcessing(false);
 
-    if (liveCustomTTS) {
-      geminiLive.enableCustomTTS(liveCustomTTSCallbackRef.current);
-    } else {
-      geminiLive.disableCustomTTS();
-    }
-
     const targetLangEnglish =
       SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.englishName ?? 'English';
     const targetLanguageCode = toGeminiLiveTranslateLanguageCode(micLang);
@@ -992,7 +940,6 @@ function StudioPageContent({ userId }: { userId: string }) {
       apiKey: rxCreds.apiKey,
       ephemeralToken: rxCreds.ephemeralToken,
       model: rxCreds.model,
-      voiceName: liveVoice,
       outputDeviceId: earphoneDeviceId,
       translationTargetLanguageCode: targetLanguageCode,
       ...(systemInstruction ? { systemInstruction } : {}),
@@ -1016,7 +963,6 @@ function StudioPageContent({ userId }: { userId: string }) {
     stopLiveSysVADRef.current?.();
     stopLiveSysVADRef.current = null;
     geminiLive.disconnect();
-    geminiLive.disableCustomTTS();
     micTx.stop();
     setLiveActive(false);
     setIsVADProcessing(false);
@@ -1099,7 +1045,6 @@ function StudioPageContent({ userId }: { userId: string }) {
         liveActive,
         browserTabActive: browserTabRx.isRunning(),
         micLang,
-        liveVoice,
         earphoneDeviceId,
         domainPreset,
         customGlossary,
@@ -1175,7 +1120,6 @@ function StudioPageContent({ userId }: { userId: string }) {
         model: creds.model,
         liveActive,
         micLang,
-        liveVoice,
         earphoneDeviceId,
         domainPreset,
         customGlossary,
@@ -1341,7 +1285,6 @@ function StudioPageContent({ userId }: { userId: string }) {
             liveActive,
             browserTabActive: browserTabRx.isRunning(),
             micLang,
-            liveVoice,
             earphoneDeviceId,
             domainPreset,
             customGlossary,
@@ -1353,7 +1296,6 @@ function StudioPageContent({ userId }: { userId: string }) {
           model: rxCreds?.model,
           liveActive,
           micLang,
-          liveVoice,
           earphoneDeviceId,
           domainPreset,
           customGlossary,
@@ -1366,7 +1308,6 @@ function StudioPageContent({ userId }: { userId: string }) {
           ephemeralToken: txCreds?.ephemeralToken,
           model: txCreds?.model,
           sysLang,
-          txVoice,
           micDeviceId,
           earphoneDeviceId,
           virtualMicDeviceId: teamsCable.txId ?? virtualMicDeviceId,
@@ -1773,32 +1714,6 @@ function StudioPageContent({ userId }: { userId: string }) {
     if (userId) saveUserSettings(userId, { domainPreset: nextPreset });
   }
 
-  const handleRxVoiceChange = useCallback(
-    (nextVoice: string) => {
-      setLiveVoice(nextVoice);
-      try {
-        localStorage.setItem('talksync_rx_voice', nextVoice);
-      } catch {
-        /* ignore */
-      }
-      if (userId) saveUserSettings(userId, { rxVoice: nextVoice });
-    },
-    [userId]
-  );
-
-  const handleTxVoiceChange = useCallback(
-    (nextVoice: string) => {
-      setTxVoice(nextVoice);
-      try {
-        localStorage.setItem('talksync_tx_voice', nextVoice);
-      } catch {
-        /* ignore */
-      }
-      if (userId) saveUserSettings(userId, { txVoice: nextVoice });
-    },
-    [userId]
-  );
-
   function handleSaveGlossary(nextEntries: GlossaryEntry[]) {
     const clean = sanitizeGlossaryEntries(nextEntries);
     setCustomGlossary(clean);
@@ -2164,11 +2079,9 @@ function StudioPageContent({ userId }: { userId: string }) {
                   apiKeyReady={authReady}
                   authMissingLabel={authMissingLabel}
                   dubbingEnabled={browserTabRx.dubbingEnabled}
-                  liveVoice={liveVoice}
                   sourceVolumePercent={sourceVolumePercent}
                   sourceMuted={sourceMuted}
                   canControlSourceVolume={browserTabAudio.canControlSourceVolume}
-                  onVoiceChange={handleRxVoiceChange}
                   onToggleDubbing={browserTabRx.setDubbingEnabled}
                   onToggleSourceMute={handleToggleSourceMute}
                   onSourceVolumeChange={handleSourceVolumeChange}
@@ -2181,16 +2094,12 @@ function StudioPageContent({ userId }: { userId: string }) {
                   wsState={geminiLive.state}
                   liveActive={liveActive}
                   livePhase={livePhase}
-                  liveVoice={liveVoice}
                   liveError={null}
                   txWarning={geminiLive.txError}
-                  liveCustomTTS={liveCustomTTS}
                   disabled={!fullVoiceReplacementReady}
                   disabledReason={isolationDisabledReason}
                   onStart={handleLiveStart}
                   onStop={handleLiveStop}
-                  onVoiceChange={handleRxVoiceChange}
-                  onCustomTTSChange={handleCustomTTSToggle}
                   vadSpeed={vadSpeed}
                   onVadSpeedChange={setVadSpeed}
                 />
@@ -2499,7 +2408,6 @@ function StudioPageContent({ userId }: { userId: string }) {
               dubbingEnabled={
                 isElectron === true ? targetAppRx.dubbingEnabled : browserTabRx.dubbingEnabled
               }
-              liveVoice={liveVoice}
               sourceVolumePercent={sourceVolumePercent}
               sourceMuted={sourceMuted}
               rxUnsupportedVolumeHint={
@@ -2516,7 +2424,6 @@ function StudioPageContent({ userId }: { userId: string }) {
                   ? targetAppRx.error
                   : browserTabRx.error
               }
-              onVoiceChange={handleRxVoiceChange}
               onToggleDubbing={
                 isElectron === true ? targetAppRx.setDubbingEnabled : browserTabRx.setDubbingEnabled
               }
@@ -2534,7 +2441,6 @@ function StudioPageContent({ userId }: { userId: string }) {
               hasVirtualMic={virtualMicDeviceId !== 'default'}
               virtualMicLabel={selectedVirtualMicLabel || 'TalkSync Virtual Microphone'}
               micDeviceLabel={pipeline.devices.inputs.find((device) => device.deviceId === micDeviceId)?.label || autoAudio.labels.mic || (isKo ? '기본 마이크' : 'Default microphone')}
-              txVoice={txVoice}
               previewInEarphone={micTx.previewInEarphone}
               isTxActive={isTxActive}
               isTxPreparing={preparingChannels.tx}
@@ -2547,7 +2453,6 @@ function StudioPageContent({ userId }: { userId: string }) {
               selfTestSourceText={selfTest.sourceText}
               selfTestTranslatedText={selfTest.translatedText}
               selfTestError={selfTest.error}
-              onTxVoiceChange={handleTxVoiceChange}
               onTogglePreview={micTx.setPreviewInEarphone}
               onStartTx={handleStartMicTx}
               onStopTx={() => {

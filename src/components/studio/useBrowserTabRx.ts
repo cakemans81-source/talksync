@@ -37,7 +37,6 @@ export function useBrowserTabRx({
   const browserTabGeminiLive = useGeminiLive();
   const {
     disconnect: disconnectBrowserTabLive,
-    disableCustomTTS: disableBrowserTabCustomTTS,
     sendAudioChunk: sendBrowserTabAudioChunk,
     sendAudioStreamEnd: sendBrowserTabAudioStreamEnd,
     setSubtitleCallback: setBrowserTabSubtitleCallback,
@@ -72,11 +71,10 @@ export function useBrowserTabRx({
     stopBrowserTabStreamRef.current?.();
     stopBrowserTabStreamRef.current = null;
     disconnectBrowserTabLive();
-    disableBrowserTabCustomTTS();
 
     setBrowserTabRxState(nextState);
     setBrowserTabRxError(message ?? null);
-  }, [disconnectBrowserTabLive, disableBrowserTabCustomTTS]);
+  }, [disconnectBrowserTabLive]);
 
   useEffect(() => {
     if (!browserTabRxStartedRef.current) return;
@@ -238,7 +236,6 @@ export function useBrowserTabRx({
     model,
     liveActive,
     micLang,
-    liveVoice,
     earphoneDeviceId,
     domainPreset,
     customGlossary,
@@ -248,7 +245,6 @@ export function useBrowserTabRx({
     model?: string;
     liveActive: boolean;
     micLang: string;
-    liveVoice: string;
     earphoneDeviceId: string;
     domainPreset?: DomainPresetId;
     customGlossary?: readonly GlossaryEntry[];
@@ -289,7 +285,6 @@ export function useBrowserTabRx({
     setBrowserTabRxState('connecting');
     setBrowserTabRxError(null);
     onSessionStart();
-    browserTabGeminiLive.disableCustomTTS();
 
     const targetLangEnglish =
       SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.englishName ?? 'English';
@@ -305,7 +300,6 @@ export function useBrowserTabRx({
         apiKey,
         ephemeralToken,
         model,
-        voiceName: liveVoice,
         outputDeviceId: earphoneDeviceId,
         muteLocalOutput: !dubbingEnabledRef.current,
         inputSampleRate: 16000,

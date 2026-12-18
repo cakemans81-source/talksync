@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SourceVolumeControlBar } from '@/components/audio/SourceVolumeControlBar';
 import { splitSubtitlesByChannel } from '@/lib/overlaySubtitleFormat';
-import { getLiveVoiceOptions } from '@/lib/studioI18n';
 import type { LiveSubtitle } from './constants';
 import { DesktopMeetingAppHint } from './DesktopMeetingAppPicker';
 import { LiveStatusIndicator, type LivePhase } from './GeminiLivePanel';
@@ -163,12 +162,10 @@ export type UnifiedStudioWorkspaceProps = {
   isRxConnecting: boolean;
   isRxStopping: boolean;
   dubbingEnabled: boolean;
-  liveVoice: string;
   sourceVolumePercent: number;
   sourceMuted: boolean;
   rxUnsupportedVolumeHint?: string;
   rxError: string | null;
-  onVoiceChange: (voice: string) => void;
   onToggleDubbing: (enabled: boolean) => void;
   onToggleSourceMute: () => void;
   onSourceVolumeChange: (percent: number) => void;
@@ -179,7 +176,6 @@ export type UnifiedStudioWorkspaceProps = {
   hasVirtualMic: boolean;
   virtualMicLabel: string;
   micDeviceLabel: string;
-  txVoice: string;
   previewInEarphone: boolean;
   isTxActive: boolean;
   isTxPreparing: boolean;
@@ -192,7 +188,6 @@ export type UnifiedStudioWorkspaceProps = {
   selfTestSourceText: string;
   selfTestTranslatedText: string;
   selfTestError: string | null;
-  onTxVoiceChange: (voice: string) => void;
   onTogglePreview: (enabled: boolean) => void;
   onStartTx: () => void;
   onStopTx: () => void;
@@ -241,12 +236,10 @@ export function UnifiedStudioWorkspace({
   isRxConnecting,
   isRxStopping,
   dubbingEnabled,
-  liveVoice,
   sourceVolumePercent,
   sourceMuted,
   rxUnsupportedVolumeHint,
   rxError,
-  onVoiceChange,
   onToggleDubbing,
   onToggleSourceMute,
   onSourceVolumeChange,
@@ -255,7 +248,6 @@ export function UnifiedStudioWorkspace({
   hasVirtualMic,
   virtualMicLabel,
   micDeviceLabel,
-  txVoice,
   previewInEarphone,
   isTxActive,
   isTxPreparing,
@@ -268,7 +260,6 @@ export function UnifiedStudioWorkspace({
   selfTestSourceText,
   selfTestTranslatedText,
   selfTestError,
-  onTxVoiceChange,
   onTogglePreview,
   onStartTx,
   onStopTx,
@@ -291,8 +282,7 @@ export function UnifiedStudioWorkspace({
   onDownloadTranscript,
   onCopyTranscript,
 }: UnifiedStudioWorkspaceProps) {
-  const { uiLang, isKo } = useStudioI18n();
-  const voiceOptions = getLiveVoiceOptions(uiLang);
+  const { isKo } = useStudioI18n();
 
   const [viewMode, setViewMode] = useState<'split' | 'timeline'>('split');
   const [showSource, setShowSource] = useState(true);
@@ -700,20 +690,7 @@ export function UnifiedStudioWorkspace({
                     onChange={onToggleDubbing}
                   />
                   {dubbingEnabled && (
-                    <select
-                      value={liveVoice}
-                      onChange={(e) => onVoiceChange(e.target.value)}
-                      disabled={rxLiveOrConnecting || isRxStopping}
-                      title={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
-                      aria-label={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
-                      className="ts-select flex-1 min-w-[140px] h-8 px-2.5 text-xs rounded-xl text-zinc-800 font-medium"
-                    >
-                      {voiceOptions.map((v) => (
-                        <option key={v.name} value={v.name}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
+                    <span className="text-xs text-zinc-500">{isKo ? '화자 목소리 자동 유지' : 'Match speaker voice'}</span>
                   )}
                 </div>
 
@@ -953,20 +930,7 @@ export function UnifiedStudioWorkspace({
             <div className="p-3 bg-white/95 border-b border-zinc-200/80 space-y-2 shrink-0">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
-                  <select
-                    value={txVoice}
-                    onChange={(e) => onTxVoiceChange(e.target.value)}
-                    disabled={txLiveOrConnecting || isSelfTestBusy}
-                    title={isKo ? '송출 목소리' : 'Outbound Voice'}
-                    className="ts-select flex-1 min-w-[130px] h-8 px-2.5 text-xs rounded-xl text-zinc-800 font-medium"
-                  >
-                    {voiceOptions.map((v) => (
-                      <option key={v.name} value={v.name}>
-                        {v.label}
-                      </option>
-                    ))}
-                  </select>
-
+                  <span className="text-xs text-zinc-500">{isKo ? '내 목소리 자동 유지' : 'Match my voice'}</span>
                   {hasVirtualMic && (
                     <TactileSwitch
                       checked={previewInEarphone}

@@ -365,12 +365,6 @@ export type GeminiLiveConfig = {
    */
   echoTargetLanguage?: boolean;
   /**
-   * 응답 음성 프리셋
-   * 지원: 'Aoede' | 'Puck' | 'Charon' | 'Fenrir' | 'Kore' | 'Zephyr'
-   * 기본: 'Aoede'
-   */
-  voiceName?: string;
-  /**
    * 이어폰/스피커 출력 장치 ID (AudioContext.setSinkId, Chrome 110+)
    * useAudioRouter의 earphoneDeviceId 값을 전달
    */
@@ -490,11 +484,6 @@ export function useGeminiLive() {
   // ── 자막 추출 Refs ────────────────────────────────────────
   const onSubtitleRef = useRef<((text: string) => void) | null>(null);
   const onTranscriptRef = useRef<((ev: LiveTranscriptEvent) => void) | null>(null);
-
-  // ── 커스텀 TTS 모드 제어 Refs ─────────────────────────────────
-  // enableCustomTTS() 호출 시 true → serverContent 수신 시 PCM 재생 차단, 텍스트 수집
-  const customTtsModeRef = useRef<boolean>(false);
-  const onTranscriptReadyRef = useRef<((text: string) => void) | null>(null);
 
   // ── WAV 자동 저장 Refs ────────────────────────────────────
   // enableWavExport() 호출 시 true → 모든 PCM 청크를 누적 → turnComplete 시 flush
@@ -692,7 +681,7 @@ export function useGeminiLive() {
       }
 
       // ── 3) 오디오 출력 파트 재생 (초저지연 모드) ───────────
-      if (!customTtsModeRef.current && dispatch.audioChunks.length > 0) {
+      if (dispatch.audioChunks.length > 0) {
         const chunkSampleRate = dispatch.audioSampleRate ?? DEFAULT_OUTPUT_SAMPLE_RATE;
         for (const chunk of dispatch.audioChunks) {
           scheduleAudioChunk(chunk, chunkSampleRate);
@@ -704,22 +693,17 @@ export function useGeminiLive() {
         onTranscriptRef.current?.(dispatch.transcriptEvent);
         if (dispatch.transcriptEvent.isFinal && dispatch.transcriptEvent.translatedText) {
           onSubtitleRef.current?.(dispatch.transcriptEvent.translatedText);
-          if (customTtsModeRef.current) {
-            onTranscriptReadyRef.current?.(dispatch.transcriptEvent.translatedText);
-          }
         }
       }
 
       // ── 5) 턴 완료 처리 ────────────────────────────────────
       if (dispatch.turnComplete) {
-        if (!customTtsModeRef.current) {
-          flushPlaybackPipeline(ctxRef.current);
-          flushPlaybackPipeline(vbCtxRef.current);
-          const ctx = ctxRef.current;
-          const hasScheduledAudio = ctx && nextPlayTimeRef.current > ctx.currentTime;
-          if (!hasScheduledAudio) {
-            muteUntilRef.current = 0;
-          }
+        flushPlaybackPipeline(ctxRef.current);
+        flushPlaybackPipeline(vbCtxRef.current);
+        const ctx = ctxRef.current;
+        const hasScheduledAudio = ctx && nextPlayTimeRef.current > ctx.currentTime;
+        if (!hasScheduledAudio) {
+          muteUntilRef.current = 0;
         }
 
         // WAV 자동 저장 (출력)
@@ -850,7 +834,6 @@ export function useGeminiLive() {
 
         const setupMsg = buildLiveSetupMessage({
           model: config.model,
-          voiceName: config.voiceName,
           translationTargetLanguageCode: config.translationTargetLanguageCode,
           echoTargetLanguage: config.echoTargetLanguage,
           systemInstruction: config.systemInstruction,
@@ -1120,23 +1103,6 @@ export function useGeminiLive() {
     console.log('[GeminiLive] WAV Export 비활성화');
   }, []);
 
-  // ── 커스텀 TTS 모드 제어 ─────────────────────────────────────
-  const enableCustomTTS = useCallback((onTranscriptReady: (text: string) => void) => {
-    customTtsModeRef.current = true;
-    onTranscriptReadyRef.current = onTranscriptReady;
-    console.log('[GeminiLive] 프리미엄 모드 (커스텀 TTS) 활성화');
-  }, []);
-
-  const disableCustomTTS = useCallback(() => {
-    customTtsModeRef.current = false;
-    onTranscriptReadyRef.current = null;
-    console.log('[GeminiLive] 초저지연 모드 (Gemini 네이티브 오디오) 활성화');
-  }, []);
-
-  const setMuteUntil = useCallback((ms: number) => {
-    muteUntilRef.current = ms;
-  }, []);
-
   // ── 연결 종료 ────────────────────────────────────────────────
   const disconnect = useCallback(() => {
     intentionalDisconnectRef.current = true;
@@ -1264,9 +1230,6 @@ export function useGeminiLive() {
     sendAudioChunk,
     sendAudioStreamEnd,
     sendTextTurn,
-    enableCustomTTS,
-    disableCustomTTS,
-    setMuteUntil,
     setSubtitleCallback,
     setTranscriptCallback,
     setMonitorOutput,

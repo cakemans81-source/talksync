@@ -16,8 +16,6 @@ const STORAGE_KEY = 'talksync_user_settings';
 export type UserSettings = {
   customGlossary?: GlossaryEntry[];
   domainPreset?: DomainPresetId;
-  rxVoice?: string;
-  txVoice?: string;
 };
 
 function loadAll(): Record<string, UserSettings> {

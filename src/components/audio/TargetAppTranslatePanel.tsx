@@ -13,7 +13,6 @@ import {
   StopIcon,
 } from '@/components/studio/StudioIcons';
 import type { CaptureTargetApp } from '@/lib/appAudioCapture';
-import { getLiveVoiceOptions } from '@/lib/studioI18n';
 
 type TargetAppTranslatePanelProps = {
   apps: CaptureTargetApp[];
@@ -28,10 +27,8 @@ type TargetAppTranslatePanelProps = {
   apiKeyReady: boolean;
   authMissingLabel?: string;
   dubbingEnabled?: boolean;
-  liveVoice?: string;
   sourceVolumePercent?: number;
   sourceMuted?: boolean;
-  onVoiceChange?: (voice: string) => void;
   onToggleDubbing?: (enabled: boolean) => void;
   onToggleSourceMute?: () => void;
   onSourceVolumeChange?: (percent: number) => void;
@@ -56,10 +53,8 @@ export function TargetAppTranslatePanel({
   apiKeyReady,
   authMissingLabel,
   dubbingEnabled = true,
-  liveVoice = 'auto',
   sourceVolumePercent = 20,
   sourceMuted = false,
-  onVoiceChange,
   onToggleDubbing,
   onToggleSourceMute,
   onSourceVolumeChange,
@@ -68,8 +63,7 @@ export function TargetAppTranslatePanel({
   onStartTranslate,
   onStopTranslate,
 }: TargetAppTranslatePanelProps) {
-  const { uiLang, isKo } = useStudioI18n();
-  const voiceOptions = getLiveVoiceOptions(uiLang);
+  const { isKo } = useStudioI18n();
   const resolvedAuthMissing = authMissingLabel ?? (isKo ? 'API 키 필요' : 'API Key Needed');
   const isCapturing = captureState === 'capturing';
   const isStartingCapture = captureState === 'starting';
@@ -220,40 +214,14 @@ export function TargetAppTranslatePanel({
         )}
       </div>
 
-      {dubbingEnabled && (onVoiceChange || (onToggleSourceMute && onSourceVolumeChange)) && (
-        <div className="ts-well rounded-xl px-2.5 py-2 space-y-1.5">
-          {onVoiceChange && (
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-medium text-zinc-500 whitespace-nowrap shrink-0">
-                {isKo ? '더빙 음성' : 'Dub Voice'}
-              </span>
-              <select
-                value={liveVoice}
-                onChange={(e) => onVoiceChange(e.target.value)}
-                disabled={isConnecting || isTranslating || isStopping}
-                title={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
-                aria-label={isKo ? '더빙 목소리 선택' : 'Select dubbing voice'}
-                className="ts-select flex-1 min-w-0 h-7 px-2.5 text-[11px] rounded-lg text-zinc-800 font-medium"
-              >
-                {voiceOptions.map((v) => (
-                  <option key={v.name} value={v.name}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {onToggleSourceMute && onSourceVolumeChange && (
-            <SourceVolumeControlBar
-              embedded={Boolean(onVoiceChange)}
-              volumePercent={sourceVolumePercent}
-              muted={sourceMuted}
-              accent="emerald"
-              onToggleMute={onToggleSourceMute}
-              onChangeVolume={onSourceVolumeChange}
-            />
-          )}
-        </div>
+      {dubbingEnabled && onToggleSourceMute && onSourceVolumeChange && (
+        <SourceVolumeControlBar
+          volumePercent={sourceVolumePercent}
+          muted={sourceMuted}
+          accent="emerald"
+          onToggleMute={onToggleSourceMute}
+          onChangeVolume={onSourceVolumeChange}
+        />
       )}
 
       {error && (

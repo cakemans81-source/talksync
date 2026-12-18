@@ -42,7 +42,6 @@ export function useTargetAppRx({
   const geminiLive = useGeminiLive();
   const {
     disconnect: disconnectLive,
-    disableCustomTTS,
     sendAudioChunk,
     sendAudioStreamEnd,
     setSubtitleCallback,
@@ -98,12 +97,11 @@ export function useTargetAppRx({
       setChunkHandler(null);
       setDuckVolume(100);
       disconnectLive();
-      disableCustomTTS();
 
       setRxState(nextState);
       setRxError(message ?? null);
     },
-    [disconnectLive, disableCustomTTS, setChunkHandler, setDuckVolume]
+    [disconnectLive, setChunkHandler, setDuckVolume]
   );
 
   // Gemini Live WS 상태 변화 감지
@@ -233,7 +231,6 @@ export function useTargetAppRx({
     liveActive,
     browserTabActive,
     micLang,
-    liveVoice,
     earphoneDeviceId,
     domainPreset,
     customGlossary,
@@ -245,7 +242,6 @@ export function useTargetAppRx({
     liveActive: boolean;
     browserTabActive: boolean;
     micLang: string;
-    liveVoice: string;
     earphoneDeviceId: string;
     domainPreset?: DomainPresetId;
     customGlossary?: readonly GlossaryEntry[];
@@ -292,7 +288,6 @@ export function useTargetAppRx({
     setRxState('connecting');
     setRxError(null);
     onSessionStart();
-    disableCustomTTS();
 
     const targetLangEnglish =
       SUPPORTED_LANGUAGES.find((l) => l.code === micLang)?.englishName ?? 'English';
@@ -308,7 +303,6 @@ export function useTargetAppRx({
         apiKey,
         ephemeralToken,
         model,
-        voiceName: liveVoice,
         outputDeviceId: appAudio.cable.sinkId ?? earphoneDeviceId,
         pinPhysicalOutput: appAudio.cable.listening,
         muteLocalOutput: !dubbingEnabledRef.current,

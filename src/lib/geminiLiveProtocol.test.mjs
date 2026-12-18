@@ -89,7 +89,6 @@ try {
 
   // 2. Setup message structure
   const freshSetup = buildLiveSetupMessage({
-    voiceName: 'Kore',
     translationTargetLanguageCode: 'ko',
     systemInstruction: 'Keep product names untranslated.',
   });
@@ -110,10 +109,6 @@ try {
     normalizedLegacyModelSetup.setup.model === 'models/gemini-3.5-live-translate-preview' &&
       normalizedBareLegacyModelSetup.setup.model === 'models/gemini-3.5-live-translate-preview'
   );
-  assert(
-    'freshSetup includes prebuilt speechConfig when explicit voice selected',
-    freshSetup.setup.generationConfig.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName === 'Kore'
-  );
   assert('freshSetup enables inputAudioTranscription', JSON.stringify(freshSetup.setup.inputAudioTranscription) === '{}');
   assert('freshSetup enables outputAudioTranscription', JSON.stringify(freshSetup.setup.outputAudioTranscription) === '{}');
   assert(
@@ -127,14 +122,23 @@ try {
       freshSetup.setup.generationConfig.translationConfig.echoTargetLanguage === false
   );
 
-  const autoVoiceSetup = buildLiveSetupMessage({
-    voiceName: 'auto',
-    translationTargetLanguageCode: 'en',
-  });
-  assert(
-    'auto voice omits speechConfig for Instant Voice Replication',
-    autoVoiceSetup.setup.generationConfig.speechConfig === undefined
-  );
+  // Old clients saved named voices in local and per-user preferences.
+  const legacyVoices = [
+    undefined, 'auto', 'Kore', 'Aoede', 'Sulafat', 'Despina', 'Leda', 'Zephyr',
+    'Puck', 'Achird', 'Charon', 'Orus', 'Schedar', 'Fenrir',
+  ];
+  for (const voiceName of legacyVoices) {
+    const setup = buildLiveSetupMessage({
+      translationTargetLanguageCode: 'ko',
+      systemInstruction: 'Keep product names untranslated.',
+      voiceName,
+    });
+    assert(
+      `speaker matching ignores legacy voice ${voiceName} and never sets speechConfig`,
+      !('speechConfig' in setup.setup.generationConfig) &&
+        JSON.stringify(setup) === JSON.stringify(freshSetup)
+    );
+  }
 
   const resumedSetup = buildLiveSetupMessage({
     translationTargetLanguageCode: 'en',

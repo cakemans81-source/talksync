@@ -32,7 +32,6 @@ export function useMicTxTranslate({
   const {
     connect,
     disconnect,
-    disableCustomTTS,
     sendAudioChunk,
     sendAudioStreamEnd,
     setMonitorOutput,
@@ -85,11 +84,10 @@ export function useMicTxTranslate({
       stopStreamRef.current?.();
       stopStreamRef.current = null;
       disconnect();
-      disableCustomTTS();
       setTxState(nextState);
       setTxError(message ?? null);
     },
-    [disconnect, disableCustomTTS]
+    [disconnect]
   );
 
   const setPreviewInEarphone = useCallback(
@@ -211,7 +209,6 @@ export function useMicTxTranslate({
     ephemeralToken,
     model,
     sysLang,
-    txVoice,
     micDeviceId,
     earphoneDeviceId,
     virtualMicDeviceId,
@@ -222,7 +219,6 @@ export function useMicTxTranslate({
     ephemeralToken?: string;
     model?: string;
     sysLang: string;
-    txVoice: string;
     micDeviceId: string;
     earphoneDeviceId: string;
     virtualMicDeviceId?: string;
@@ -274,7 +270,6 @@ export function useMicTxTranslate({
     wasReadyRef.current = false;
     setTxState('connecting');
     setTxError(null);
-    disableCustomTTS();
 
     const muteLocalOutput = hasVirtualMic ? !previewInEarphoneRef.current : false;
 
@@ -283,7 +278,6 @@ export function useMicTxTranslate({
         apiKey,
         ephemeralToken,
         model,
-        voiceName: txVoice,
         outputDeviceId: earphoneDeviceId,
         virtualMicDeviceId: hasVirtualMic ? virtualMicDeviceId : undefined,
         muteLocalOutput,

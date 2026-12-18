@@ -10,9 +10,6 @@ export const WS_ENDPOINT_API_KEY =
 export const WS_ENDPOINT_CONSTRAINED =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 
-/** Gemini 4 Live Translate: speechConfig 생략 시 화자 본인 목소리 실시간 복제 */
-export const LIVE_VOICE_AUTO_CLONE = 'auto';
-
 export type LiveAuthCredentials = {
   apiKey?: string;
   ephemeralToken?: string;
@@ -20,7 +17,6 @@ export type LiveAuthCredentials = {
 
 export type LiveSetupOptions = {
   model?: string;
-  voiceName?: string;
   translationTargetLanguageCode?: string;
   echoTargetLanguage?: boolean;
   systemInstruction?: string;
@@ -100,8 +96,8 @@ export function buildLiveSetupMessage(opts: LiveSetupOptions) {
   const targetLangCode = opts.translationTargetLanguageCode?.trim();
   const systemInstructionText = opts.systemInstruction?.trim();
   const resumptionHandle = opts.resumptionHandle?.trim();
-  const voice = opts.voiceName?.trim();
-
+  // Keep speaker matching on both initial connections and resumed sessions.
+  // Never send a fixed speechConfig from legacy voice preferences.
   const generationConfig = {
     responseModalities: ['AUDIO'] as const,
     ...(targetLangCode && {
@@ -110,16 +106,6 @@ export function buildLiveSetupMessage(opts: LiveSetupOptions) {
         echoTargetLanguage: opts.echoTargetLanguage ?? false,
       },
     }),
-    ...(voice &&
-      voice !== LIVE_VOICE_AUTO_CLONE && {
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: voice,
-            },
-          },
-        },
-      }),
   };
 
   return {
