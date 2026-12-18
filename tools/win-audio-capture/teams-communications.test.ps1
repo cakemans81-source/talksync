@@ -1,6 +1,9 @@
 # Run once from the worktree after building the Windows helper. Audio stays in memory.
-param([switch] $SilenceOnly, [string] $Helper = "$PSScriptRoot\..\..\electron-bin\talksync-audio-capture.exe")
+param([switch] $SilenceOnly, [switch] $Overlap, [switch] $ExpectLeak,
+      [string] $Helper = "$PSScriptRoot\..\..\electron-bin\talksync-audio-capture.exe")
 $ErrorActionPreference = 'Stop'
+if (($SilenceOnly -and $Overlap) -or ($ExpectLeak -and !$Overlap)) { throw 'Invalid fixture mode' }
+$otherName = if ($Overlap) { 'TalkSync.exe' } else { 'unrelated.exe' }
 $Helper = (Resolve-Path -LiteralPath $Helper).Path
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$vs) { throw 'MSVC required' }
@@ -26,9 +29,19 @@ function Start-FixtureTone($exe, $arguments) {
     return $process
 }
 
-function Measure-FixtureTone($helperProcess, $label) {
+function Set-FixtureTone($renderer, [bool]$audible) {
+    $expected = if ($audible) { 'AUDIBLE' } else { 'SILENT' }
+    $renderer.StandardInput.BaseStream.WriteByte($(if ($audible) { 49 } else { 48 }))
+    $renderer.StandardInput.BaseStream.Flush()
+    $ack = $renderer.StandardOutput.ReadLineAsync()
+    if (!$ack.Wait(3000) -or $ack.Result -ne $expected) { throw "Missing renderer meter confirmation: $expected" }
+    Write-Host "Renderer meter confirmed $expected"
+}
+
+function Measure-FixtureTone($helperProcess, $label, $skipSeconds = 1) {
     $stream = $helperProcess.StandardOutput.BaseStream
-    $bytes = [byte[]]::new(48000) # 1.5s of mono PCM16 at 16kHz, skip the first second
+    $offset = 32000 * $skipSeconds
+    $bytes = [byte[]]::new($offset + 16000) # 0.5s of mono PCM16 at 16kHz after settling
     $clock = [Diagnostics.Stopwatch]::StartNew()
     for ($n = 0; $n -lt $bytes.Length; $n += $read.Result) {
         $read = $stream.ReadAsync($bytes, $n, $bytes.Length - $n)
@@ -37,26 +50,55 @@ function Measure-FixtureTone($helperProcess, $label) {
     $power = 0.0
     $crossings = 0
     $prev = 0
-    for ($i = 32000; $i -lt $bytes.Length; $i += 2) {
+    $cos = $sin = $peak880 = 0.0
+    for ($i = $offset; $i -lt $bytes.Length; $i += 2) {
         $v = [BitConverter]::ToInt16($bytes, $i) / 32768.0
         $power += $v * $v
+        if ($Overlap) {
+            # 50 ms windows contain 22 target cycles and 44 unrelated cycles.
+            $phase = [math]::PI * 880 * $i / 16000
+            $cos += $v * [math]::Cos($phase)
+            $sin += $v * [math]::Sin($phase)
+            if (($i + 2) % 1600 -eq 0) {
+                $peak880 = [math]::Max($peak880, [math]::Sqrt(2 * ($sin*$sin + $cos*$cos)) / 800)
+                $cos = $sin = 0.0
+            }
+        }
         if ($v -gt 0 -and $prev -le 0) { $crossings++ }
         $prev = $v
     }
     $rms = [math]::Sqrt($power / 8000)
     $hz = 2 * $crossings
     Write-Host ('{0}: RMS={1:F7} frequency={2}Hz' -f $label, $rms, $hz)
-    return @{ Level = $rms; Hz = $hz }
+    if ($Overlap) { Write-Host ('Peak 880Hz window RMS={0:F7}' -f $peak880) }
+    return @{ Level = $rms; Hz = $hz; Leak = $peak880 }
 }
 
 try {
     $compile = 'call "{0}\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 && cl.exe /nologo /EHsc /std:c++17 /O2 /Fe:"{1}\ms-teams.exe" /Fo:"{1}\fixture.obj" "{2}\teams-communications.test.cpp"' -f $vs,$tmp,$PSScriptRoot
     & cmd.exe /d /c $compile
     if ($LASTEXITCODE) { throw 'Fixture compile failed' }
-    Copy-Item -LiteralPath "$tmp\ms-teams.exe" -Destination "$tmp\unrelated.exe"
+    Copy-Item -LiteralPath "$tmp\ms-teams.exe" -Destination "$tmp\$otherName"
     $target = Start-FixtureTone "$tmp\ms-teams.exe" ''
-    $other = Start-FixtureTone "$tmp\unrelated.exe" $target.Id
-    $params = "--pid $($target.Id) --creation-time $($target.StartTime.ToFileTimeUtc()) --duck 100"
+    $other = Start-FixtureTone "$tmp\$otherName" $target.Id
+    $params = "--pid $($target.Id) --creation-time $($target.StartTime.ToFileTimeUtc())"
+    if ($Overlap) {
+        $endpoint = Start-FixtureProcess $Helper "$params --duck 0 --teams-output"
+        Set-FixtureTone $other $true
+        $mixed = Measure-FixtureTone $endpoint 'Teams 440Hz + TalkSync 880Hz, original 0%'
+        Set-FixtureTone $other $false
+        $restored = Measure-FixtureTone $endpoint 'Teams only, original 0%' 3
+        if ($restored.Level -le 0.0006 -or [math]::Abs($restored.Hz - 440) -gt 8) { throw 'Teams audio did not recover' }
+        if ($ExpectLeak) {
+            if ($mixed.Leak -lt 0.0006) { throw 'Baseline leak not reproduced' }
+            Write-Host 'REPRODUCED: TalkSync playback leaked into Teams capture'
+        } else {
+            if ($mixed.Leak -ge 0.0006) { throw 'TalkSync playback leaked into Teams capture' }
+            Write-Host 'PASS: overlapping TalkSync playback suppressed and Teams audio recovered'
+        }
+        return
+    }
+    $params += ' --duck 100'
     if (!$SilenceOnly) {
         $baseline = Start-FixtureProcess $Helper $params
         $before = Measure-FixtureTone $baseline 'process loopback'
@@ -68,24 +110,19 @@ try {
         $after = Measure-FixtureTone $endpoint 'Teams output'
         if ($after.Level -lt 0.0006 -or [math]::Abs($after.Hz - 440) -gt 8) { throw 'Communications tone missing' }
     }
-    foreach ($renderer in @($target,$other)) {
-        $muting = $renderer.Id -eq $target.Id
-        $expected = if ($muting) { 'SILENT' } else { 'AUDIBLE' }
-        $renderer.StandardInput.BaseStream.WriteByte($(if ($muting) { 48 } else { 49 }))
-        $renderer.StandardInput.BaseStream.Flush()
-        $ack = $renderer.StandardOutput.ReadLineAsync()
-        if (!$ack.Wait(3000) -or $ack.Result -ne $expected) { throw "Missing renderer meter confirmation: $expected" }
-        Write-Host "Renderer meter confirmed $expected"
-    }
+    Set-FixtureTone $target $false
+    Set-FixtureTone $other $true
     $control = Measure-FixtureTone $endpoint 'target silent + unrelated 880Hz'
     if ($control.Level -ge 0.0006) { throw 'Unexpected audio during target silence' }
     Write-Host 'PASS: unrelated-only silence'
 } finally {
+    # Stop the helper first so the target remains alive for volume restoration.
+    $children.Reverse()
     foreach ($p in $children) {
         if (!$p.HasExited) { $p.StandardInput.Close(); if (!$p.WaitForExit(1500)) { $p.Kill(); $p.WaitForExit() } }
         $p.Dispose()
     }
-    foreach ($file in 'fixture.obj','ms-teams.exe','unrelated.exe') {
+    foreach ($file in 'fixture.obj','ms-teams.exe',$otherName) {
         Remove-Item -LiteralPath (Join-Path $tmp $file) -ErrorAction SilentlyContinue
     }
     [IO.Directory]::Delete($tmp)

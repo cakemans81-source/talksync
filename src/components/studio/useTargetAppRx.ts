@@ -9,6 +9,8 @@ import {
 } from '@/lib/geminiModels';
 import type { GlossaryEntry } from '@/lib/customGlossary';
 import type { DomainPresetId } from '@/lib/domainPresets';
+import { findMeetingPresetApp } from '@/lib/meetingPreset';
+import { createTeamsDubbingGuard } from '@/lib/teamsDubbing';
 import { isKoreanUi } from '@/lib/studioI18n';
 import { createPcm16Base64Conditioner } from '@/lib/liveAudioDsp';
 import { SUPPORTED_LANGUAGES } from '@/lib/stt';
@@ -45,6 +47,7 @@ export function useTargetAppRx({
     sendAudioStreamEnd,
     setSubtitleCallback,
     setTranscriptCallback,
+    setMonitorOutput,
   } = geminiLive;
   const { getSelection, hasCapture, setChunkHandler, startCapture, stopCapture, setDuckVolume } = appAudio;
 
@@ -59,9 +62,32 @@ export function useTargetAppRx({
     setSubtitleCallback(onSubtitle ?? null);
   }, [setSubtitleCallback, onSubtitle]);
 
+  const [loopWarning, setLoopWarning] = useState(false);
+  const loopGuard = useRef<ReturnType<typeof createTeamsDubbingGuard> | null>(null);
+  const teamsSelected = !!appAudio.selectedApp && !!findMeetingPresetApp('teams', [appAudio.selectedApp]);
+  const setDubbingEnabled = useCallback((enabled: boolean) => {
+    dubbingEnabledRef.current = enabled;
+    setDubbingState(enabled);
+    setMonitorOutput(enabled);
+    loopGuard.current = enabled && teamsSelected ? createTeamsDubbingGuard() : null;
+    setLoopWarning(false);
+  }, [setMonitorOutput, teamsSelected]);
+
   useEffect(() => {
-    setTranscriptCallback(onTranscript ?? null);
-  }, [setTranscriptCallback, onTranscript]);
+    setTranscriptCallback((event) => {
+      if (teamsSelected && startedRef.current && dubbingEnabledRef.current &&
+          loopGuard.current?.(event, Date.now())) {
+        // This also clears queued playback, including the worklet ring buffer.
+        setDubbingEnabled(false);
+        setLoopWarning(true);
+      }
+      onTranscript?.(event);
+    });
+  }, [setTranscriptCallback, onTranscript, teamsSelected, setDubbingEnabled]);
+
+  useEffect(() => {
+    if (appAudio.state === 'ended' || appAudio.state === 'error') loopGuard.current = null;
+  }, [appAudio.state]);
 
   const stop = useCallback(
     (message?: string, nextState: TargetAppLiveState = 'stopped') => {
@@ -158,12 +184,6 @@ export function useTargetAppRx({
     };
   }, [disconnectLive, setChunkHandler]);
 
-  const setDubbingEnabled = useCallback((enabled: boolean) => {
-    dubbingEnabledRef.current = enabled;
-    setDubbingState(enabled);
-    geminiLive.setMonitorOutput(enabled);
-  }, [geminiLive]);
-
   // 더빙 활성화 + 번역 중에만 대상 앱 원음 볼륨 덕킹/음소거 적용 (중지·자막만 모드 시 100% 원복)
   useEffect(() => {
     const shouldDuck = (rxState === 'translating' || rxState === 'connecting') && dubbingEnabled;
@@ -188,6 +208,12 @@ export function useTargetAppRx({
       }
 
       setRxState('idle');
+      if (loopWarning) {
+        // Auto-muted playback does not change the user's next session preference.
+        dubbingEnabledRef.current = true;
+        setDubbingState(true);
+      }
+      setLoopWarning(false);
       setRxError(null);
       const captured = await startCapture(selection);
       if (!captured) {
@@ -197,7 +223,7 @@ export function useTargetAppRx({
 
       return true;
     },
-    [getSelection, hasCapture, startCapture]
+    [getSelection, hasCapture, startCapture, loopWarning]
   );
 
   async function start({
@@ -260,6 +286,7 @@ export function useTargetAppRx({
     }
 
     setChunkHandler(null);
+    loopGuard.current = teamsSelected && dubbingEnabledRef.current ? createTeamsDubbingGuard() : null;
     startedRef.current = true;
     wasReadyRef.current = false;
     setRxState('connecting');
@@ -315,7 +342,11 @@ export function useTargetAppRx({
   return {
     capture: appAudio,
     panelLiveState,
-    error: rxError ?? appAudio.error,
+    error: rxError ?? appAudio.error ?? (loopWarning && teamsSelected && rxState === 'translating'
+      ? isKoreanUi()
+        ? '음성 반복이 감지되어 자막만 표시합니다. 더빙을 다시 켜려면 Teams와 다른 출력 장치를 권장합니다.'
+        : 'Repeated speech detected. Switched to captions. Use a separate output for dubbing if possible.'
+      : null),
     dubbingEnabled,
     setDubbingEnabled,
     speakingUntilRef: geminiLive.muteUntilRef,

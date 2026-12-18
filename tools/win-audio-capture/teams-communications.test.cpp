@@ -97,7 +97,8 @@ int main(int argc, char** argv) {
     properties.eCategory = peer ? AudioCategory_Other : AudioCategory_Communications;
     CHECK(client->SetClientProperties(&properties));
     WAVEFORMATEX fmt{ WAVE_FORMAT_IEEE_FLOAT, 2, 48000, 384000, 8, 32, 0 };
-    CHECK(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+    // Keep --duck 0 changes confined to the temporary fixture sessions.
+    CHECK(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_NOPERSIST | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
         AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 500000, 0, &fmt, nullptr));
     ComPtr<IAudioRenderClient> writer;
     CHECK(client->GetService(IID_PPV_ARGS(&writer)));

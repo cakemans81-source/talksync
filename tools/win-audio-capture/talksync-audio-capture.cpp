@@ -718,6 +718,15 @@ class TeamsOutput {
     };
     using Meters = std::vector<Session>;
     Meters meters_;
+    ComPtr<IAudioSessionManager2> speakerSessions_;
+    std::set<std::wstring> approvedIds_;
+    std::vector<ComPtr<IAudioMeterInformation>> otherMeters_;
+    ULONGLONG nextScan_ = 0;
+    ULONGLONG quietAfter_ = 0;
+    // One short look-ahead catches the start of newly opened playback sessions.
+    // Always emit the same number of samples, including silence during overlap.
+    std::vector<int16_t> delay_ = std::vector<int16_t>(1600, 0);
+    size_t cursor_ = 0;
     ULONGLONG refreshAt_ = 0;
     UINT32 rate_ = 0;
     UINT32 channels_ = 0;
@@ -749,6 +758,66 @@ class TeamsOutput {
         return meters;
     }
 
+    static std::wstring SessionId(IAudioSessionControl* control) {
+        ComPtr<IAudioSessionControl2> session;
+        LPWSTR raw = nullptr;
+        if (FAILED(control->QueryInterface(IID_PPV_ARGS(session.Put()))) ||
+            FAILED(session->GetSessionInstanceIdentifier(&raw)) || !raw) return {};
+        std::wstring id(raw);
+        CoTaskMemFree(raw);
+        return id;
+    }
+
+    bool ScanOtherSessions() {
+        ComPtr<IAudioSessionEnumerator> sessions;
+        int count = 0;
+        if (FAILED(speakerSessions_->GetSessionEnumerator(sessions.Put())) ||
+            FAILED(sessions->GetCount(&count))) return false;
+        otherMeters_.clear();
+        for (int i = 0; i < count; ++i) {
+            ComPtr<IAudioSessionControl> control;
+            ComPtr<IAudioSessionControl2> session;
+            ComPtr<IAudioMeterInformation> meter;
+            if (FAILED(sessions->GetSession(i, control.Put()))) return false;
+            AudioSessionState state;
+            if (FAILED(control->GetState(&state))) return false;
+            if (state == AudioSessionStateExpired) continue;
+            if (approvedIds_.count(SessionId(control.ptr))) continue;
+            DWORD owner = 0;
+            if (SUCCEEDED(control->QueryInterface(IID_PPV_ARGS(session.Put()))) &&
+                session->GetProcessId(&owner) == S_OK && owner == GetCurrentProcessId()) continue;
+            if (FAILED(control->QueryInterface(IID_PPV_ARGS(meter.Put())))) {
+                if (state == AudioSessionStateActive) return false;
+                continue;
+            }
+            otherMeters_.push_back(std::move(meter));
+        }
+        return true;
+    }
+
+    // The endpoint contains the dub as well as the call. At 0% source volume
+    // the subsequent makeup gain can be 250x. Reject mixed audio BEFORE gain.
+    bool Overlap() {
+        const auto now = GetTickCount64();
+        bool blocked = false;
+        if (now >= nextScan_) {
+            nextScan_ = now + 60;
+            blocked = !ScanOtherSessions();
+        }
+        for (const auto& meter : otherMeters_) {
+            float peak = 0;
+            if (FAILED(meter.ptr->GetPeakValue(&peak)) || peak > 0.00001f) {
+                blocked = true;
+                break;
+            }
+        }
+        if (blocked) {
+            if (now >= quietAfter_) std::fill(delay_.begin(), delay_.end(), 0);
+            quietAfter_ = now + 80;
+        }
+        return now < quietAfter_;
+    }
+
 public:
     bool Open(DWORD pid, ComPtr<IAudioClient>& client) {
         const auto procs = SnapshotProcesses();
@@ -768,6 +837,13 @@ public:
         }
         if (!speaker_ || FAILED(speaker_->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                                                    reinterpret_cast<void**>(client.Put())))) return false;
+        for (const auto& session : meters_) {
+            auto id = SessionId(session.control.ptr);
+            if (id.empty()) return false;
+            approvedIds_.insert(std::move(id));
+        }
+        if (FAILED(speaker_->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                      reinterpret_cast<void**>(speakerSessions_.Put())))) return false;
         WAVEFORMATEX* mix = nullptr;
         if (FAILED(client->GetMixFormat(&mix)) || !mix) return false;
         const bool extended = mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
@@ -814,7 +890,8 @@ public:
 
     template<class Convert>
     void Decode(const BYTE* data, UINT32 frames, std::vector<int16_t>& out, Convert convert) {
-        const bool pass = data && Audible();
+        const bool overlap = Overlap();
+        const bool pass = data && !overlap && Audible();
         out.clear();
         if (!pass) sum_ = 0;
         for (UINT32 i = 0; i < frames; ++i) {
@@ -836,7 +913,9 @@ public:
                 phase_ += part;
                 left -= part;
                 if (phase_ == rate_) {
-                    out.push_back(convert(sum_ / rate_));
+                    out.push_back(delay_[cursor_]);
+                    delay_[cursor_] = convert(sum_ / rate_);
+                    cursor_ = (cursor_ + 1) % delay_.size();
                     phase_ = 0;
                     sum_ = 0;
                 }
